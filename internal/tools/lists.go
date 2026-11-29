@@ -14,6 +14,9 @@ var CoreTools = []string{
 	"comment_on_issue", "upsert_memory_item", "supersede_memory_item", "refute_memory_item", "note_observation",
 	"recognize_pattern", "link_pattern",
 	"say_in_workspace", "read_workspace_room", "read_workspace_file", "set_workspace_status", "set_spot_status",
+	// A loop's spot takes its pass and hands it back; the core refuses both to
+	// any other spot.
+	"get_loop_pass", "finish_loop_pass",
 }
 
 // CoreToolsDenied are the core's tools the spot must never call: they close,
@@ -46,6 +49,8 @@ var EgoTools = []string{
 var RecallTools = []string{
 	"search_memory", "get_memory_items", "get_memory_context", "get_memory_cell", "get_memory", "fetch_memory",
 	"get_triage_instructions", "read_workspace_room", "set_workspace_typing", "set_spot_status",
+	// A pass is its own material: it does not wait for a search of the notes.
+	"get_loop_pass", "finish_loop_pass",
 }
 
 // HoldTools are the only core tools a turn has when a standing rule says to
