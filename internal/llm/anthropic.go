@@ -43,6 +43,10 @@ type Federation struct {
 	ServiceAccountID  string
 	WorkspaceID       string // optional when the rule spans one workspace
 	IdentityTokenFile string
+	// IdentityToken, when set, gives the identity token in place of the file:
+	// it is called at every exchange. An actor on Agent Substrate uses it, with
+	// the platform token the core hands back.
+	IdentityToken func(context.Context) (string, error)
 }
 
 // Options configure NewAnthropic.
@@ -112,6 +116,23 @@ func NewAnthropic(ctx context.Context, o Options) (*Anthropic, error) {
 		// credential or the host.
 		opts = append(opts, option.WithoutEnvironmentDefaults(), option.WithAPIKey(key))
 	case AuthFederation:
+		if o.Federation.IdentityToken != nil {
+			f := o.Federation
+			for name, v := range map[string]string{"rule id": f.RuleID, "organization id": f.OrganizationID, "service account id": f.ServiceAccountID} {
+				if strings.TrimSpace(v) == "" {
+					return nil, fmt.Errorf("llm: federation needs the %s", name)
+				}
+			}
+			// Nothing from the environment: the ids and the token source are
+			// given here, and a stray ANTHROPIC_* variable must not replace them.
+			opts = append(opts, option.WithoutEnvironmentDefaults(), option.WithFederationTokenProvider(option.IdentityTokenFunc(f.IdentityToken), option.FederationOptions{
+				FederationRuleID: f.RuleID, OrganizationID: f.OrganizationID, ServiceAccountID: f.ServiceAccountID, WorkspaceID: f.WorkspaceID,
+			}))
+			if o.BaseURL == "" {
+				opts = append(opts, option.WithBaseURL(anthropicAPIURL))
+			}
+			break
+		}
 		if err := setFederationEnv(o.Federation); err != nil {
 			return nil, err
 		}

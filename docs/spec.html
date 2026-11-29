@@ -625,7 +625,8 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
     <tr><td class="k"><code>--llm-base-url</code></td><td>empty</td><td>injected: the API&rsquo;s URL when it is not <code>https://api.anthropic.com</code>; only with <code>--llm-auth=injected</code></td></tr>
     <tr><td class="k"><code>--anthropic-key-file</code></td><td>required with anthropic and key</td><td>Anthropic API key file; rejected with the others</td></tr>
     <tr><td class="k"><code>--gemini-key-file</code></td><td>required with gemini and key</td><td>Gemini API key file; rejected with the others</td></tr>
-    <tr><td class="k"><code>--anthropic-identity-token-file</code></td><td>required with federation</td><td>projected identity token (JWT)</td></tr>
+    <tr><td class="k"><code>--anthropic-identity-token-file</code></td><td>required with federation, unless the token comes from the core</td><td>projected identity token (JWT)</td></tr>
+    <tr><td class="k"><code>--anthropic-identity-token-from-core</code></td><td><code>false</code></td><td>federation with <code>--runtime=substrate</code>: the identity token is the actor's own platform token, handed back by the core; in place of the file</td></tr>
     <tr><td class="k"><code>--anthropic-federation-rule-id</code></td><td>required with federation</td><td>federation rule id (<code>fdrl_...</code>)</td></tr>
     <tr><td class="k"><code>--anthropic-org-id</code></td><td>required with federation</td><td>Anthropic organization id</td></tr>
     <tr><td class="k"><code>--anthropic-service-account-id</code></td><td>required with federation</td><td>Anthropic service account id (<code>svac_...</code>)</td></tr>

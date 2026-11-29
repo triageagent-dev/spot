@@ -76,10 +76,14 @@ type Config struct {
 	// a projected identity token is exchanged for a short-lived access token;
 	// Anthropic only) or "vertex" (Claude or Gemini on Google Vertex AI through
 	// the pod's Workload Identity). The ids are not secrets.
-	LLMAuth                string
-	AnthropicKeyFile       string
-	GeminiKeyFile          string
-	IdentityTokenFile      string
+	LLMAuth           string
+	AnthropicKeyFile  string
+	GeminiKeyFile     string
+	IdentityTokenFile string
+	// IdentityTokenFromCore makes the identity token of federation the actor's
+	// own platform token, which the core hands back over the link (the core's
+	// ADR-123); only with --runtime=substrate, in place of the file.
+	IdentityTokenFromCore  bool
 	FederationRuleID       string
 	AnthropicOrgID         string
 	AnthropicServiceAcctID string
@@ -244,6 +248,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.AnthropicKeyFile, "anthropic-key-file", "", "file holding the Anthropic API key (required with --llm-provider=anthropic --llm-auth=key, rejected otherwise)")
 	fs.StringVar(&c.GeminiKeyFile, "gemini-key-file", "", "file holding the Gemini API key, re-read on every request (required with --llm-provider=gemini --llm-auth=key, rejected otherwise)")
 	fs.StringVar(&c.IdentityTokenFile, "anthropic-identity-token-file", "", "federation: file holding the projected identity token (JWT), re-read on every exchange")
+	fs.BoolVar(&c.IdentityTokenFromCore, "anthropic-identity-token-from-core", false, "federation on substrate: the identity token is the actor's own platform token, which the egress puts on a request to the core and the core hands back; in place of --anthropic-identity-token-file")
 	fs.StringVar(&c.FederationRuleID, "anthropic-federation-rule-id", "", "federation: the federation rule id (fdrl_...)")
 	fs.StringVar(&c.AnthropicOrgID, "anthropic-org-id", "", "federation: the Anthropic organization id")
 	fs.StringVar(&c.AnthropicServiceAcctID, "anthropic-service-account-id", "", "federation: the Anthropic service account id (svac_...)")
@@ -362,8 +367,8 @@ func (c Config) validateRuntime() []error {
 		return nil
 	case RuntimeSubstrate:
 		var errs []error
-		if c.LLMAuth != AuthInjected {
-			errs = append(errs, errors.New("--runtime=substrate needs --llm-auth=injected: an actor holds no model credential"))
+		if c.LLMAuth != AuthInjected && (c.LLMAuth != AuthFederation || !c.IdentityTokenFromCore) {
+			errs = append(errs, errors.New("--runtime=substrate needs --llm-auth=injected, or --llm-auth=federation with --anthropic-identity-token-from-core: an actor holds no model credential"))
 		}
 		if c.CoreCAFingerprint == "" && !c.TaskActor() {
 			errs = append(errs, errors.New("--runtime=substrate needs --core-ca-fingerprint: an actor joins the core by certificate"))
@@ -504,6 +509,9 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+	if c.IdentityTokenFromCore && (c.LLMProvider != ProviderAnthropic || c.LLMAuth != AuthFederation) {
+		errs = append(errs, errors.New("--anthropic-identity-token-from-core only applies with --llm-provider=anthropic --llm-auth=federation"))
+	}
 	switch c.LLMProvider {
 	case ProviderAnthropic:
 		if c.GeminiKeyFile != "" {
@@ -519,7 +527,14 @@ func (c *Config) Validate() error {
 				errs = append(errs, errors.New("--anthropic-key-file must not be given with --llm-auth=federation: the key would shadow federation"))
 			}
 			only(AuthVertex, map[string]string{"vertex-project": c.VertexProject})
-			req(c.IdentityTokenFile, "anthropic-identity-token-file")
+			switch {
+			case c.IdentityTokenFromCore && c.IdentityTokenFile != "":
+				errs = append(errs, errors.New("--anthropic-identity-token-from-core and --anthropic-identity-token-file are two sources of one token: give one"))
+			case c.IdentityTokenFromCore && c.Runtime != RuntimeSubstrate:
+				errs = append(errs, errors.New("--anthropic-identity-token-from-core only applies with --runtime=substrate: the token is an actor's"))
+			case !c.IdentityTokenFromCore:
+				req(c.IdentityTokenFile, "anthropic-identity-token-file")
+			}
 			req(c.FederationRuleID, "anthropic-federation-rule-id")
 			req(c.AnthropicOrgID, "anthropic-org-id")
 			req(c.AnthropicServiceAcctID, "anthropic-service-account-id")

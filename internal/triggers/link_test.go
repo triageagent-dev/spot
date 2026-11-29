@@ -913,3 +913,47 @@ func TestAFreshProcessDoesNotTakeASavedSignedTokenItCannotVerify(t *testing.T) {
 		t.Errorf("the stale token opened the frame: %+v (a bare poke asks for a plain tick)", p)
 	}
 }
+
+// The identity token is asked from the core with the access token and a
+// placeholder the egress replaces; the core hands back what arrived.
+func TestLinkIdentityToken(t *testing.T) {
+	var bearer, placeholder string
+	answer, status := `{"token":"the.actor.token","expires":1}`, http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != LinkIdentityTokenPath {
+			http.NotFound(w, r)
+			return
+		}
+		bearer, placeholder = r.Header.Get("Authorization"), r.Header.Get(IdentityTokenHeader)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer srv.Close()
+	l := &Link{base: srv.URL, hc: srv.Client(), reauth: make(chan struct{}, 1)}
+	if _, err := l.IdentityToken(context.Background()); err == nil {
+		t.Fatal("a spot that has not said hello asked the core")
+	}
+	l.bearer = "access"
+	tok, err := l.IdentityToken(context.Background())
+	if err != nil || tok != "the.actor.token" {
+		t.Fatalf("%q %v", tok, err)
+	}
+	if bearer != "Bearer access" || placeholder != EnrollKeyPlaceholder {
+		t.Errorf("the request: Authorization %q, %s %q", bearer, IdentityTokenHeader, placeholder)
+	}
+	// the egress has no rule for the header: the core refuses and says why
+	answer, status = `{"error":"the egress put no platform token on the request"}`, http.StatusConflict
+	if _, err := l.IdentityToken(context.Background()); err == nil || !strings.Contains(err.Error(), "no platform token") {
+		t.Fatalf("a refusal: %v", err)
+	}
+	// the access token ended: the link says hello again
+	answer, status = `{"error":"say hello again"}`, http.StatusUnauthorized
+	if _, err := l.IdentityToken(context.Background()); !errors.Is(err, errUnauthorized) {
+		t.Fatalf("an ended access token: %v", err)
+	}
+	select {
+	case <-l.reauth:
+	default:
+		t.Error("no new hello was asked for")
+	}
+}

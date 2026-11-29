@@ -379,3 +379,48 @@ func TestInjectedAuthPinsTheAPIHostWhenNoBaseURLIsGiven(t *testing.T) {
 		t.Errorf("the request went to %s://%s", rec.scheme, rec.host)
 	}
 }
+
+// On Agent Substrate the identity token is given by a function (the actor's
+// platform token, from the core): it is exchanged, and the access token it
+// buys is what the request carries. Nothing comes from the environment.
+func TestFederationWithATokenSourceExchangesItsToken(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-from-env")
+	t.Setenv("ANTHROPIC_BASE_URL", "http://elsewhere.invalid")
+	var exchange map[string]any
+	var auth, apiKey string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "application/json")
+		if r.URL.Path == "/v1/oauth/token" {
+			_ = json.NewDecoder(r.Body).Decode(&exchange)
+			_, _ = io.WriteString(w, `{"access_token":"sk-ant-oat01-test","token_type":"Bearer","expires_in":600,"scope":"workspace:inference"}`)
+			return
+		}
+		auth, apiKey = r.Header.Get("Authorization"), r.Header.Get("X-Api-Key")
+		_, _ = io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"test-model","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer srv.Close()
+	asked := 0
+	a, err := NewAnthropic(context.Background(), Options{Auth: AuthFederation, Model: "test-model", BaseURL: srv.URL, Federation: Federation{
+		RuleID: "fdrl_x", OrganizationID: "00000000-0000-0000-0000-000000000000", ServiceAccountID: "svac_x",
+		IdentityToken: func(context.Context) (string, error) { asked++; return "the.actor.token", nil },
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked != 0 {
+		t.Error("the token was asked for before the first request: an actor has no link to the core yet")
+	}
+	if _, err := a.Complete(context.Background(), Request{Messages: []Message{UserText("hi")}}); err != nil {
+		t.Fatal(err)
+	}
+	if exchange["assertion"] != "the.actor.token" || exchange["federation_rule_id"] != "fdrl_x" || exchange["service_account_id"] != "svac_x" {
+		t.Errorf("the exchange: %v", exchange)
+	}
+	if auth != "Bearer sk-ant-oat01-test" || apiKey != "" {
+		t.Errorf("the request: Authorization %q, x-api-key %q", auth, apiKey)
+	}
+	if _, err := NewAnthropic(context.Background(), Options{Auth: AuthFederation, Model: "m", Federation: Federation{
+		RuleID: "fdrl_x", IdentityToken: func(context.Context) (string, error) { return "", nil }}}); err == nil {
+		t.Error("a token source without the ids was accepted")
+	}
+}

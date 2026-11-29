@@ -283,6 +283,59 @@ func (l *Link) Idle() {
 
 var errUnauthorized = errors.New("the core does not accept the access token")
 
+// The identity token of the actor (the core's ADR-123). The spot asks the core
+// with a placeholder in IdentityTokenHeader; the egress in front of the core
+// replaces it with the actor's platform token, and the core hands that back.
+const (
+	LinkIdentityTokenPath = LinkPath + "/identity-token"
+	IdentityTokenHeader   = "X-Triage-Identity-Token"
+)
+
+// IdentityToken returns the actor's platform token for the audience its egress
+// policy names. It is asked for anew every time: the platform decides how long
+// one token is reused.
+func (l *Link) IdentityToken(ctx context.Context) (string, error) {
+	l.mu.Lock()
+	tok := l.bearer
+	l.mu.Unlock()
+	if tok == "" {
+		return "", errors.New("identity token: the spot has not said hello to the core yet")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.base+LinkIdentityTokenPath, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set(IdentityTokenHeader, EnrollKeyPlaceholder)
+	resp, err := l.hc.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("identity token: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return "", fmt.Errorf("identity token: %w", err)
+	}
+	var out struct {
+		Token string `json:"token"`
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		select {
+		case l.reauth <- struct{}{}:
+		default:
+		}
+		return "", fmt.Errorf("identity token: %w", errUnauthorized)
+	case resp.StatusCode/100 != 2:
+		return "", fmt.Errorf("identity token: the core answered %s: %s", resp.Status, out.Error)
+	case out.Token == "":
+		return "", errors.New("identity token: the core's answer carries none")
+	}
+	return out.Token, nil
+}
+
 // report posts one report with the access token and takes what the response
 // carries: the budget, and a new token when this one is half spent.
 func (l *Link) report(ctx context.Context, body map[string]any) error {
