@@ -528,7 +528,7 @@ func TestAnInjectedTelemetryTokenIsForTheSubstrateRuntimeAndNeedsNoFile(t *testi
 	}
 }
 
-// An actor may use federation only with its own platform token, handed back
+// An actor may use federation only with the identity token the core signs,
 // by the core: it has no projected token file.
 func TestSubstrateRuntimeTakesFederationWithTheActorsToken(t *testing.T) {
 	ids := []string{"--llm-auth", "federation", "--anthropic-federation-rule-id", "fdrl_example",

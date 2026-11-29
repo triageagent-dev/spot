@@ -283,17 +283,13 @@ func (l *Link) Idle() {
 
 var errUnauthorized = errors.New("the core does not accept the access token")
 
-// The identity token of the actor (the core's ADR-123). The spot asks the core
-// with a placeholder in IdentityTokenHeader; the egress in front of the core
-// replaces it with the actor's platform token, and the core hands that back.
-const (
-	LinkIdentityTokenPath = LinkPath + "/identity-token"
-	IdentityTokenHeader   = "X-Triage-Identity-Token"
-)
+// LinkIdentityTokenPath is where the core signs the spot's identity token: a
+// short-lived JWT that says which spot of which workspace this is, for a
+// service outside the core that takes workload identity.
+const LinkIdentityTokenPath = LinkPath + "/identity-token"
 
-// IdentityToken returns the actor's platform token for the audience its egress
-// policy names. It is asked for anew every time: the platform decides how long
-// one token is reused.
+// IdentityToken returns a new identity token from the core. It is asked for
+// at every exchange: a token is good for minutes and is taken once.
 func (l *Link) IdentityToken(ctx context.Context) (string, error) {
 	l.mu.Lock()
 	tok := l.bearer
@@ -306,7 +302,6 @@ func (l *Link) IdentityToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set(IdentityTokenHeader, EnrollKeyPlaceholder)
 	resp, err := l.hc.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("identity token: %w", err)

@@ -381,7 +381,7 @@ func TestInjectedAuthPinsTheAPIHostWhenNoBaseURLIsGiven(t *testing.T) {
 }
 
 // On Agent Substrate the identity token is given by a function (the actor's
-// platform token, from the core): it is exchanged, and the access token it
+// token the core signs for the spot): it is exchanged, and the access token it
 // buys is what the request carries. Nothing comes from the environment.
 func TestFederationWithATokenSourceExchangesItsToken(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-from-env")

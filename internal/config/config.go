@@ -80,9 +80,9 @@ type Config struct {
 	AnthropicKeyFile  string
 	GeminiKeyFile     string
 	IdentityTokenFile string
-	// IdentityTokenFromCore makes the identity token of federation the actor's
-	// own platform token, which the core hands back over the link (the core's
-	// ADR-123); only with --runtime=substrate, in place of the file.
+	// IdentityTokenFromCore makes the identity token of federation one the
+	// core signs for this spot, asked over the link at every exchange (the
+	// core's ADR-123); only with --runtime=substrate, in place of the file.
 	IdentityTokenFromCore  bool
 	FederationRuleID       string
 	AnthropicOrgID         string
@@ -248,7 +248,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.AnthropicKeyFile, "anthropic-key-file", "", "file holding the Anthropic API key (required with --llm-provider=anthropic --llm-auth=key, rejected otherwise)")
 	fs.StringVar(&c.GeminiKeyFile, "gemini-key-file", "", "file holding the Gemini API key, re-read on every request (required with --llm-provider=gemini --llm-auth=key, rejected otherwise)")
 	fs.StringVar(&c.IdentityTokenFile, "anthropic-identity-token-file", "", "federation: file holding the projected identity token (JWT), re-read on every exchange")
-	fs.BoolVar(&c.IdentityTokenFromCore, "anthropic-identity-token-from-core", false, "federation on substrate: the identity token is the actor's own platform token, which the egress puts on a request to the core and the core hands back; in place of --anthropic-identity-token-file")
+	fs.BoolVar(&c.IdentityTokenFromCore, "anthropic-identity-token-from-core", false, "federation on substrate: the identity token is one the core signs for this spot at every exchange (the core's policy spots.identity); in place of --anthropic-identity-token-file")
 	fs.StringVar(&c.FederationRuleID, "anthropic-federation-rule-id", "", "federation: the federation rule id (fdrl_...)")
 	fs.StringVar(&c.AnthropicOrgID, "anthropic-org-id", "", "federation: the Anthropic organization id")
 	fs.StringVar(&c.AnthropicServiceAcctID, "anthropic-service-account-id", "", "federation: the Anthropic service account id (svac_...)")
@@ -531,7 +531,7 @@ func (c *Config) Validate() error {
 			case c.IdentityTokenFromCore && c.IdentityTokenFile != "":
 				errs = append(errs, errors.New("--anthropic-identity-token-from-core and --anthropic-identity-token-file are two sources of one token: give one"))
 			case c.IdentityTokenFromCore && c.Runtime != RuntimeSubstrate:
-				errs = append(errs, errors.New("--anthropic-identity-token-from-core only applies with --runtime=substrate: the token is an actor's"))
+				errs = append(errs, errors.New("--anthropic-identity-token-from-core only applies with --runtime=substrate: the token is asked over the actor's link"))
 			case !c.IdentityTokenFromCore:
 				req(c.IdentityTokenFile, "anthropic-identity-token-file")
 			}

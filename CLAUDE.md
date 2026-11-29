@@ -45,9 +45,8 @@ Read the ADRs, `README.md` and `docs/spec.html` before changing behaviour.
   `ANTHROPIC_IDENTITY_TOKEN` or `ANTHROPIC_PROFILE` stay set: they outrank
   federation and silently shadow it. The ids are not secrets but are still
   flags. An actor on Agent Substrate uses federation only with
-  `--anthropic-identity-token-from-core`: its identity token is its own
-  platform token, asked from the core at every exchange, never a file or a
-  variable.
+  `--anthropic-identity-token-from-core`: its identity token is one the
+  core signs for it, asked at every exchange, never a file or a variable.
 - **The connector is the boundary.** The prompt is best effort. A cluster is
   reached only through a connector, whose tools are offered by exact name. By
   default the core's tools are allowed by name (`tools.CoreTools`) and the

@@ -321,7 +321,7 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 		}
 		if cfg.IdentityTokenFromCore {
 			o.Federation.IdentityToken = identityToken
-			log.Info("model auth: Anthropic workload identity federation with the actor's platform token", "rule", cfg.FederationRuleID, "serviceAccount", cfg.AnthropicServiceAcctID)
+			log.Info("model auth: Anthropic workload identity federation with an identity token the core signs", "rule", cfg.FederationRuleID, "serviceAccount", cfg.AnthropicServiceAcctID)
 			break
 		}
 		// The kubelet projects the token; absent here only means it is not mounted yet.

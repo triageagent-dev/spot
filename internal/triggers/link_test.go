@@ -914,17 +914,17 @@ func TestAFreshProcessDoesNotTakeASavedSignedTokenItCannotVerify(t *testing.T) {
 	}
 }
 
-// The identity token is asked from the core with the access token and a
-// placeholder the egress replaces; the core hands back what arrived.
+// The identity token is asked from the core with the access token; the core
+// signs one and hands it back.
 func TestLinkIdentityToken(t *testing.T) {
-	var bearer, placeholder string
+	var bearer string
 	answer, status := `{"token":"the.actor.token","expires":1}`, http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != LinkIdentityTokenPath {
 			http.NotFound(w, r)
 			return
 		}
-		bearer, placeholder = r.Header.Get("Authorization"), r.Header.Get(IdentityTokenHeader)
+		bearer = r.Header.Get("Authorization")
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, answer)
 	}))
@@ -938,12 +938,12 @@ func TestLinkIdentityToken(t *testing.T) {
 	if err != nil || tok != "the.actor.token" {
 		t.Fatalf("%q %v", tok, err)
 	}
-	if bearer != "Bearer access" || placeholder != EnrollKeyPlaceholder {
-		t.Errorf("the request: Authorization %q, %s %q", bearer, IdentityTokenHeader, placeholder)
+	if bearer != "Bearer access" {
+		t.Errorf("the request: Authorization %q", bearer)
 	}
-	// the egress has no rule for the header: the core refuses and says why
-	answer, status = `{"error":"the egress put no platform token on the request"}`, http.StatusConflict
-	if _, err := l.IdentityToken(context.Background()); err == nil || !strings.Contains(err.Error(), "no platform token") {
+	// the core's policy names no audience for such tokens: it refuses and says why
+	answer, status = `{"error":"the policy names no issuer and audiences"}`, http.StatusConflict
+	if _, err := l.IdentityToken(context.Background()); err == nil || !strings.Contains(err.Error(), "no issuer") {
 		t.Fatalf("a refusal: %v", err)
 	}
 	// the access token ended: the link says hello again

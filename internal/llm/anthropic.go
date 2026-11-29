@@ -45,7 +45,7 @@ type Federation struct {
 	IdentityTokenFile string
 	// IdentityToken, when set, gives the identity token in place of the file:
 	// it is called at every exchange. An actor on Agent Substrate uses it, with
-	// the platform token the core hands back.
+	// the token the core signs for the spot.
 	IdentityToken func(context.Context) (string, error)
 }
 
