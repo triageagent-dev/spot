@@ -228,7 +228,7 @@ Flags only. No credential is a flag value or an environment variable. `tria-spot
 | Flag | Default | Meaning |
 |---|---|---|
 | `--llm-provider` | `anthropic` | `anthropic` or `gemini` (section 3) |
-| `--llm-auth` | `key` | `key`, `federation` (anthropic only), `vertex` or `injected` (anthropic only; section 8) |
+| `--llm-auth` | `key` | `key`, `federation` (anthropic only), `vertex` or `injected` (section 8) |
 | `--llm-base-url` | empty | injected: the API’s URL when it is not `https://api.anthropic.com`; only with `--llm-auth=injected` |
 | `--anthropic-key-file` | required with anthropic and key | Anthropic API key file; rejected with the others |
 | `--gemini-key-file` | required with gemini and key | Gemini API key file; rejected with the others |
@@ -292,7 +292,7 @@ Flags only. No credential is a flag value or an environment variable. `tria-spot
 
 ## Credentials
 
-`--llm-auth` picks the model auth mode; `federation` and `injected` are Anthropic only. With `injected` the spot holds no key: it sends a placeholder, and the egress in front of the API replaces it with the real one. A substrate actor takes `injected`, or `federation` with `--anthropic-identity-token-from-core` (section 8). Federation ids are not secrets, but they are flags.
+`--llm-auth` picks the model auth mode; `federation` is Anthropic only. With `injected` (either provider) the spot holds no key: it sends a placeholder, and the egress in front of the API replaces it with the real one. A substrate actor takes `injected` (for Gemini the egress replaces `x-goog-api-key` on `generativelanguage.googleapis.com`), or `federation` with `--anthropic-identity-token-from-core` (section 8). Federation ids are not secrets, but they are flags.
 
 *Diagram: Credentials: each Secret or projected token becomes a file in the pod or an identity binding, and one client reads each; connector credentials are not in the pod at all.*
 

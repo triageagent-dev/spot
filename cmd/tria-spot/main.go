@@ -306,6 +306,9 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 		if cfg.LLMAuth == config.AuthVertex {
 			o.VertexProject, o.VertexLocation = cfg.VertexProject, cfg.VertexRegion
 			log.Info("model auth: Gemini on Google Vertex AI with application default credentials", "project", cfg.VertexProject, "location", cfg.VertexRegion)
+		} else if cfg.LLMAuth == config.AuthInjected {
+			o.BaseURL = cfg.LLMBaseURL
+			log.Info("model auth: Gemini API with a placeholder key; the egress puts the real one on the request", "baseURL", cfg.LLMBaseURL)
 		} else {
 			log.Info("model auth: Gemini API key from a file")
 		}

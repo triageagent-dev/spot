@@ -401,6 +401,18 @@ func TestSubstrateRuntimeHoldsNoCredentialAndWaitsForNothing(t *testing.T) {
 	}
 }
 
+// A Gemini actor holds no key either: it sends the placeholder and the egress
+// in front of the Gemini API puts the real key on the request.
+func TestSubstrateRuntimeRunsGeminiWithAnInjectedKey(t *testing.T) {
+	c, err := Parse(with(substrateArgs, "--llm-provider", "gemini"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LLMProvider != ProviderGemini || c.LLMAuth != AuthInjected || c.Model != DefaultGeminiModel || c.GeminiKeyFile != "" {
+		t.Fatalf("%+v", c)
+	}
+}
+
 func TestSubstrateRuntimeRefusesWhatDoesNotFit(t *testing.T) {
 	for name, args := range map[string][]string{
 		"a model key":            with(substrateArgs, "--anthropic-key-file", "/s/key"),
@@ -410,7 +422,8 @@ func TestSubstrateRuntimeRefusesWhatDoesNotFit(t *testing.T) {
 		"no certificate":         with(substrateArgs, "--core-ca-fingerprint", ""),
 		"no listen address":      with(substrateArgs, "--listen", ""),
 		"an unknown runtime":     with(substrateArgs, "--runtime", "lambda"),
-		"gemini with injection":  with(substrateArgs, "--llm-provider", "gemini"),
+		"gemini with a key file": with(substrateArgs, "--llm-provider", "gemini", "--gemini-key-file", "/s/key"),
+		"gemini with federation": with(substrateArgs, "--llm-provider", "gemini", "--llm-auth", "federation"),
 	} {
 		if _, err := Parse(args, io.Discard); err == nil {
 			t.Errorf("%s was accepted", name)

@@ -25,9 +25,11 @@ type GeminiOptions struct {
 	// cache (see Gemini). Off, the API's implicit caching is all there is.
 	Cache bool
 
-	// Auth is AuthKey (the Gemini API with a key from a file) or AuthVertex
-	// (Gemini on Vertex AI through Application Default Credentials). Federation
-	// is an Anthropic auth mode.
+	// Auth is AuthKey (the Gemini API with a key from a file), AuthInjected
+	// (the Gemini API with a placeholder key that the egress in front of the
+	// API replaces: the spot holds none) or AuthVertex (Gemini on Vertex AI
+	// through Application Default Credentials). Federation is an Anthropic
+	// auth mode.
 	Auth  string
 	Model string
 
@@ -63,9 +65,11 @@ type Gemini struct {
 	vertex  *genai.Client
 	model   string
 	keyFile string
-	baseURL string
-	httpc   *http.Client
-	calls   atomic.Int64
+	// injected: the key sent is a placeholder the egress replaces.
+	injected bool
+	baseURL  string
+	httpc    *http.Client
+	calls    atomic.Int64
 }
 
 // Default hosts, passed to the SDK explicitly so that a stray
@@ -106,6 +110,11 @@ func NewGemini(ctx context.Context, o GeminiOptions) (*Gemini, error) {
 		if g.baseURL == "" {
 			g.baseURL = geminiAPIHost
 		}
+	case AuthInjected:
+		g.injected = true
+		if g.baseURL == "" {
+			g.baseURL = geminiAPIHost
+		}
 	case AuthVertex:
 		if o.VertexProject == "" {
 			return nil, errors.New("llm: vertex needs a project")
@@ -130,7 +139,7 @@ func NewGemini(ctx context.Context, o GeminiOptions) (*Gemini, error) {
 	case AuthFederation:
 		return nil, errors.New("llm: federation is an Anthropic auth mode")
 	default:
-		return nil, fmt.Errorf("llm: auth %q is not one of key, vertex", o.Auth)
+		return nil, fmt.Errorf("llm: auth %q is not one of key, injected, vertex", o.Auth)
 	}
 	return g, nil
 }
@@ -148,9 +157,12 @@ func (g *Gemini) client(ctx context.Context) (*genai.Client, error) {
 	if g.vertex != nil {
 		return g.vertex, nil
 	}
-	key, err := readKey(g.keyFile)
-	if err != nil {
-		return nil, err
+	key := injectedKey
+	if !g.injected {
+		var err error
+		if key, err = readKey(g.keyFile); err != nil {
+			return nil, err
+		}
 	}
 	return genai.NewClient(ctx, &genai.ClientConfig{
 		Backend: genai.BackendGeminiAPI, APIKey: key, HTTPClient: g.httpc,

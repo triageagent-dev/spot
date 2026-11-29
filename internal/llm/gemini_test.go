@@ -523,6 +523,23 @@ func TestGeminiKeyIsReadOnEveryRequest(t *testing.T) {
 	}
 }
 
+// With injected auth the spot holds no key: it sends the placeholder, which the
+// egress replaces, and reads no file and no environment.
+func TestGeminiInjectedSendsThePlaceholderKey(t *testing.T) {
+	t.Setenv("GOOGLE_API_KEY", "env-key")
+	s := newGeminiServer(t, func(int) (int, string) { return 200, okReply })
+	g, err := NewGemini(context.Background(), GeminiOptions{Auth: AuthInjected, Model: "gemini-2.5-flash", BaseURL: s.URL, HTTPClient: s.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Complete(context.Background(), Request{Messages: []Message{UserText("hi")}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.headers[0].Get("x-goog-api-key"); got != injectedKey {
+		t.Errorf("key = %q, want the placeholder", got)
+	}
+}
+
 func TestGeminiIgnoresTheEnvironment(t *testing.T) {
 	t.Setenv("GOOGLE_API_KEY", "env-key")
 	t.Setenv("GEMINI_API_KEY", "env-key-2")

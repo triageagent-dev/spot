@@ -240,8 +240,8 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.SkillsFile, "skills-file", "", "JSON file listing the skills this spot declares on its agent card beside the built-in cluster skill and one per connector: [{id, name, description, tags}]; empty = none")
 	fs.StringVar(&c.SkillsJSON, "skills-json", "", "the skills as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --skills-file")
 	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini")
-	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
-	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected: the API's URL when it is not https://api.anthropic.com (for example an in-cluster proxy); only with --llm-auth=injected")
+	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
+	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected: the API's URL when it is not the provider's own (for example an in-cluster proxy); only with --llm-auth=injected")
 	fs.StringVar(&c.Runtime, "runtime", RuntimeDeployment, "where the spot runs: deployment (a pod with a websocket to the core) or substrate (an Agent Substrate actor, woken by the core over HTTP; the core's ADR-107)")
 	fs.BoolVar(&c.TaskActorMode, "task-actor", false, "substrate: makes this a task actor, an A2A agent the core made for one piece of work. It takes one message/send whose bearer is its task token, confirms the task with the core (--core-api-url), runs it and never joins the core")
 	fs.StringVar(&c.Listen, "listen", DefaultListen, "substrate: the address the actor listens on, for /readyz and the core's requests")
@@ -582,10 +582,15 @@ func (c *Config) Validate() error {
 			}
 			req(c.VertexProject, "vertex-project")
 			req(c.VertexRegion, "vertex-region")
-		case AuthFederation, AuthInjected:
-			errs = append(errs, fmt.Errorf("--llm-auth=%s is an Anthropic auth mode: use key or vertex with --llm-provider=gemini", c.LLMAuth))
+		case AuthInjected:
+			if c.GeminiKeyFile != "" {
+				errs = append(errs, errors.New("--gemini-key-file must not be given with --llm-auth=injected: the spot holds no key"))
+			}
+			only(AuthVertex, map[string]string{"vertex-project": c.VertexProject})
+		case AuthFederation:
+			errs = append(errs, fmt.Errorf("--llm-auth=%s is an Anthropic auth mode: use key, injected or vertex with --llm-provider=gemini", c.LLMAuth))
 		default:
-			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, vertex", c.LLMAuth))
+			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, injected, vertex", c.LLMAuth))
 		}
 	default:
 		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini", c.LLMProvider))
