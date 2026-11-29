@@ -957,3 +957,37 @@ func TestLinkIdentityToken(t *testing.T) {
 		t.Error("no new hello was asked for")
 	}
 }
+
+// After a wake report the core ends the actor's token. A turn that follows in
+// the same run takes a new one first, and a turn that follows none does not.
+func TestLinkRenewsItsTokenAfterAWakeReport(t *testing.T) {
+	c := newLinkCore(t)
+	l, _, _ := upLink(t, c)
+	hellos := func() int {
+		c.lmu.Lock()
+		defer c.lmu.Unlock()
+		return len(c.hellos)
+	}
+	first := hellos()
+	if err := l.RenewAfterReport(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hellos() != first {
+		t.Fatal("a hello with no wake reported")
+	}
+	l.ReportWake(Wake{TS: time.Now().UnixMilli(), Reason: "tick", Lane: "long", Outcome: "turn"})
+	l.Idle()
+	if err := l.RenewAfterReport(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hellos() != first+1 {
+		t.Fatalf("hellos after a reported wake: %d, want %d", hellos(), first+1)
+	}
+	// the new token stands until the next report
+	if err := l.RenewAfterReport(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hellos() != first+1 {
+		t.Fatalf("a second hello with nothing reported since: %d", hellos())
+	}
+}
