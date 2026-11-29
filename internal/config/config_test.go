@@ -527,3 +527,25 @@ func TestAnInjectedTelemetryTokenIsForTheSubstrateRuntimeAndNeedsNoFile(t *testi
 		t.Error("a deployment cannot have its token injected")
 	}
 }
+
+// An actor may use federation only with the identity token the core signs,
+// by the core: it has no projected token file.
+func TestSubstrateRuntimeTakesFederationWithTheActorsToken(t *testing.T) {
+	ids := []string{"--llm-auth", "federation", "--anthropic-federation-rule-id", "fdrl_example",
+		"--anthropic-org-id", "00000000-0000-0000-0000-000000000000", "--anthropic-service-account-id", "svac_example"}
+	c, err := Parse(with(with(substrateArgs, ids...), "--anthropic-identity-token-from-core"), io.Discard)
+	if err != nil || !c.IdentityTokenFromCore || c.LLMAuth != AuthFederation {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for name, args := range map[string][]string{
+		"federation with no token source":    with(substrateArgs, ids...),
+		"federation with a token file":       with(with(substrateArgs, ids...), "--anthropic-identity-token-file", "/t"),
+		"both sources":                       with(with(substrateArgs, ids...), "--anthropic-identity-token-from-core", "--anthropic-identity-token-file", "/t"),
+		"the actor's token with a key":       with(substrateArgs, "--anthropic-identity-token-from-core"),
+		"the actor's token outside an actor": with(with(required, ids...), "--anthropic-identity-token-from-core"),
+	} {
+		if _, err := Parse(args, io.Discard); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}

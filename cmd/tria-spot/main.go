@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -82,7 +83,16 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		return 1
 	}
 
-	model, err := newModel(ctx, cfg, log)
+	// The link is made after the model client, and the client asks for the
+	// identity token only at its first exchange: the holder is filled then.
+	var identityFrom atomic.Pointer[triggers.Link]
+	model, err := newModel(ctx, cfg, log, func(ctx context.Context) (string, error) {
+		l := identityFrom.Load()
+		if l == nil {
+			return "", errors.New("identity token: this process has no link to the core (a task actor has none)")
+		}
+		return l.IdentityToken(ctx)
+	})
 	if err != nil {
 		log.Error("model client", "err", err)
 		return 1
@@ -192,6 +202,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		}
 		if l, ok := tc.(*triggers.Link); ok {
 			link = l
+			identityFrom.Store(l)
 			// The server listens at once and the link starts with the core's first
 			// request, which the process then waits for.
 			shutdown, err := serve(cfg.Listen, l.Handler(), log)
@@ -288,7 +299,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 
 // newModel builds the model client for the configured provider and auth mode.
 // It fails at once on a key file it cannot read or a mode with missing ids.
-func newModel(ctx context.Context, cfg config.Config, log *slog.Logger) (llm.Client, error) {
+func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identityToken func(context.Context) (string, error)) (llm.Client, error) {
 	log.Info("model", "provider", cfg.LLMProvider, "id", cfg.Model, "effort", cfg.Effort, "maxSteps", cfg.MaxSteps, "maxToolCalls", cfg.MaxToolCalls, "maxTurnTokens", cfg.MaxTurnTokens)
 	if cfg.LLMProvider == config.ProviderGemini {
 		o := llm.GeminiOptions{Auth: cfg.LLMAuth, Model: cfg.Model, KeyFile: cfg.GeminiKeyFile}
@@ -307,6 +318,11 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger) (llm.Cli
 		o.Federation = llm.Federation{
 			RuleID: cfg.FederationRuleID, OrganizationID: cfg.AnthropicOrgID, ServiceAccountID: cfg.AnthropicServiceAcctID,
 			WorkspaceID: cfg.AnthropicWorkspaceID, IdentityTokenFile: cfg.IdentityTokenFile,
+		}
+		if cfg.IdentityTokenFromCore {
+			o.Federation.IdentityToken = identityToken
+			log.Info("model auth: Anthropic workload identity federation with an identity token the core signs", "rule", cfg.FederationRuleID, "serviceAccount", cfg.AnthropicServiceAcctID)
+			break
 		}
 		// The kubelet projects the token; absent here only means it is not mounted yet.
 		if _, err := os.Stat(cfg.IdentityTokenFile); err != nil {
