@@ -1794,6 +1794,7 @@ func (s *Supervisor) startSide(ctx context.Context, reason prompt.Reason, facts 
 	if s.fast == nil || s.side != nil || s.paused() {
 		return false
 	}
+	s.renewToken(ctx)
 	rctx, rcancel := context.WithTimeout(ctx, 20*time.Second)
 	rules, hold, rerr := s.core.StandingNotes(rctx, s.cfg.Name)
 	rcancel()
@@ -1936,6 +1937,28 @@ func (s *Supervisor) interject(ctx context.Context, inj Interjector) {
 }
 
 // turn runs one wake.
+// tokenRenewer is a channel to the core whose access token ends when a wake is
+// reported (triggers.Link: the core suspends the actor then).
+type tokenRenewer interface {
+	RenewAfterReport(context.Context) error
+}
+
+// renewToken takes a new access token before a turn's first request to the
+// core, when the last one ended with the wake that was reported. Without it a
+// turn that follows another at once reads no standing notes: the core refuses
+// the request, and only a later tool call says hello again.
+func (s *Supervisor) renewToken(ctx context.Context) {
+	r, ok := s.trig.(tokenRenewer)
+	if !ok {
+		return
+	}
+	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := r.RenewAfterReport(rctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("no new access token before the turn; its first requests to the core may be refused", "err", err)
+	}
+}
+
 func (s *Supervisor) turn(ctx context.Context, p *pending) {
 	sess := s.led.LoadSession()
 	interrupted := sess.Running
@@ -1953,6 +1976,7 @@ func (s *Supervisor) turn(ctx context.Context, p *pending) {
 		s.status.HeldEdges = 0
 	}
 	used := s.led.Usage().Tokens
+	s.renewToken(ctx)
 	s.refreshIdentity(ctx, false, identityEvery)
 	rctx, rcancel := context.WithTimeout(ctx, 20*time.Second)
 	rules, hold, rerr := s.core.StandingNotes(rctx, s.cfg.Name)

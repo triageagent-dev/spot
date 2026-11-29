@@ -85,6 +85,7 @@ type Link struct {
 	// running and waits for a wake report to mark it suspended.
 	owed         bool
 	bearer       string
+	reported     bool   // a wake report reached the core since the token was taken: the core ends the token
 	prevBearer   string // the token before the last hello: the core may still be sending it
 	tokenExp     time.Time
 	actor        string
@@ -146,6 +147,21 @@ func (l *Link) Refresh(ctx context.Context) error {
 		return err
 	}
 	return l.connect(ctx)
+}
+
+// RenewAfterReport says hello again when a wake was reported to the core since
+// the access token was taken, and does nothing otherwise. The supervisor calls
+// it before the first request of a turn: after a wake report the core ends the
+// token, and a turn that follows at once, in the same run, would have its
+// first requests to the core refused.
+func (l *Link) RenewAfterReport(ctx context.Context) error {
+	l.mu.Lock()
+	reported := l.reported
+	l.mu.Unlock()
+	if !reported {
+		return nil
+	}
+	return l.Refresh(ctx)
 }
 
 // WaitReady blocks until the first hello is done: the spot has its access token,
@@ -268,6 +284,14 @@ func (l *Link) Idle() {
 			sent++
 		}
 		wakes = wakes[sent:]
+		if sent > 0 {
+			// The core suspends an actor a moment after its wake report, and the
+			// access token ends there. A turn that starts before the suspend has
+			// happened would use a token the core no longer takes.
+			l.mu.Lock()
+			l.reported = true
+			l.mu.Unlock()
+		}
 	}
 	if len(turns) == 0 && st == nil && len(wakes) == 0 {
 		return
@@ -430,6 +454,7 @@ func (l *Link) takeToken(t *tokenFrame) {
 		l.prevBearer = l.bearer
 	}
 	l.bearer, l.tokenExp = t.Value, exp
+	l.reported = false
 	l.mu.Unlock()
 }
 
