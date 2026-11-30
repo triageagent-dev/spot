@@ -427,9 +427,11 @@ func (r *Registry) Call(ctx context.Context, name string, input json.RawMessage)
 	r.mu.Lock()
 	rt, ok := r.routes[name]
 	s := r.sessions[rt.server]
-	held := ok && r.heldForRecall(rt)
+	past, _ := ctx.Value(pastCapKey{}).(bool)
+	past = past && rt.server == CoreServer && rt.tool == sayInWorkspace
+	held := ok && !past && r.heldForRecall(rt)
 	gate := ""
-	if ok && !held {
+	if ok && !held && !past {
 		gate = r.heldForPost(rt)
 	}
 	r.mu.Unlock()
@@ -603,6 +605,32 @@ func inList(list []string, name string) bool {
 		}
 	}
 	return false
+}
+
+type pastCapKey struct{}
+
+// PastCap marks the context of the answer a turn may still send once a cap of
+// the turn is spent. The gates that wait for a read or a note let that answer
+// through, since the calls that would open them are refused by then. The check
+// of what it replies to still applies.
+func PastCap(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pastCapKey{}, true)
+}
+
+// IsAnswer reports whether a call answers a request in the spot's bus:
+// say_in_workspace with the id it replies to, with or without a prefix the
+// model added.
+func IsAnswer(name string, input json.RawMessage) bool {
+	if i := strings.LastIndexAny(name, ":."); i >= 0 && i < len(name)-1 {
+		name = name[i+1:]
+	}
+	if name != sayInWorkspace && name != CoreServer+Sep+sayInWorkspace {
+		return false
+	}
+	var m struct {
+		ReplyTo string `json:"reply_to"`
+	}
+	return json.Unmarshal(input, &m) == nil && m.ReplyTo != ""
 }
 
 // IsFinish reports whether name is the spot's finish tool, with or without a

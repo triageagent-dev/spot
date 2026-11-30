@@ -61,6 +61,10 @@ type Turn struct {
 
 // Result is what a turn did.
 type Result struct {
+	// answerTries and answered track the answer sent past a cap (mayAnswer).
+	answerTries int
+	answered    bool
+
 	// Text is the final assistant text, for logs; nobody reads it.
 	Text string
 	// Summary is what the model passed to finish.
@@ -200,12 +204,15 @@ func FirstMessage(prompt string, down []string, c Caps) string {
 }
 
 // toolLimitText is the result of a tool call refused at the cap.
-const toolLimitText = "not run: this turn has used its %d tool calls. Do not call more tools. " +
-	"Answer from what you have, say what is still open, then call schedule_next and finish."
+const toolLimitText = "not run: this turn has used its %d tool calls. " + wrapUpText
 
 // tokenLimitText is the result of a tool call refused at the token cap.
-const tokenLimitText = "not run: this turn has used its token budget (%d tokens, every step sends the whole conversation again). " +
-	"Do not call more tools. Answer from what you have, say what is still open, then call schedule_next and finish."
+const tokenLimitText = "not run: this turn has used its token budget (%d tokens, every step sends the whole conversation again). " + wrapUpText
+
+// wrapUpText says what a turn past a cap can still do (mayAnswer).
+const wrapUpText = "Do not call more tools, with one exception: your answer to an open request still goes, " +
+	"with say_in_workspace, room \"bus\" and reply_to the request id. Send it now from what you have, " +
+	"say what is still open, then call schedule_next and finish."
 
 // Agent runs turns, one at a time.
 type Agent struct {
@@ -356,6 +363,19 @@ func (a *Agent) Run(ctx context.Context, t Turn) (res Result) {
 	}
 
 	first := FirstMessage(t.Prompt, a.o.Tools.Down(), Caps{MaxSteps: a.o.MaxSteps, MaxToolCalls: a.o.MaxToolCalls, MaxTurnTokens: a.o.MaxTurnTokens})
+	call := func(callCtx context.Context, c llm.Block) (string, bool) {
+		span := root.Tool(c.Name, c.ID, c.Input)
+		began := time.Now()
+		content, isErr := a.o.Tools.Call(callCtx, c.Name, c.Input)
+		span.End(content, isErr)
+		tr.add("tool", c.Name, began, 0)
+		attrs := []any{"tool", c.Name, "ms", time.Since(began).Milliseconds(), "error", isErr}
+		if a.o.LogContent {
+			attrs = append(attrs, "input", clip(string(c.Input), 600))
+		}
+		log.Debug("tool call", attrs...)
+		return content, isErr
+	}
 	steps := Steps{
 		Complete: func(req llm.Request) (llm.Response, error) {
 			chat := root.Chat(a.o.Model, req)
@@ -369,23 +389,12 @@ func (a *Agent) Run(ctx context.Context, t Turn) (res Result) {
 			tr.add("model", name, began, resp.Usage.Billable())
 			return resp, err
 		},
-		Call: func(c llm.Block) (string, bool) {
-			span := root.Tool(c.Name, c.ID, c.Input)
-			began := time.Now()
-			content, isErr := a.o.Tools.Call(ctx, c.Name, c.Input)
-			span.End(content, isErr)
-			tr.add("tool", c.Name, began, 0)
-			attrs := []any{"tool", c.Name, "ms", time.Since(began).Milliseconds(), "error", isErr}
-			if a.o.LogContent {
-				attrs = append(attrs, "input", clip(string(c.Input), 600))
-			}
-			log.Debug("tool call", attrs...)
-			return content, isErr
-		},
-		Finished: func() bool { _, done := a.o.Tools.Finished(); return done },
-		Stopped:  ctx.Err,
-		IsStop:   func(err error) bool { return isCtxErr(ctx, err) },
-		Take:     a.take, FinishOrTake: a.finishOrTake,
+		Call:        func(c llm.Block) (string, bool) { return call(ctx, c) },
+		CallPastCap: func(c llm.Block) (string, bool) { return call(tools.PastCap(ctx), c) },
+		Finished:    func() bool { _, done := a.o.Tools.Finished(); return done },
+		Stopped:     ctx.Err,
+		IsStop:      func(err error) bool { return isCtxErr(ctx, err) },
+		Take:        a.take, FinishOrTake: a.finishOrTake,
 	}
 	if a.o.LogContent {
 		steps.Text = func(step int, text string) { log.Debug("model text", "step", step, "text", clip(text, 600)) }

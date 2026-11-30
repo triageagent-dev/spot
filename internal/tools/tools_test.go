@@ -581,6 +581,60 @@ func TestNothingIsPostedBeforeTheMemoryIsReadAndANoteWritten(t *testing.T) {
 	}
 }
 
+// The answer a turn sends past a cap does not wait for a read or a note, which
+// are refused by then. What it replies to is still checked, and nothing else
+// gets through.
+func TestTheAnswerPastACapDoesNotWaitForTheGates(t *testing.T) {
+	url, _ := fakeServer(t)
+	r := newRegistry(t, url, func(o *Options) {
+		o.PostGate, o.RecallFirst = true, true
+		o.ReplyCheck = func(replyTo string) string {
+			if replyTo == "$wrong" {
+				return "not sent: wrong request"
+			}
+			return ""
+		}
+		o.Core.Allow = []string{"say_in_workspace", "comment_on_issue", "search_memory", "get_memory_context", "upsert_memory_item"}
+	})
+	r.Begin()
+	if _, err := r.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	answer := json.RawMessage(`{"reply_to":"$ask","body":"found"}`)
+	if c, isErr := r.Call(context.Background(), "core__say_in_workspace", answer); !isErr {
+		t.Errorf("within the caps the gates hold: %q", c)
+	}
+	past := PastCap(context.Background())
+	if c, isErr := r.Call(past, "core__say_in_workspace", json.RawMessage(`{"reply_to":"$wrong"}`)); !isErr || !strings.Contains(c, "wrong request") {
+		t.Errorf("the reply check: %q %v", c, isErr)
+	}
+	if c, isErr := r.Call(past, "core__say_in_workspace", answer); isErr || c != "say_in_workspace" {
+		t.Errorf("the answer past a cap: %q %v", c, isErr)
+	}
+	if c, isErr := r.Call(past, "core__comment_on_issue", nil); !isErr {
+		t.Errorf("only the answer is let through: %q", c)
+	}
+}
+
+func TestIsAnswer(t *testing.T) {
+	reply := json.RawMessage(`{"reply_to":"$ask"}`)
+	for _, name := range []string{"core__say_in_workspace", "say_in_workspace", "default_api:core__say_in_workspace"} {
+		if !IsAnswer(name, reply) {
+			t.Errorf("%q with reply_to is an answer", name)
+		}
+	}
+	for name, in := range map[string]json.RawMessage{
+		"core__say_in_workspace": json.RawMessage(`{"body":"news"}`),
+		"core__comment_on_issue": reply,
+		"kube__say_in_workspace": reply,
+		"say_in_workspace":       json.RawMessage(`not json`),
+	} {
+		if IsAnswer(name, in) {
+			t.Errorf("%q %s is no answer", name, in)
+		}
+	}
+}
+
 func TestASearchOfTheNotesIsTheReadThePostGateWants(t *testing.T) {
 	url, _ := fakeServer(t)
 	r := newRegistry(t, url, func(o *Options) {

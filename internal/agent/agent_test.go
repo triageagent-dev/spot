@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -431,6 +432,72 @@ func TestAModelThatKeepsCallingToolsAfterTheTokenCapEndsTheTurn(t *testing.T) {
 	res := newAgent(f, ft, func(o *Options) { o.MaxToolCalls = 20; o.MaxTurnTokens = 100 }).Run(context.Background(), Turn{Prompt: "p"})
 	if !res.ToolLimit || !res.TokenLimit || res.Failed || res.Err != nil || len(ft.calls) != 0 {
 		t.Errorf("calls %v result %+v", ft.calls, res)
+	}
+}
+
+// A turn past its token cap still sends the answer to an open request: the
+// work is done, and without this nobody is told until another turn.
+func TestPastTheTokenCapTheAnswerToARequestStillGoes(t *testing.T) {
+	ft := newFakeTools()
+	ft.results["core__say_in_workspace"] = "posted"
+	read := llm.Call{Name: "core__list_open_issues"}
+	answer := llm.Call{Name: "core__say_in_workspace", Input: `{"room":"bus","reply_to":"$ask","body":"found"}`}
+	f := llm.NewFake(
+		llm.ToolUse(u, read), // 160 billed: under the cap of 100 only before this step
+		llm.ToolUse(u, answer, llm.Call{Name: "finish", Input: `{"summary":"answered"}`}),
+		llm.EndTurn("never", u))
+	res := newAgent(f, ft, func(o *Options) { o.MaxTurnTokens = 100 }).Run(context.Background(), Turn{Prompt: "p"})
+	if res.Failed || res.TokenLimit || res.Summary != "answered" {
+		t.Fatalf("result %+v", res)
+	}
+	if !slices.Equal(ft.calls, []string{"core__say_in_workspace", "finish"}) {
+		t.Fatalf("the read is refused and the answer goes: %v", ft.calls)
+	}
+	if rs := f.Requests()[1].Messages[2].Content; !strings.Contains(rs[0].Content, "reply_to") {
+		t.Errorf("the model is not told its answer still goes: %q", rs[0].Content)
+	}
+}
+
+func TestPastTheCapOneAnswerGoesAndNothingElse(t *testing.T) {
+	ft := newFakeTools()
+	ft.results["core__say_in_workspace"] = "posted"
+	read := llm.Call{Name: "core__list_open_issues"}
+	answer := llm.Call{Name: "core__say_in_workspace", Input: `{"reply_to":"$ask"}`}
+	other := llm.Call{Name: "core__say_in_workspace", Input: `{"body":"more news"}`}
+	f := llm.NewFake(llm.ToolUse(u, read), llm.ToolUse(u, other), llm.ToolUse(u, other), llm.EndTurn("never", u))
+	res := newAgent(f, ft, func(o *Options) { o.MaxToolCalls = 1 }).Run(context.Background(), Turn{Prompt: "p"})
+	// The post that answers nothing is refused and, asked for after the model
+	// was told, ends the turn.
+	if !res.ToolLimit || !slices.Equal(ft.calls, []string{"core__list_open_issues"}) {
+		t.Fatalf("calls %v result %+v", ft.calls, res)
+	}
+
+	ft = newFakeTools()
+	ft.results["core__say_in_workspace"] = "posted"
+	f = llm.NewFake(llm.ToolUse(u, read), llm.ToolUse(u, answer), llm.ToolUse(u, answer), llm.EndTurn("never", u))
+	res = newAgent(f, ft, func(o *Options) { o.MaxToolCalls = 1 }).Run(context.Background(), Turn{Prompt: "p"})
+	if res.Failed || !slices.Equal(ft.calls, []string{"core__list_open_issues", "core__say_in_workspace"}) {
+		t.Fatalf("a second answer ran: calls %v result %+v", ft.calls, res)
+	}
+	if rs := f.Requests()[3].Messages[6].Content; !rs[0].IsError || !strings.Contains(rs[0].Content, "not run") {
+		t.Errorf("a second answer is refused: %+v", rs)
+	}
+}
+
+func TestPastTheCapAnAnswerThatDidNotGoIsTriedOnceMore(t *testing.T) {
+	ft := newFakeTools()
+	ft.results["core__say_in_workspace"] = "!not sent: reply_to must be the id of the request"
+	read := llm.Call{Name: "core__list_open_issues"}
+	answer := llm.Call{Name: "core__say_in_workspace", Input: `{"reply_to":"$wrong"}`}
+	finish := llm.Call{Name: "finish", Input: `{"summary":"done"}`}
+	f := llm.NewFake(llm.ToolUse(u, read), llm.ToolUse(u, answer, finish), llm.ToolUse(u, answer, finish), llm.EndTurn("never", u))
+	res := newAgent(f, ft, func(o *Options) { o.MaxToolCalls = 1 }).Run(context.Background(), Turn{Prompt: "p"})
+	if res.Summary != "done" || res.Steps != 3 {
+		t.Fatalf("the turn must not end on the first answer that did not go: %+v", res)
+	}
+	want := []string{"core__list_open_issues", "core__say_in_workspace", "core__say_in_workspace", "finish"}
+	if !slices.Equal(ft.calls, want) {
+		t.Fatalf("calls %v", ft.calls)
 	}
 }
 
