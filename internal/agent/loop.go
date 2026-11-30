@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/triageagent-dev/spot/internal/llm"
 	"github.com/triageagent-dev/spot/internal/tools"
@@ -18,6 +19,9 @@ type Steps struct {
 	Complete func(req llm.Request) (llm.Response, error)
 	// Call runs one tool call. A tool failure is a result, never an error.
 	Call func(c llm.Block) (content string, isError bool)
+	// CallPastCap runs the answer a turn may still send once a cap is spent
+	// (tools.PastCap). Nil: past a cap nothing but the spot's own tools runs.
+	CallPastCap func(c llm.Block) (content string, isError bool)
 	// Finished reports whether the model has called finish.
 	Finished func() bool
 	// Stopped says why the turn must end now (shutdown, time is up), or nil.
@@ -100,7 +104,7 @@ func RunLoop(s Steps, c Caps, rq Request, first string, log *slog.Logger) (res R
 				}
 				continue
 			}
-			if told && !onlyBuiltins(calls) {
+			if told && !onlyBuiltins(calls) && !hasAnswer(s, &res, calls) {
 				// The model was told the cap was reached and still asks for tools.
 				res.ToolLimit = true
 				res.TokenLimit = res.ToolCalls < c.MaxToolCalls && overTokens(c, &res)
@@ -207,11 +211,20 @@ func runTools(s Steps, c Caps, calls []llm.Block, res *Result) (out []llm.Block,
 			continue
 		}
 		if text := limitText(c, res); text != "" && !tools.IsBuiltin(call.Name) {
-			refused = true
-			out[i] = llm.ToolResult(call.ID, text, true)
+			if !mayAnswer(s, res, call) {
+				refused = true
+				out[i] = llm.ToolResult(call.ID, text, true)
+				continue
+			}
+			res.answerTries++
+			content, isErr := callTool(s.CallPastCap, call, res)
+			res.answered = !isErr
+			// With a try left, the turn does not end on an answer that did not go.
+			held = held || (isErr && res.answerTries < maxAnswerTries)
+			out[i] = llm.ToolResult(call.ID, content, isErr)
 			continue
 		}
-		content, isErr := callTool(s, call, res)
+		content, isErr := callTool(s.Call, call, res)
 		held = held || (isErr && tools.Held(content))
 		out[i] = llm.ToolResult(call.ID, content, isErr)
 	}
@@ -223,7 +236,7 @@ func runTools(s Steps, c Caps, calls []llm.Block, res *Result) (out []llm.Block,
 			out[i] = llm.ToolResult(call.ID, finishHeldText, true)
 			continue
 		}
-		content, isErr := callTool(s, call, res)
+		content, isErr := callTool(s.Call, call, res)
 		out[i] = llm.ToolResult(call.ID, content, isErr)
 	}
 	return out, refused
@@ -235,14 +248,27 @@ const finishHeldText = "not finished: a call in this step did not run (see its r
 	"or, if you will not do it, say so plainly in your summary; do not report as done what did not run. Then call finish."
 
 // callTool runs one tool call of the model and counts it.
-func callTool(s Steps, c llm.Block, res *Result) (content string, isErr bool) {
+func callTool(run func(llm.Block) (string, bool), c llm.Block, res *Result) (content string, isErr bool) {
 	if !json.Valid(c.Input) {
 		content, isErr = "the tool input was not valid JSON", true
 	} else {
-		content, isErr = s.Call(c)
+		content, isErr = run(c)
 	}
 	res.ToolCalls++
 	return content, isErr
+}
+
+// maxAnswerTries is how often a turn past a cap may try to send its answer:
+// once, and once more when that did not go, as for a wrong reply_to.
+const maxAnswerTries = 2
+
+// mayAnswer reports whether call is the answer a turn past a cap may still send.
+func mayAnswer(s Steps, res *Result, call llm.Block) bool {
+	return s.CallPastCap != nil && !res.answered && res.answerTries < maxAnswerTries && tools.IsAnswer(call.Name, call.Input)
+}
+
+func hasAnswer(s Steps, res *Result, calls []llm.Block) bool {
+	return slices.ContainsFunc(calls, func(c llm.Block) bool { return mayAnswer(s, res, c) })
 }
 
 // overTokens reports whether the turn has spent its token cap.
