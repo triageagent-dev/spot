@@ -1261,3 +1261,40 @@ func TestCoreRefusingTheTokenIsRetriedAfterAFreshHello(t *testing.T) {
 		t.Errorf("no hook: %v", err)
 	}
 }
+
+func TestAQuietTickWritesNoNote(t *testing.T) {
+	url, _ := fakeServer(t)
+	call := func(wake, in string) (string, bool) {
+		r := newRegistry(t, url, func(o *Options) {
+			o.Core.Allow = []string{"upsert_memory_item"}
+			o.SpotName = "example"
+			o.ResultMax = 1000
+		})
+		r.Begin()
+		r.Wake(wake)
+		if _, err := r.List(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return r.Call(context.Background(), "core__upsert_memory_item", json.RawMessage(in))
+	}
+	for _, c := range []struct {
+		name, wake, in string
+		refused        bool
+	}{
+		{"a tick log by its title", "tick", `{"title":"Tick 13:50Z log","content":"bus empty"}`, true},
+		{"a tick log in other words", "tick", `{"title":"example-spot tick 01:46Z","content":"x"}`, true},
+		{"a time and nothing new", "tick", `{"title":"13:50Z status","content":"Bus empty, no requests. Watch list unchanged."}`, true},
+		{"a finding with a time", "tick", `{"title":"23:00Z ri-service 2380ms step","content":"caller notification-api, known auth latency family"}`, false},
+		{"a rule that names ticks", "tick", `{"title":"Rule: no checks on a tick","content":"Den: do not look at issues"}`, true},
+		{"a person's request on a human wake", "human", `{"title":"Tick 13:50Z log","content":"bus empty"}`, false},
+		{"a note with no time", "tick", `{"title":"pref-api latency","content":"nothing new since yesterday"}`, false},
+	} {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			got, isErr := call(c.wake, c.in)
+			if c.refused != (isErr && strings.Contains(got, "finish with a one-line summary")) {
+				t.Errorf("refused=%v, got %q (error %v)", c.refused, got, isErr)
+			}
+		})
+	}
+}

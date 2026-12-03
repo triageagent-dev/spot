@@ -327,6 +327,9 @@ func (a *Agent) Run(ctx context.Context, t Turn) (res Result) {
 	}
 	a.o.Tools.Begin()
 	defer a.o.Tools.End()
+	if w, ok := a.o.Tools.(interface{ Wake(string) }); ok {
+		w.Wake(t.Reason)
+	}
 	if k, ok := a.o.Tools.(interface{ NotesRead() }); ok && t.NotesRead {
 		k.NotesRead()
 	}

@@ -173,6 +173,7 @@ type Registry struct {
 	notes    bool           // the supervisor read the standing notes for this turn (see NotesRead)
 	limited  bool           // List offers only HoldTools and the built-ins (see Limit)
 	task     bool           // the turn is a task's (see Task)
+	wake     string         // why the turn was woken: tick, edge, human... (see Wake)
 	read     bool           // a ContextTools call succeeded in this turn
 	noted    bool           // a NoteTools call succeeded in this turn
 	hops     map[string]int // the hop of each message of the bus this turn read
@@ -220,6 +221,14 @@ func (r *Registry) Task(on bool) {
 
 // Begin starts a turn: what the built-in tools recorded in the last one is
 // forgotten and any connection left open is closed.
+// Wake says why the turn was woken. A tick that has nothing to look at
+// leaves no note (see idleNoteRefusal).
+func (r *Registry) Wake(reason string) {
+	r.mu.Lock()
+	r.wake = reason
+	r.mu.Unlock()
+}
+
 func (r *Registry) Begin() {
 	r.End()
 	r.mu.Lock()
@@ -463,6 +472,11 @@ func (r *Registry) Call(ctx context.Context, name string, input json.RawMessage)
 		}
 		var refusal string
 		if args, refusal = r.withHop(args); refusal != "" {
+			return refusal, true
+		}
+	}
+	if rt.server == CoreServer && rt.tool == upsertMemoryItem {
+		if refusal := r.idleNoteRefusal(args); refusal != "" {
 			return refusal, true
 		}
 	}
@@ -800,6 +814,38 @@ func (r *Registry) quickLineRefusal(args json.RawMessage) string {
 		return ""
 	}
 	return "not sent: you started a task in this turn, and the task posts the answer. A line from you now would reach the person apart from it and answer them twice. Say nothing in the bus and finish; the goal of the task must say to post the result with reply_to the request id."
+}
+
+var (
+	tickTitle   = regexp.MustCompile(`(?i)\btick\b`)
+	clockTime   = regexp.MustCompile(`\b\d{1,2}:\d{2}\s?Z?\b`)
+	nothingNews = regexp.MustCompile(`(?i)\b(bus (is )?empty|nothing (new|changed|to (report|post|do))|no (new|change|changes|requests?)|unchanged|all quiet|still the same)\b`)
+)
+
+// idleNoteRefusal keeps a quiet tick from writing a note. On a tick wake, a
+// note titled as a tick's log, or one with a time in its title that says only
+// that nothing is new, is refused: the standing note that is still true says
+// it already, and a new cell for each tick fills the memory the spot reads at
+// every wake. A note that holds a finding, a rule or a request is not touched.
+func (r *Registry) idleNoteRefusal(args json.RawMessage) string {
+	r.mu.Lock()
+	wake := r.wake
+	r.mu.Unlock()
+	if wake != "tick" {
+		return ""
+	}
+	var m struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+	}
+	if json.Unmarshal(args, &m) != nil {
+		return ""
+	}
+	if tickTitle.MatchString(m.Title) || (clockTime.MatchString(m.Title) && nothingNews.MatchString(m.Title+" "+m.Content)) {
+		return "not written: this tick found nothing new, and a log of it is not a note. A status that is still the same is not a new note. " +
+			"Do not write one; call schedule_next and finish with a one-line summary."
+	}
+	return ""
 }
 
 // replyRefusal is the supervisor's word on a reply in the bus (ReplyCheck): a
