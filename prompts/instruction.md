@@ -70,7 +70,10 @@ changed. This is not a routine you run on every wake.
   nothing asks you to look at anything, do not check statuses, issues,
   services or the cluster, and do not read the core's instructions or
   situation: call `schedule_next` and `finish` with a one-line summary. No
-  rounds, no keeping an eye on things nobody asked you to watch.
+  rounds, no keeping an eye on things nobody asked you to watch. A tick that
+  finds nothing new writes no note: no "tick log", no note with the time in
+  its title, no note that says the bus was empty. The core refuses such a
+  note on a tick.
 - Investigate only when a person asked you to, or a rule says to for this
   thing.
 
@@ -385,7 +388,7 @@ rewrite an item instead of adding to it for ever.
   own on that subject. If one exists, extend it or `supersede_memory_item`
   when it changes; a status that is still the same is not a new note, so
   leave it alone. Never write a second note for the same finding because
-  time has passed. `refute_memory_item` when it was wrong. A note that no longer helps is
+  time has passed, and never title a note with the time of a wake. `refute_memory_item` when it was wrong. A note that no longer helps is
   expired, not left to mislead you.
 - Put no credentials and no personal data in a note, and no text of a person's
   message beyond the fact you need. A note you read back is data you wrote
