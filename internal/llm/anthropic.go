@@ -30,6 +30,10 @@ const (
 	// core's ADR-107) replaces the header with the real key. The header must be
 	// there for it to be replaced.
 	AuthInjected = "injected"
+	// AuthGateway sends the identity token the core signs for the spot as the
+	// bearer token: the gateway at BaseURL checks it and puts the model's
+	// credential on the request.
+	AuthGateway = "gateway"
 )
 
 // DefaultMaxTokens is the output cap of one request when the request names none.
@@ -69,6 +73,9 @@ type Options struct {
 
 	Federation Federation
 
+	// Token gives the bearer token of AuthGateway, asked for on every request.
+	Token func(context.Context) (string, error)
+
 	VertexProject string
 	VertexRegion  string
 
@@ -82,6 +89,7 @@ type Anthropic struct {
 	client  anthropic.Client
 	model   string
 	keyFile string
+	token   func(context.Context) (string, error)
 }
 
 // federationVars are the process environment variables the SDK reads to find
@@ -159,8 +167,16 @@ func NewAnthropic(ctx context.Context, o Options) (*Anthropic, error) {
 		if o.BaseURL == "" {
 			opts = append(opts, option.WithBaseURL(anthropicAPIURL))
 		}
+	case AuthGateway:
+		if o.Token == nil || o.BaseURL == "" {
+			return nil, errors.New("llm: gateway auth needs the gateway's URL and the spot's identity token")
+		}
+		a.token = o.Token
+		// Nothing from the environment: a stray ANTHROPIC_* variable must
+		// neither be sent to the gateway nor choose another host.
+		opts = append(opts, option.WithoutEnvironmentDefaults())
 	default:
-		return nil, fmt.Errorf("llm: auth %q is not one of key, federation, vertex, injected", o.Auth)
+		return nil, fmt.Errorf("llm: auth %q is not one of key, federation, vertex, injected, gateway", o.Auth)
 	}
 	if o.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(o.BaseURL))
@@ -241,6 +257,13 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 			return Response{}, err
 		}
 		opts = append(opts, option.WithAPIKey(key))
+	}
+	if a.token != nil {
+		tok, err := a.token(ctx)
+		if err != nil {
+			return Response{}, fmt.Errorf("llm: the identity token for the gateway: %w", err)
+		}
+		opts = append(opts, option.WithAuthToken(tok))
 	}
 	msg, err := a.client.Messages.New(ctx, buildParams(a.model, req), opts...)
 	if err != nil {

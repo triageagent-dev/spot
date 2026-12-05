@@ -26,6 +26,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/config"
 	"github.com/triageagent-dev/spot/internal/corecli"
 	"github.com/triageagent-dev/spot/internal/identity"
+	"github.com/triageagent-dev/spot/internal/idtoken"
 	"github.com/triageagent-dev/spot/internal/injected"
 	"github.com/triageagent-dev/spot/internal/ledger"
 	"github.com/triageagent-dev/spot/internal/llm"
@@ -87,16 +88,17 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	// identity token only at its first exchange: the holder is filled then.
 	// A task actor has no link: it asks with its task's token.
 	var identityFrom atomic.Pointer[triggers.Link]
-	var taskIdentity atomic.Pointer[func(context.Context) (string, error)]
-	model, err := newModel(ctx, cfg, log, func(ctx context.Context) (string, error) {
+	var taskIdentity atomic.Pointer[func(context.Context, string) (string, error)]
+	identityTokens := idtoken.New(func(ctx context.Context, audience string) (string, error) {
 		if l := identityFrom.Load(); l != nil {
-			return l.IdentityToken(ctx)
+			return l.IdentityToken(ctx, audience)
 		}
 		if f := taskIdentity.Load(); f != nil {
-			return (*f)(ctx)
+			return (*f)(ctx, audience)
 		}
 		return "", errors.New("identity token: this process has neither a link to the core nor a task")
 	})
+	model, err := newModel(ctx, cfg, log, identityTokens)
 	if err != nil {
 		log.Error("model client", "err", err)
 		return 1
@@ -149,7 +151,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 				}
 				return sup.ReplyCheck(replyTo)
 			},
-			Core: coreServer(cfg), Others: otherServers(cfg),
+			Core: coreServer(cfg), Others: otherServers(cfg, identityTokens),
 			Reauth: func(ctx context.Context) error {
 				if link == nil {
 					return errors.New("the spot holds no link to the core")
@@ -196,7 +198,9 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			log.Error("the task's token could not be saved", "err", err)
 			return 1
 		}
-		byTask := func(ctx context.Context) (string, error) { return ts.IdentityToken(ctx, task.Token) }
+		byTask := func(ctx context.Context, audience string) (string, error) {
+			return ts.IdentityToken(ctx, task.Token, audience)
+		}
 		taskIdentity.Store(&byTask)
 		log.Info("task actor: the task is confirmed", "key", task.Key)
 		taskSrv = ts
@@ -243,7 +247,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	}
 	system := []string{prompt.Instruction(template, prompt.Params{
 		Name: cfg.Name, Tenant: cfg.Tenant, MinWake: cfg.MinWake, MaxWake: cfg.MaxWake,
-		Connectors: promptConnectors(cfg.Connectors),
+		Connectors: promptConnectors(cfg),
 	})}
 
 	// newAgent builds a long-lane agent: its own tool state (the gates and the
@@ -305,7 +309,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 
 // newModel builds the model client for the configured provider and auth mode.
 // It fails at once on a key file it cannot read or a mode with missing ids.
-func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identityToken func(context.Context) (string, error)) (llm.Client, error) {
+func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identityTokens *idtoken.Source) (llm.Client, error) {
 	log.Info("model", "provider", cfg.LLMProvider, "id", cfg.Model, "effort", cfg.Effort, "maxSteps", cfg.MaxSteps, "maxToolCalls", cfg.MaxToolCalls, "maxTurnTokens", cfg.MaxTurnTokens)
 	if cfg.LLMProvider == config.ProviderGemini {
 		o := llm.GeminiOptions{Auth: cfg.LLMAuth, Model: cfg.Model, KeyFile: cfg.GeminiKeyFile}
@@ -326,7 +330,8 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 			WorkspaceID: cfg.AnthropicWorkspaceID, IdentityTokenFile: cfg.IdentityTokenFile,
 		}
 		if cfg.IdentityTokenFromCore {
-			o.Federation.IdentityToken = identityToken
+			// Not kept here: the SDK asks only when it exchanges.
+			o.Federation.IdentityToken = func(ctx context.Context) (string, error) { return identityTokens.Fresh(ctx, "") }
 			log.Info("model auth: Anthropic workload identity federation with an identity token the core signs", "rule", cfg.FederationRuleID, "serviceAccount", cfg.AnthropicServiceAcctID)
 			break
 		}
@@ -338,6 +343,10 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 	case config.AuthVertex:
 		o.VertexProject, o.VertexRegion = cfg.VertexProject, cfg.VertexRegion
 		log.Info("model auth: Google Vertex AI with application default credentials", "project", cfg.VertexProject, "region", cfg.VertexRegion)
+	case config.AuthGateway:
+		o.BaseURL = cfg.LLMBaseURL
+		o.Token = func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.LLMIdentityAudience) }
+		log.Info("model auth: the spot's identity token; the gateway holds the model's credential", "baseURL", cfg.LLMBaseURL)
 	case config.AuthInjected:
 		o.BaseURL = cfg.LLMBaseURL
 		log.Info("model auth: a placeholder key; the egress puts the real one on the request", "baseURL", cfg.LLMBaseURL)
@@ -365,8 +374,15 @@ func coreServer(cfg config.Config) tools.Server {
 // otherServers are ego, when configured, and the connectors. A connector holds
 // its own credentials, so the spot sends it none, except the placeholder bearer
 // of a connector with auth "injected" (substrate), which the egress replaces.
-func otherServers(cfg config.Config) []tools.Server {
+func otherServers(cfg config.Config, identityTokens *idtoken.Source) []tools.Server {
 	var out []tools.Server
+	if cfg.MCPGatewayURL != "" {
+		// The gateway lists for this spot the tools it may call, by the
+		// identity token the core signs: every tool it lists is offered.
+		out = append(out, tools.Server{Name: config.MCPGatewayServer, URL: cfg.MCPGatewayURL, AllowAll: true, Token: func(ctx context.Context) (string, error) {
+			return identityTokens.Token(ctx, cfg.MCPGatewayAudience)
+		}})
+	}
 	if cfg.EgoMCPURL != "" {
 		out = append(out, tools.Server{Name: tools.EgoServer, URL: cfg.EgoMCPURL, TokenFile: cfg.OtelTokenFile, Allow: tools.EgoTools})
 	}
@@ -392,8 +408,12 @@ func level(s string) slog.Level {
 	return slog.LevelInfo
 }
 
-func promptConnectors(cs []config.Connector) []prompt.Connector {
-	out := make([]prompt.Connector, 0, len(cs))
+func promptConnectors(cfg config.Config) []prompt.Connector {
+	cs := cfg.Connectors
+	out := make([]prompt.Connector, 0, len(cs)+1)
+	if cfg.MCPGatewayURL != "" {
+		out = append(out, prompt.Connector{Name: config.MCPGatewayServer, Hint: cfg.MCPGatewayHint})
+	}
 	for _, c := range cs {
 		out = append(out, prompt.Connector{Name: c.Name, Hint: c.Hint, Tools: c.Tools})
 	}

@@ -721,10 +721,10 @@ func TestTaskServerIdentityTokenUsesTheTasksToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ts.IdentityToken(context.Background(), ""); err == nil {
+	if _, err := ts.IdentityToken(context.Background(), "", ""); err == nil {
 		t.Fatal("an identity token was asked for with no task token")
 	}
-	tok, err := ts.IdentityToken(context.Background(), "task-token")
+	tok, err := ts.IdentityToken(context.Background(), "task-token", "")
 	if err != nil || tok != "signed-for-the-task" || bearer != "Bearer task-token" {
 		t.Fatalf("token %q, bearer %q, err %v", tok, bearer, err)
 	}

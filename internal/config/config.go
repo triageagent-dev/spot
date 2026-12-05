@@ -94,6 +94,16 @@ type Config struct {
 	// LLMBaseURL is the API host of --llm-auth=injected, when it is not
 	// api.anthropic.com (Anthropic only).
 	LLMBaseURL string
+	// LLMIdentityAudience is the audience of the identity token shown with
+	// --llm-auth=gateway; empty, the core's first one.
+	LLMIdentityAudience string
+	// MCPGatewayURL is the gateway that serves this spot its MCP tools: it
+	// knows the spot by the identity token the core signs and lists the tools
+	// the spot may call. MCPGatewayAudience is that token's audience, and
+	// MCPGatewayHint what the prompt says about the tools.
+	MCPGatewayURL      string
+	MCPGatewayAudience string
+	MCPGatewayHint     string
 	// Runtime is where the spot runs: "deployment" (a pod that holds a
 	// websocket to the core, the default) or "substrate" (an Agent Substrate
 	// actor: no stream, the core's wake arrives as a request on Listen; the
@@ -194,7 +204,14 @@ const (
 	// AuthInjected sends a placeholder key: the egress in front of the API replaces
 	// it with the real one, so the spot holds no model credential (Anthropic only).
 	AuthInjected = "injected"
+	// AuthGateway shows the gateway in front of the API the identity token the
+	// core signs for this spot; the gateway holds the model's credential
+	// (Anthropic only). It works on every runtime: the core's link is all it needs.
+	AuthGateway = "gateway"
 )
+
+// MCPGatewayServer is the name of the gateway's tools in the model's tool list.
+const MCPGatewayServer = "mcp"
 
 // Model providers.
 const (
@@ -241,7 +258,11 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.SkillsJSON, "skills-json", "", "the skills as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --skills-file")
 	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini")
 	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
-	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected: the API's URL when it is not https://api.anthropic.com (for example an in-cluster proxy); only with --llm-auth=injected")
+	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected, gateway: the API's URL when it is not https://api.anthropic.com (an in-cluster proxy, the gateway); required with --llm-auth=gateway")
+	fs.StringVar(&c.LLMIdentityAudience, "llm-identity-audience", "", "gateway: the audience of the identity token shown to the gateway in front of the model (empty = the core's first)")
+	fs.StringVar(&c.MCPGatewayURL, "mcp-gateway-url", "", "the MCP gateway that serves this spot its tools: it knows the spot by the identity token the core signs and lists the tools the spot may call (needs --core-api-url)")
+	fs.StringVar(&c.MCPGatewayAudience, "mcp-gateway-audience", "", "the audience of the identity token shown to the MCP gateway (required with --mcp-gateway-url)")
+	fs.StringVar(&c.MCPGatewayHint, "mcp-gateway-hint", "", "one or two plain sentences for the prompt about the tools the MCP gateway gives")
 	fs.StringVar(&c.Runtime, "runtime", RuntimeDeployment, "where the spot runs: deployment (a pod with a websocket to the core) or substrate (an Agent Substrate actor, woken by the core over HTTP; the core's ADR-107)")
 	fs.BoolVar(&c.TaskActorMode, "task-actor", false, "substrate: makes this a task actor, an A2A agent the core made for one piece of work. It takes one message/send whose bearer is its task token, confirms the task with the core (--core-api-url), runs it and never joins the core")
 	fs.StringVar(&c.Listen, "listen", DefaultListen, "substrate: the address the actor listens on, for /readyz and the core's requests")
@@ -367,8 +388,8 @@ func (c Config) validateRuntime() []error {
 		return nil
 	case RuntimeSubstrate:
 		var errs []error
-		if c.LLMAuth != AuthInjected && (c.LLMAuth != AuthFederation || !c.IdentityTokenFromCore) {
-			errs = append(errs, errors.New("--runtime=substrate needs --llm-auth=injected, or --llm-auth=federation with --anthropic-identity-token-from-core: an actor holds no model credential"))
+		if c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway && (c.LLMAuth != AuthFederation || !c.IdentityTokenFromCore) {
+			errs = append(errs, errors.New("--runtime=substrate needs --llm-auth=gateway, --llm-auth=injected, or --llm-auth=federation with --anthropic-identity-token-from-core: an actor holds no model credential"))
 		}
 		if c.CoreCAFingerprint == "" && !c.TaskActor() {
 			errs = append(errs, errors.New("--runtime=substrate needs --core-ca-fingerprint: an actor joins the core by certificate"))
@@ -465,6 +486,21 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("connector %q: auth injected needs --runtime=substrate: only the egress of an actor replaces the placeholder", cn.Name))
 		}
 	}
+	if c.LLMIdentityAudience != "" && c.LLMAuth != AuthGateway {
+		errs = append(errs, errors.New("--llm-identity-audience only applies with --llm-auth=gateway"))
+	}
+	switch {
+	case c.MCPGatewayURL == "":
+		if c.MCPGatewayAudience != "" || c.MCPGatewayHint != "" {
+			errs = append(errs, errors.New("--mcp-gateway-audience and --mcp-gateway-hint need --mcp-gateway-url"))
+		}
+	case !strings.HasPrefix(c.MCPGatewayURL, "http://") && !strings.HasPrefix(c.MCPGatewayURL, "https://"):
+		errs = append(errs, errors.New("--mcp-gateway-url must be an http:// or https:// URL"))
+	case c.MCPGatewayAudience == "":
+		errs = append(errs, errors.New("--mcp-gateway-url needs --mcp-gateway-audience: the gateway takes only a token made for it"))
+	case c.CoreAPIURL == "":
+		errs = append(errs, errors.New("--mcp-gateway-url needs --core-api-url: the core signs the token the gateway knows the spot by"))
+	}
 	if c.CoreAPIURL != "" && !strings.HasPrefix(c.CoreAPIURL, "http://") && !strings.HasPrefix(c.CoreAPIURL, "https://") {
 		errs = append(errs, errors.New("--core-api-url must be an http:// or https:// URL"))
 	}
@@ -558,9 +594,16 @@ func (c *Config) Validate() error {
 				errs = append(errs, errors.New("--anthropic-key-file must not be given with --llm-auth=injected: the spot holds no key"))
 			}
 			only(AuthFederation, federation)
+		case AuthGateway:
+			if c.AnthropicKeyFile != "" {
+				errs = append(errs, errors.New("--anthropic-key-file must not be given with --llm-auth=gateway: the gateway holds the model's credential"))
+			}
+			only(AuthFederation, federation)
+			req(c.LLMBaseURL, "llm-base-url")
+			req(c.CoreAPIURL, "core-api-url")
 			only(AuthVertex, map[string]string{"vertex-project": c.VertexProject})
 		default:
-			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, federation, vertex, injected", c.LLMAuth))
+			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, federation, vertex, injected, gateway", c.LLMAuth))
 		}
 	case ProviderGemini:
 		anthropic := map[string]string{"anthropic-key-file": c.AnthropicKeyFile}
@@ -582,7 +625,7 @@ func (c *Config) Validate() error {
 			}
 			req(c.VertexProject, "vertex-project")
 			req(c.VertexRegion, "vertex-region")
-		case AuthFederation, AuthInjected:
+		case AuthFederation, AuthInjected, AuthGateway:
 			errs = append(errs, fmt.Errorf("--llm-auth=%s is an Anthropic auth mode: use key or vertex with --llm-provider=gemini", c.LLMAuth))
 		default:
 			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, vertex", c.LLMAuth))
@@ -591,8 +634,8 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini", c.LLMProvider))
 	}
 	if c.LLMBaseURL != "" {
-		if c.LLMAuth != AuthInjected {
-			errs = append(errs, errors.New("--llm-base-url only applies with --llm-auth=injected"))
+		if c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway {
+			errs = append(errs, errors.New("--llm-base-url only applies with --llm-auth=injected or gateway"))
 		} else if !strings.HasPrefix(c.LLMBaseURL, "http://") && !strings.HasPrefix(c.LLMBaseURL, "https://") {
 			errs = append(errs, errors.New("--llm-base-url must be an http:// or https:// URL"))
 		}

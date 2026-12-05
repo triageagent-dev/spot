@@ -50,10 +50,24 @@ type Conn struct {
 // Secret is picked up without a restart. A connector carries no token: it holds
 // its own credentials. httpTimeout bounds each HTTP request.
 func Connect(ctx context.Context, url, tokenFile string, httpTimeout time.Duration) (*Conn, error) {
+	if tokenFile == "" {
+		return ConnectBearer(ctx, url, nil, httpTimeout)
+	}
+	return ConnectBearer(ctx, url, func(context.Context) string { return readToken(tokenFile) }, httpTimeout)
+}
+
+// ConnectBearer is Connect with the bearer token taken from a function on
+// every request; nil sends none. A request whose token is empty goes with no
+// Authorization header and the server refuses it.
+func ConnectBearer(ctx context.Context, url string, bearer func(context.Context) string, httpTimeout time.Duration) (*Conn, error) {
 	opts := []transport.StreamableHTTPCOption{transport.WithHTTPTimeout(httpTimeout)}
-	if tokenFile != "" {
-		opts = append(opts, transport.WithHTTPHeaderFunc(func(context.Context) map[string]string {
-			return map[string]string{"Authorization": "Bearer " + readToken(tokenFile)}
+	if bearer != nil {
+		opts = append(opts, transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
+			tok := bearer(ctx)
+			if tok == "" {
+				return nil
+			}
+			return map[string]string{"Authorization": "Bearer " + tok}
 		}))
 	}
 	cl, err := client.NewStreamableHttpClient(url, opts...)

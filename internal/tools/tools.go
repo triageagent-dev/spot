@@ -33,6 +33,9 @@ type Server struct {
 	// TokenFile holds a bearer token, read on every request; empty = none (a
 	// connector holds its own credentials).
 	TokenFile string
+	// Token gives the bearer token in place of TokenFile: the identity token
+	// the core signs for this spot, for a gateway that decides by it.
+	Token func(context.Context) (string, error)
 	// Allow is the exact tool names the model may call. Deny names are
 	// refused even when allowed. AllowAll offers every tool the server has
 	// except the denied ones.
@@ -318,7 +321,7 @@ func (r *Registry) List(ctx context.Context) ([]llm.ToolDef, error) {
 			cctx, cancel := context.WithTimeout(ctx, connectTimeout)
 			defer cancel()
 			l := listed{srv: s}
-			l.conn, l.err = mcptools.Connect(cctx, s.URL, s.TokenFile, r.o.CallTimeout+5*time.Second)
+			l.conn, l.err = connect(cctx, s, r.o.CallTimeout+5*time.Second)
 			if i == 0 && l.err != nil && r.o.Reauth != nil && mcptools.Unauthorized(l.err) {
 				// The core said "authorization required": the token is one it no
 				// longer takes. Say hello again and connect once more.
@@ -326,7 +329,7 @@ func (r *Registry) List(ctx context.Context) ([]llm.ToolDef, error) {
 				if err := r.o.Reauth(cctx); err != nil {
 					r.log.Warn("hello again failed", "err", err)
 				} else {
-					l.conn, l.err = mcptools.Connect(cctx, s.URL, s.TokenFile, r.o.CallTimeout+5*time.Second)
+					l.conn, l.err = connect(cctx, s, r.o.CallTimeout+5*time.Second)
 				}
 			}
 			if l.err == nil {
@@ -388,6 +391,20 @@ func (r *Registry) List(ctx context.Context) ([]llm.ToolDef, error) {
 	r.sessions, r.routes, r.down = sessions, routes, down
 	r.mu.Unlock()
 	return defs, nil
+}
+
+// connect opens a session with a server, with the bearer token it is given.
+func connect(ctx context.Context, s Server, httpTimeout time.Duration) (*mcptools.Conn, error) {
+	if s.Token == nil {
+		return mcptools.Connect(ctx, s.URL, s.TokenFile, httpTimeout)
+	}
+	return mcptools.ConnectBearer(ctx, s.URL, func(ctx context.Context) string {
+		tok, err := s.Token(ctx)
+		if err != nil {
+			return ""
+		}
+		return tok
+	}, httpTimeout)
 }
 
 // allowed applies the server's lists to an unprefixed tool name.
