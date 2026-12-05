@@ -11,12 +11,15 @@ no credential of either: it shows the identity token the core signs for it.
   the `mcp` claim of its token and the gateway has one rule that reads it.
 - **Model.** `/v1/messages` goes to Anthropic. The gateway exchanges the
   spot's token by Anthropic's workload identity federation; there is no key.
+- **Core.** The spot's link to the core (`/v2/messenger/spot`) and the core's
+  MCP endpoint (`/core-mcp`) pass through; the core checks the spot itself.
 - **Network.** The gateway takes traffic from the platform's egress and from
   namespaces labelled `spots.triageagent.dev/gateway-client: "true"`; an MCP
   server takes traffic only from the gateway.
 
 The spot's side: `--mcp-gateway-url`, `--mcp-gateway-audience`,
-`--llm-auth=gateway`, `--llm-base-url`.
+`--llm-auth=gateway`, `--llm-base-url`, and `--core-api-url`, `--core-mcp-url`
+pointed at the gateway. An actor then needs to reach the gateway only.
 
 `spots-gw.yaml` is one cluster's copy: the issuer, the core's address and the
 federation ids in it are that cluster's.

@@ -1,7 +1,6 @@
 # One gateway in front of everything a spot's actor may call.
-# Step 1: the connectors (MCP), as one federated endpoint.
 #
-# Who may use which connector is not written here. The core writes it into the
+# Who may use which MCP server is not written here. The core writes it into the
 # actor's egress rule (from the spot's blueprint) as the audiences of the
 # platform-signed actor token; a request's task actor gets a copy of that rule.
 # The one rule below reads it. Nothing in this file names a spot, an actor or
@@ -93,9 +92,6 @@ spec:
         policy:
           matchExpressions:
           - 'mcp.tool.target in jwt.mcp'
-          # The GitHub server offers write tools; until it is set read-only
-          # itself, only its read tools pass.
-          - 'mcp.tool.target != "github" || mcp.tool.name in ["get_file_contents","search_code","list_branches","list_commits","get_commit","list_pull_requests","pull_request_read","search_pull_requests","search_commits","list_tags","get_tag"]'
 ---
 # The gateway takes traffic from the platform's egress (actors) and from the
 # pods of a namespace labelled as a client of it (spots that run as pods).
@@ -289,3 +285,60 @@ spec:
     - podSelector:
         matchLabels:
           gateway.networking.k8s.io/gateway-name: spots-gw
+---
+# The core through the gateway: the spot's link to the core and the core's MCP
+# endpoint pass through as they are. The core itself checks the spot's
+# certificate and tokens; the gateway adds nothing and holds nothing here.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: core-api
+  namespace: triage-spots
+spec:
+  static:
+    host: triage-core-api.triage.svc.cluster.local
+    port: 8080
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: core-mcp
+  namespace: triage-spots
+spec:
+  static:
+    host: triage-core-mcp.triage.svc.cluster.local
+    port: 8083
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-core
+  namespace: triage-spots
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /v2/messenger/spot
+    backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: core-api
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /core-mcp
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        path:
+          type: ReplacePrefixMatch
+          replacePrefixMatch: /mcp
+    backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: core-mcp
