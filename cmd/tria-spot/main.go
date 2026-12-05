@@ -160,7 +160,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		})
 	}
 	for _, c := range cfg.Connectors {
-		log.Info("connector", "name", c.Name, "tools", len(c.Tools))
+		log.Info("connector", "name", c.Name, "tools", len(c.Tools), "toolsFrom", c.ToolsFrom)
 	}
 	if cfg.CoreTools == "all" {
 		log.Info("core tools: all of them; the core's Role is the bound")
@@ -371,7 +371,9 @@ func otherServers(cfg config.Config) []tools.Server {
 		out = append(out, tools.Server{Name: tools.EgoServer, URL: cfg.EgoMCPURL, TokenFile: cfg.OtelTokenFile, Allow: tools.EgoTools})
 	}
 	for _, c := range cfg.Connectors {
-		srv := tools.Server{Name: c.Name, URL: c.URL, Allow: c.Tools}
+		// A gateway lists for this spot the tools it may call: every one it
+		// lists is offered.
+		srv := tools.Server{Name: c.Name, URL: c.URL, Allow: c.Tools, AllowAll: c.ToolsFrom == config.ToolsFromGateway}
 		if c.Auth == config.ConnectorAuthInjected {
 			srv.TokenFile = injected.File
 		}

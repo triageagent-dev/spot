@@ -17,9 +17,17 @@ import (
 // list of its tool names the spot may call; any other tool the connector
 // offers is not given to the model. The model sees them as <name>__<tool>.
 type Connector struct {
-	Name  string   `json:"name"`
-	URL   string   `json:"url"`
-	Tools []string `json:"tools"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Tools are the tools of the connector the spot may call, by name. Not
+	// with ToolsFrom.
+	Tools []string `json:"tools,omitempty"`
+	// ToolsFrom is empty, or ToolsFromGateway: the connector is a gateway that
+	// knows the spot by its injected identity and lists for it the tools it
+	// may call, so the spot offers what the gateway lists and names none
+	// itself. It needs Auth injected: with no identity the gateway has nothing
+	// to decide by.
+	ToolsFrom string `json:"toolsFrom,omitempty"`
 	// Hint is one or two plain sentences for the spot's prompt: what the
 	// connector reaches and when to use it.
 	Hint string `json:"hint"`
@@ -32,6 +40,9 @@ type Connector struct {
 
 // ConnectorAuthInjected is the one Auth a connector may name.
 const ConnectorAuthInjected = "injected"
+
+// ToolsFromGateway is the one ToolsFrom a connector may name.
+const ToolsFromGateway = "gateway"
 
 var (
 	connectorName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`)
@@ -88,7 +99,14 @@ func parseConnectors(b []byte, flagName string) ([]Connector, error) {
 		if c.Auth != "" && c.Auth != ConnectorAuthInjected {
 			errs = append(errs, fmt.Errorf("%s: auth %q is not %q", where, c.Auth, ConnectorAuthInjected))
 		}
-		if len(c.Tools) == 0 {
+		switch {
+		case c.ToolsFrom != "" && c.ToolsFrom != ToolsFromGateway:
+			errs = append(errs, fmt.Errorf("%s: toolsFrom %q is not %q", where, c.ToolsFrom, ToolsFromGateway))
+		case c.ToolsFrom == ToolsFromGateway && len(c.Tools) > 0:
+			errs = append(errs, fmt.Errorf("%s: tools and toolsFrom cannot both be given: the gateway lists the tools, or the spot names them", where))
+		case c.ToolsFrom == ToolsFromGateway && c.Auth != ConnectorAuthInjected:
+			errs = append(errs, fmt.Errorf("%s: toolsFrom %q needs auth %q: the gateway decides by the spot's identity", where, ToolsFromGateway, ConnectorAuthInjected))
+		case c.ToolsFrom == "" && len(c.Tools) == 0:
 			errs = append(errs, fmt.Errorf("%s: tools must name the tools the spot may call; none means the connector is unused", where))
 		}
 		for _, t := range c.Tools {

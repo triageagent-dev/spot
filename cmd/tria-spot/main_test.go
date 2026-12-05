@@ -83,3 +83,16 @@ func TestGeminiKeyFileMissingFailsFastAtStart(t *testing.T) {
 		t.Fatalf("a missing Gemini key file must stop the start, with the provider default model: %d %s", code, errOut.String())
 	}
 }
+
+func TestAConnectorThatIsAGatewayOffersWhatTheGatewayLists(t *testing.T) {
+	got := otherServers(config.Config{Connectors: []config.Connector{
+		{Name: "gw", URL: "http://gw.invalid/mcp", ToolsFrom: config.ToolsFromGateway, Auth: config.ConnectorAuthInjected},
+		{Name: "example-kube", URL: "http://kube.invalid/mcp", Tools: []string{"get_pods"}},
+	}})
+	if len(got) != 2 || !got[0].AllowAll || len(got[0].Allow) != 0 || got[0].TokenFile == "" {
+		t.Fatalf("the gateway connector: %+v", got)
+	}
+	if got[1].AllowAll {
+		t.Fatalf("a connector that names its tools offers only those: %+v", got[1])
+	}
+}
