@@ -321,12 +321,26 @@ func (l *Link) IdentityToken(ctx context.Context) (string, error) {
 	if tok == "" {
 		return "", errors.New("identity token: the spot has not said hello to the core yet")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.base+LinkIdentityTokenPath, nil)
+	out, err := fetchIdentityToken(ctx, l.hc, l.base, tok)
+	if errors.Is(err, errUnauthorized) {
+		select {
+		case l.reauth <- struct{}{}:
+		default:
+		}
+	}
+	return out, err
+}
+
+// fetchIdentityToken asks the core for an identity token with bearer: the
+// spot's access token, or a task's for a task actor, which the core signs one
+// for as well.
+func fetchIdentityToken(ctx context.Context, hc *http.Client, base, bearer string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+LinkIdentityTokenPath, nil)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	resp, err := l.hc.Do(req)
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("identity token: %w", err)
 	}
@@ -342,10 +356,6 @@ func (l *Link) IdentityToken(ctx context.Context) (string, error) {
 	_ = json.Unmarshal(raw, &out)
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		select {
-		case l.reauth <- struct{}{}:
-		default:
-		}
 		return "", fmt.Errorf("identity token: %w", errUnauthorized)
 	case resp.StatusCode/100 != 2:
 		return "", fmt.Errorf("identity token: the core answered %s: %s", resp.Status, out.Error)

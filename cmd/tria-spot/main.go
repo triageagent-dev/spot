@@ -85,13 +85,17 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 
 	// The link is made after the model client, and the client asks for the
 	// identity token only at its first exchange: the holder is filled then.
+	// A task actor has no link: it asks with its task's token.
 	var identityFrom atomic.Pointer[triggers.Link]
+	var taskIdentity atomic.Pointer[func(context.Context) (string, error)]
 	model, err := newModel(ctx, cfg, log, func(ctx context.Context) (string, error) {
-		l := identityFrom.Load()
-		if l == nil {
-			return "", errors.New("identity token: this process has no link to the core (a task actor has none)")
+		if l := identityFrom.Load(); l != nil {
+			return l.IdentityToken(ctx)
 		}
-		return l.IdentityToken(ctx)
+		if f := taskIdentity.Load(); f != nil {
+			return (*f)(ctx)
+		}
+		return "", errors.New("identity token: this process has neither a link to the core nor a task")
 	})
 	if err != nil {
 		log.Error("model client", "err", err)
@@ -192,6 +196,8 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			log.Error("the task's token could not be saved", "err", err)
 			return 1
 		}
+		byTask := func(ctx context.Context) (string, error) { return ts.IdentityToken(ctx, task.Token) }
+		taskIdentity.Store(&byTask)
 		log.Info("task actor: the task is confirmed", "key", task.Key)
 		taskSrv = ts
 	} else if cfg.CoreAPIURL != "" {
