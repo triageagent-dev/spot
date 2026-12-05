@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 	"os"
 	"sort"
 	"strings"
@@ -264,6 +265,9 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 			return Response{}, fmt.Errorf("llm: the identity token for the gateway: %w", err)
 		}
 		opts = append(opts, option.WithAuthToken(tok))
+	}
+	if tp := tracectx.Traceparent(ctx); tp != "" {
+		opts = append(opts, option.WithHeader(tracectx.Header, tp))
 	}
 	msg, err := a.client.Messages.New(ctx, buildParams(a.model, req), opts...)
 	if err != nil {
