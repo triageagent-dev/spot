@@ -126,16 +126,16 @@ spec:
     - port: 80
       protocol: TCP
 ---
-# The GitHub connector as a target of the spots gateway. The pod is run by the
+# The GitHub MCP server as a target of the spots gateway. The pod is run by the
 # kmcp operator (MCPServer gh-mcp), which owns its own Service; this Service is
-# the connector's entry in the gateway.
+# its entry in the gateway.
 apiVersion: v1
 kind: Service
 metadata:
   name: github
   namespace: triage-spots
   labels:
-    spots.triageagent.dev/connector: "true"
+    spots.triageagent.dev/mcp: "true"
   annotations:
     agentgateway.dev/mcp-target-name: github
 spec:
