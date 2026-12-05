@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 	"os"
 	"sort"
 	"strings"
@@ -61,15 +62,19 @@ func Connect(ctx context.Context, url, tokenFile string, httpTimeout time.Durati
 // Authorization header and the server refuses it.
 func ConnectBearer(ctx context.Context, url string, bearer func(context.Context) string, httpTimeout time.Duration) (*Conn, error) {
 	opts := []transport.StreamableHTTPCOption{transport.WithHTTPTimeout(httpTimeout)}
-	if bearer != nil {
-		opts = append(opts, transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
-			tok := bearer(ctx)
-			if tok == "" {
-				return nil
+	opts = append(opts, transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
+		h := map[string]string{}
+		// The trace of the turn that makes the call, for a gateway that traces.
+		if tp := tracectx.Traceparent(ctx); tp != "" {
+			h[tracectx.Header] = tp
+		}
+		if bearer != nil {
+			if tok := bearer(ctx); tok != "" {
+				h["Authorization"] = "Bearer " + tok
 			}
-			return map[string]string{"Authorization": "Bearer " + tok}
-		}))
-	}
+		}
+		return h
+	}))
 	cl, err := client.NewStreamableHttpClient(url, opts...)
 	if err != nil {
 		return nil, err

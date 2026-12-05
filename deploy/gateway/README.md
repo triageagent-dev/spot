@@ -21,5 +21,7 @@ The spot's side: `--mcp-gateway-url`, `--mcp-gateway-audience`,
 `--llm-auth=gateway`, `--llm-base-url`, and `--core-api-url`, `--core-mcp-url`
 pointed at the gateway. An actor then needs to reach the gateway only.
 
-`spots-gw.yaml` is one cluster's copy: the issuer, the core's address and the
-federation ids in it are that cluster's.
+`spots-gw.yaml` is a template: put your own values in place of every `<...>`
+(the core's public host and Services, the namespaces, the federation ids, ego)
+before you apply it. The gateway's traces go to ego with a sender token of its
+own, in the Secret `spots-gw-ego-token` (key `token`).

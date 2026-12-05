@@ -501,6 +501,16 @@ func (c *Config) Validate() error {
 	case c.CoreAPIURL == "":
 		errs = append(errs, errors.New("--mcp-gateway-url needs --core-api-url: the core signs the token the gateway knows the spot by"))
 	}
+	if (c.MCPGatewayURL != "" || c.LLMAuth == AuthGateway) && !c.CertificateIdentity() && !c.TaskActor() {
+		errs = append(errs, errors.New("a gateway (--mcp-gateway-url, --llm-auth=gateway) needs a spot that joins the core by certificate: the core signs an identity token only for one it knows that way"))
+	}
+	if c.MCPGatewayURL != "" {
+		for _, cn := range c.Connectors {
+			if cn.Name == MCPGatewayServer {
+				errs = append(errs, fmt.Errorf("connector %q: the name is the MCP gateway's when --mcp-gateway-url is given", cn.Name))
+			}
+		}
+	}
 	if c.CoreAPIURL != "" && !strings.HasPrefix(c.CoreAPIURL, "http://") && !strings.HasPrefix(c.CoreAPIURL, "https://") {
 		errs = append(errs, errors.New("--core-api-url must be an http:// or https:// URL"))
 	}
@@ -594,6 +604,7 @@ func (c *Config) Validate() error {
 				errs = append(errs, errors.New("--anthropic-key-file must not be given with --llm-auth=injected: the spot holds no key"))
 			}
 			only(AuthFederation, federation)
+			only(AuthVertex, map[string]string{"vertex-project": c.VertexProject})
 		case AuthGateway:
 			if c.AnthropicKeyFile != "" {
 				errs = append(errs, errors.New("--anthropic-key-file must not be given with --llm-auth=gateway: the gateway holds the model's credential"))
