@@ -930,11 +930,11 @@ func TestLinkIdentityToken(t *testing.T) {
 	}))
 	defer srv.Close()
 	l := &Link{base: srv.URL, hc: srv.Client(), reauth: make(chan struct{}, 1)}
-	if _, err := l.IdentityToken(context.Background()); err == nil {
+	if _, err := l.IdentityToken(context.Background(), ""); err == nil {
 		t.Fatal("a spot that has not said hello asked the core")
 	}
 	l.bearer = "access"
-	tok, err := l.IdentityToken(context.Background())
+	tok, err := l.IdentityToken(context.Background(), "")
 	if err != nil || tok != "the.actor.token" {
 		t.Fatalf("%q %v", tok, err)
 	}
@@ -943,12 +943,12 @@ func TestLinkIdentityToken(t *testing.T) {
 	}
 	// the core's policy names no audience for such tokens: it refuses and says why
 	answer, status = `{"error":"the policy names no issuer and audiences"}`, http.StatusConflict
-	if _, err := l.IdentityToken(context.Background()); err == nil || !strings.Contains(err.Error(), "no issuer") {
+	if _, err := l.IdentityToken(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "no issuer") {
 		t.Fatalf("a refusal: %v", err)
 	}
 	// the access token ended: the link says hello again
 	answer, status = `{"error":"say hello again"}`, http.StatusUnauthorized
-	if _, err := l.IdentityToken(context.Background()); !errors.Is(err, errUnauthorized) {
+	if _, err := l.IdentityToken(context.Background(), ""); !errors.Is(err, errUnauthorized) {
 		t.Fatalf("an ended access token: %v", err)
 	}
 	select {

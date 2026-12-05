@@ -39,7 +39,7 @@ var (
 )
 
 // reservedServers are MCP server names the spot uses itself.
-var reservedServers = map[string]bool{"core": true, "ego": true}
+var reservedServers = map[string]bool{"core": true, "ego": true, MCPGatewayServer: true}
 
 // LoadConnectors reads and validates a connectors file: a JSON array of
 // Connector. An empty path means none.

@@ -314,14 +314,14 @@ const LinkIdentityTokenPath = LinkPath + "/identity-token"
 
 // IdentityToken returns a new identity token from the core. It is asked for
 // at every exchange: a token is good for minutes and is taken once.
-func (l *Link) IdentityToken(ctx context.Context) (string, error) {
+func (l *Link) IdentityToken(ctx context.Context, audience string) (string, error) {
 	l.mu.Lock()
 	tok := l.bearer
 	l.mu.Unlock()
 	if tok == "" {
 		return "", errors.New("identity token: the spot has not said hello to the core yet")
 	}
-	out, err := fetchIdentityToken(ctx, l.hc, l.base, tok)
+	out, err := fetchIdentityToken(ctx, l.hc, l.base, tok, audience)
 	if errors.Is(err, errUnauthorized) {
 		select {
 		case l.reauth <- struct{}{}:
@@ -334,8 +334,12 @@ func (l *Link) IdentityToken(ctx context.Context) (string, error) {
 // fetchIdentityToken asks the core for an identity token with bearer: the
 // spot's access token, or a task's for a task actor, which the core signs one
 // for as well.
-func fetchIdentityToken(ctx context.Context, hc *http.Client, base, bearer string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+LinkIdentityTokenPath, nil)
+func fetchIdentityToken(ctx context.Context, hc *http.Client, base, bearer, audience string) (string, error) {
+	u := base + LinkIdentityTokenPath
+	if audience != "" {
+		u += "?audience=" + url.QueryEscape(audience)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", err
 	}

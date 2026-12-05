@@ -1,0 +1,291 @@
+# One gateway in front of everything a spot's actor may call.
+# Step 1: the connectors (MCP), as one federated endpoint.
+#
+# Who may use which connector is not written here. The core writes it into the
+# actor's egress rule (from the spot's blueprint) as the audiences of the
+# platform-signed actor token; a request's task actor gets a copy of that rule.
+# The one rule below reads it. Nothing in this file names a spot, an actor or
+# a workspace.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: spots-gw
+  namespace: triage-spots
+spec:
+  service:
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: spots-gw
+  namespace: triage-spots
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: spots-gw
+  listeners:
+  - name: http
+    port: 80
+    protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: Same
+---
+# An MCP server joins the gateway by a Service with the label
+# spots.triageagent.dev/mcp, a port whose appProtocol is agentgateway.dev/mcp
+# and the annotation agentgateway.dev/mcp-target-name. This object does not
+# change when one is added.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: spots-mcp
+  namespace: triage-spots
+spec:
+  mcp:
+    prefixMode: Always
+    failureMode: FailOpen
+    targets:
+    - name: mcp
+      selector:
+        services:
+          matchLabels:
+            spots.triageagent.dev/mcp: "true"
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-mcp
+  namespace: triage-spots
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /mcp
+    backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: spots-mcp
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: spots-mcp-access
+  namespace: triage-spots
+spec:
+  targetRefs:
+  - group: agentgateway.dev
+    kind: AgentgatewayBackend
+    name: spots-mcp
+  backend:
+    mcp:
+      authorization:
+        action: Require
+        policy:
+          matchExpressions:
+          - 'mcp.tool.target in jwt.mcp'
+          # The GitHub server offers write tools; until it is set read-only
+          # itself, only its read tools pass.
+          - 'mcp.tool.target != "github" || mcp.tool.name in ["get_file_contents","search_code","list_branches","list_commits","get_commit","list_pull_requests","pull_request_read","search_pull_requests","search_commits","list_tags","get_tag"]'
+---
+# The gateway takes traffic from the platform's egress (actors) and from the
+# pods of a namespace labelled as a client of it (spots that run as pods).
+# Every caller still has to show an identity token the core signed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: spots-gw-from-egress
+  namespace: triage-spots
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: spots-gw
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ate-system
+      podSelector:
+        matchLabels:
+          app: atenet-egress
+    - namespaceSelector:
+        matchLabels:
+          spots.triageagent.dev/gateway-client: "true"
+    ports:
+    - port: 80
+      protocol: TCP
+---
+# The GitHub MCP server as a target of the spots gateway. The pod is run by the
+# kmcp operator (MCPServer gh-mcp), which owns its own Service; this Service is
+# its entry in the gateway.
+apiVersion: v1
+kind: Service
+metadata:
+  name: github
+  namespace: triage-spots
+  labels:
+    spots.triageagent.dev/mcp: "true"
+  annotations:
+    agentgateway.dev/mcp-target-name: github
+spec:
+  selector:
+    app.kubernetes.io/instance: gh-mcp
+    app.kubernetes.io/name: gh-mcp
+  ports:
+  - name: mcp
+    port: 3000
+    targetPort: 3000
+    appProtocol: agentgateway.dev/mcp
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gh-mcp-from-spots-gw
+  namespace: triage-spots
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gh-mcp
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          gateway.networking.k8s.io/gateway-name: spots-gw
+    ports:
+    - port: 3000
+      protocol: TCP
+---
+# The gateway in front of the spots, second part: who a caller is, and the model.
+#
+# A caller is a spot of the core. It shows the identity token the core signs
+# for it (any kind of spot gets one over its link to the core). The gateway
+# checks the token with the core's public keys.
+#   MCP:   the token's mcp claim names the MCP targets the spot may use.
+#   model: the gateway exchanges the token with Anthropic's workload identity
+#          federation and calls the API with what it gets. No key anywhere.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: spots-mcp-caller
+  namespace: triage-spots
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: spots-mcp
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      - issuer: https://triage.preview.gfknewron.com/v2/messenger/spot/identity
+        audiences:
+        - https://spots-gw.triage-spots.svc.cluster.local/mcp
+        jwks:
+          remote:
+            url: http://triage-core-api.triage.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: anthropic
+  namespace: triage-spots
+spec:
+  ai:
+    provider:
+      anthropic: {}
+  policies:
+    auth:
+      oauthTokenExchange:
+        url: https://api.anthropic.com/v1/oauth/token
+        grantType: JwtBearer
+        # The caller's verified identity token is what is exchanged.
+        subjectToken:
+          source:
+            expression: jwt.rawToken.unredacted()
+        additionalParams:
+          federation_rule_id: '"fdrl_01WnNHbarY8KnG3UzJ6DAnxL"'
+          organization_id: '"f9fa6211-fccf-4cbd-a5b1-7a36d74f5176"'
+          service_account_id: '"svac_01M73uGn94ECsqUXw93NxR7x"'
+          workspace_id: '"wrkspc_015yRDzGPCUAo5tq6b7hDuxv"'
+    ai:
+      routes:
+        /v1/messages: Messages
+        /v1/messages/count_tokens: AnthropicTokenCount
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-model
+  namespace: triage-spots
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /v1/messages
+    filters:
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        add:
+        - name: anthropic-beta
+          value: oauth-2025-04-20
+    backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: anthropic
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: spots-model-caller
+  namespace: triage-spots
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: spots-model
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      - issuer: https://triage.preview.gfknewron.com/v2/messenger/spot/identity
+        audiences:
+        - https://api.anthropic.com
+        jwks:
+          remote:
+            url: http://triage-core-api.triage.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+---
+# An MCP server takes traffic only from the gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-from-spots-gw
+  namespace: triage-spots
+spec:
+  podSelector:
+    matchLabels:
+      spots.triageagent.dev/mcp: "true"
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          gateway.networking.k8s.io/gateway-name: spots-gw

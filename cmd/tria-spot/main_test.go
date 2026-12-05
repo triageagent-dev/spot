@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/triageagent-dev/spot/internal/config"
+	"github.com/triageagent-dev/spot/internal/idtoken"
 	"github.com/triageagent-dev/spot/internal/injected"
 )
 
@@ -39,12 +41,12 @@ func TestOtherServersCarryNoTokenForConnectors(t *testing.T) {
 		EgoMCPURL: "http://ego.invalid/mcp", OtelTokenFile: "/otel",
 		Connectors: []config.Connector{{Name: "example-kube", URL: "http://kube.invalid/mcp", Tools: []string{"get_pods"}}},
 	}
-	got := otherServers(cfg)
+	got := otherServers(cfg, nil)
 	if len(got) != 2 || got[0].Name != "ego" || got[0].TokenFile != "/otel" || got[1].Name != "example-kube" || got[1].TokenFile != "" ||
 		len(got[1].Allow) != 1 || got[1].Allow[0] != "get_pods" {
 		t.Fatalf("%+v", got)
 	}
-	if len(otherServers(config.Config{})) != 0 {
+	if len(otherServers(config.Config{}, nil)) != 0 {
 		t.Fatal("no ego, no connectors, no servers")
 	}
 }
@@ -54,7 +56,7 @@ func TestAConnectorWithInjectedAuthSendsThePlaceholderBearer(t *testing.T) {
 		{Name: "plain", URL: "http://a.invalid/mcp", Tools: []string{"t"}},
 		{Name: "gated", URL: "http://b.invalid/mcp", Tools: []string{"t"}, Auth: config.ConnectorAuthInjected},
 	}}
-	got := otherServers(cfg)
+	got := otherServers(cfg, nil)
 	if len(got) != 2 || got[0].TokenFile != "" || got[1].TokenFile != injected.File {
 		t.Fatalf("%+v", got)
 	}
@@ -81,5 +83,17 @@ func TestGeminiKeyFileMissingFailsFastAtStart(t *testing.T) {
 		"--llm-provider", "gemini", "--gemini-key-file", filepath.Join(dir, "missing"), "--state-dir", filepath.Join(dir, "state")}, strings.NewReader(""), &out, &errOut)
 	if code != 1 || !strings.Contains(errOut.String(), "model client") || !strings.Contains(errOut.String(), "gemini-3-flash-preview") {
 		t.Fatalf("a missing Gemini key file must stop the start, with the provider default model: %d %s", code, errOut.String())
+	}
+}
+
+func TestTheMCPGatewayOffersWhatItListsWithTheSpotsIdentityToken(t *testing.T) {
+	asked := ""
+	src := idtoken.New(func(_ context.Context, audience string) (string, error) { asked = audience; return "signed", nil })
+	got := otherServers(config.Config{MCPGatewayURL: "http://gw.invalid/mcp", MCPGatewayAudience: "https://gw"}, src)
+	if len(got) != 1 || got[0].Name != "mcp" || !got[0].AllowAll || got[0].TokenFile != "" || got[0].Token == nil {
+		t.Fatalf("%+v", got)
+	}
+	if tok, err := got[0].Token(context.Background()); err != nil || tok != "signed" || asked != "https://gw" {
+		t.Fatalf("token %q for audience %q: %v", tok, asked, err)
 	}
 }
