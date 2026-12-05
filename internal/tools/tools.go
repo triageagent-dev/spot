@@ -398,6 +398,11 @@ func connect(ctx context.Context, s Server, httpTimeout time.Duration) (*mcptool
 	if s.Token == nil {
 		return mcptools.Connect(ctx, s.URL, s.TokenFile, httpTimeout)
 	}
+	// Asked for once here, so a refusal of the token is the error the log
+	// names, not the server's refusal of a request that carried none.
+	if _, err := s.Token(ctx); err != nil {
+		return nil, fmt.Errorf("the token for %s: %w", s.Name, err)
+	}
 	return mcptools.ConnectBearer(ctx, s.URL, func(ctx context.Context) string {
 		tok, err := s.Token(ctx)
 		if err != nil {

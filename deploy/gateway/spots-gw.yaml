@@ -9,7 +9,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayParameters
 metadata:
   name: spots-gw
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   service:
     spec:
@@ -19,7 +19,7 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
   name: spots-gw
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   gatewayClassName: agentgateway
   infrastructure:
@@ -43,7 +43,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
 metadata:
   name: spots-mcp
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   mcp:
     prefixMode: Always
@@ -59,7 +59,7 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: spots-mcp
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   parentRefs:
   - group: gateway.networking.k8s.io
@@ -79,7 +79,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
   name: spots-mcp-access
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   targetRefs:
   - group: agentgateway.dev
@@ -100,7 +100,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: spots-gw-from-egress
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   podSelector:
     matchLabels:
@@ -129,7 +129,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: github
-  namespace: triage-spots
+  namespace: <spots-namespace>
   labels:
     spots.triageagent.dev/mcp: "true"
   annotations:
@@ -148,7 +148,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: gh-mcp-from-spots-gw
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   podSelector:
     matchLabels:
@@ -176,7 +176,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
   name: spots-mcp-caller
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   targetRefs:
   - group: gateway.networking.k8s.io
@@ -186,18 +186,18 @@ spec:
     jwtAuthentication:
       mode: Strict
       providers:
-      - issuer: https://triage.preview.gfknewron.com/v2/messenger/spot/identity
+      - issuer: https://<core-host>/v2/messenger/spot/identity
         audiences:
-        - https://spots-gw.triage-spots.svc.cluster.local/mcp
+        - https://spots-gw.<spots-namespace>.svc.cluster.local/mcp
         jwks:
           remote:
-            url: http://triage-core-api.triage.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+            url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
 ---
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
 metadata:
   name: anthropic
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   ai:
     provider:
@@ -212,10 +212,10 @@ spec:
           source:
             expression: jwt.rawToken.unredacted()
         additionalParams:
-          federation_rule_id: '"fdrl_01WnNHbarY8KnG3UzJ6DAnxL"'
-          organization_id: '"f9fa6211-fccf-4cbd-a5b1-7a36d74f5176"'
-          service_account_id: '"svac_01M73uGn94ECsqUXw93NxR7x"'
-          workspace_id: '"wrkspc_015yRDzGPCUAo5tq6b7hDuxv"'
+          federation_rule_id: '"<federation-rule-id>"'
+          organization_id: '"<organization-id>"'
+          service_account_id: '"<service-account-id>"'
+          workspace_id: '"<workspace-id>"'
     ai:
       routes:
         /v1/messages: Messages
@@ -225,7 +225,7 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: spots-model
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   parentRefs:
   - group: gateway.networking.k8s.io
@@ -251,7 +251,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
   name: spots-model-caller
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   targetRefs:
   - group: gateway.networking.k8s.io
@@ -261,19 +261,19 @@ spec:
     jwtAuthentication:
       mode: Strict
       providers:
-      - issuer: https://triage.preview.gfknewron.com/v2/messenger/spot/identity
+      - issuer: https://<core-host>/v2/messenger/spot/identity
         audiences:
         - https://api.anthropic.com
         jwks:
           remote:
-            url: http://triage-core-api.triage.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+            url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
 ---
 # An MCP server takes traffic only from the gateway.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: mcp-from-spots-gw
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   podSelector:
     matchLabels:
@@ -293,27 +293,27 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
 metadata:
   name: core-api
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   static:
-    host: triage-core-api.triage.svc.cluster.local
+    host: <core-api-service>.<core-namespace>.svc.cluster.local
     port: 8080
 ---
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
 metadata:
   name: core-mcp
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   static:
-    host: triage-core-mcp.triage.svc.cluster.local
+    host: <core-mcp-service>.<core-namespace>.svc.cluster.local
     port: 8083
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: spots-core
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   parentRefs:
   - group: gateway.networking.k8s.io
@@ -342,3 +342,56 @@ spec:
     - group: agentgateway.dev
       kind: AgentgatewayBackend
       name: core-mcp
+---
+# The gateway's own traces go to ego: one span for every request a spot makes
+# through it (MCP, model, core), with the workspace, spot and task taken from
+# the spot's identity token.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: ego-otlp
+  namespace: <spots-namespace>
+spec:
+  static:
+    host: <ego-service>.<ego-namespace>.svc.cluster.local
+    port: 4318
+  policies:
+    auth:
+      secretRef:
+        name: spots-gw-ego-token
+        key: token
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: spots-gw-traces
+  namespace: <spots-namespace>
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  frontend:
+    tracing:
+      backendRef:
+        group: agentgateway.dev
+        kind: AgentgatewayBackend
+        name: ego-otlp
+      protocol: HTTP
+      randomSampling: "true"
+      clientSampling: "true"
+      resources:
+      - name: service.name
+        expression: '"spots-gw"'
+      attributes:
+        add:
+        - name: triage.tenant
+          expression: 'jwt.workspace'
+        - name: triage.spot
+          expression: 'jwt.spot'
+        - name: triage.task
+          expression: 'jwt.task'
+        - name: gen_ai.agent.name
+          expression: 'jwt.spot'
+        - name: ego.thread
+          expression: 'jwt.spot'

@@ -331,6 +331,16 @@ func (l *Link) IdentityToken(ctx context.Context, audience string) (string, erro
 	return out, err
 }
 
+// IdentityTokenWith asks the core at base for an identity token with the
+// spot's access token, for a spot that holds no Link: one that runs as a pod
+// and keeps the access token of its certificate join in a file.
+func IdentityTokenWith(ctx context.Context, base, bearer, audience string) (string, error) {
+	if strings.TrimSpace(bearer) == "" {
+		return "", errors.New("identity token: the spot has no access token from the core yet")
+	}
+	return fetchIdentityToken(ctx, &http.Client{Timeout: 15 * time.Second}, strings.TrimRight(base, "/"), strings.TrimSpace(bearer), audience)
+}
+
 // fetchIdentityToken asks the core for an identity token with bearer: the
 // spot's access token, or a task's for a task actor, which the core signs one
 // for as well.

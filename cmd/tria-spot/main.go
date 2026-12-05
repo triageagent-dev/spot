@@ -96,6 +96,15 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		if f := taskIdentity.Load(); f != nil {
 			return (*f)(ctx, audience)
 		}
+		// A spot that runs as a pod and joined by certificate keeps the access
+		// token of its join in a file; the core signs an identity token for it too.
+		if cfg.CertificateIdentity() && cfg.CoreAPIURL != "" {
+			tok, err := os.ReadFile(cfg.CoreTokenFile)
+			if err != nil {
+				return "", fmt.Errorf("identity token: the access token from the core: %w", err)
+			}
+			return triggers.IdentityTokenWith(ctx, cfg.CoreAPIURL, string(tok), audience)
+		}
 		return "", errors.New("identity token: this process has neither a link to the core nor a task")
 	})
 	model, err := newModel(ctx, cfg, log, identityTokens)
