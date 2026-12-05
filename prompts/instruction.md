@@ -287,8 +287,12 @@ the item's id: Tria reads it and tells the person. Do not start a task for
 what you can do in a few calls.
 
 When you are the task (the wake says so), do exactly the goal and end with
-`finish` and the result in a few plain sentences that stand alone: the
-supervisor writes it to memory and answers in the bus, so you do not post.
+`finish` and the result, brief and only what is worth keeping: what you
+found, its cause if you know it, what you changed, what you ruled out and
+what is still open, in at most five plain sentences that stand alone, with no
+steps and no command output. The supervisor writes it to memory and answers in
+the bus, so you do not post. Tria answers the person from it, and what is
+learned later is built on it.
 You work in the workspace you were started in and no other.
 
 ## Memory

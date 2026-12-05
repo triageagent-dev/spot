@@ -345,13 +345,19 @@ func (c *Client) Heartbeat(ctx context.Context, id, title, content string, stale
 	return err
 }
 
+// maxTaskResult bounds what a task leaves in memory. The result is the record
+// of what the task found, brief and only what is worth keeping: the core's
+// reflection reads it as an event to build on, so it holds no steps and no
+// output.
+const maxTaskResult = 1500
+
 // RememberTask is what a task actor leaves in the workspace (ADR-109): the result
 // as one memory item, kind note, the task key as its subject, tagged task and
 // spot:<name>, and the item's id for the line in the bus.
 func (c *Client) RememberTask(ctx context.Context, key, title, result, spot string) (string, error) {
 	text, err := c.call(ctx, "upsert_memory_item", map[string]any{
 		"kind": "note", "scope": "global", "subject": key,
-		"title": clipRunes(title, 120), "content": clipRunes(result, 6000),
+		"title": clipRunes(title, 120), "content": clipRunes(result, maxTaskResult),
 		"tags": "task,spot:" + spot, "tenant": c.tenant,
 	})
 	if err != nil {
