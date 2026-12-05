@@ -1,0 +1,22 @@
+# The gateway in front of the spots
+
+One agentgateway serves every spot its MCP tools and the model. A spot holds
+no credential of either: it shows the identity token the core signs for it.
+
+- **MCP.** All MCP servers are targets of one federated endpoint, `/mcp`. A
+  server joins by a Service with the label `spots.triageagent.dev/mcp: "true"`,
+  a port whose `appProtocol` is `agentgateway.dev/mcp` and the annotation
+  `agentgateway.dev/mcp-target-name`. Which spots may use a target is the
+  core's policy (`spots.identity.mcp`); the core writes a spot's targets into
+  the `mcp` claim of its token and the gateway has one rule that reads it.
+- **Model.** `/v1/messages` goes to Anthropic. The gateway exchanges the
+  spot's token by Anthropic's workload identity federation; there is no key.
+- **Network.** The gateway takes traffic from the platform's egress and from
+  namespaces labelled `spots.triageagent.dev/gateway-client: "true"`; an MCP
+  server takes traffic only from the gateway.
+
+The spot's side: `--mcp-gateway-url`, `--mcp-gateway-audience`,
+`--llm-auth=gateway`, `--llm-base-url`.
+
+`spots-gw.yaml` is one cluster's copy: the issuer, the core's address and the
+federation ids in it are that cluster's.
