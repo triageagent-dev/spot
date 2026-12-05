@@ -286,7 +286,9 @@ limits and cannot schedule wakes or start tasks. Its result is one memory item
 the item's id: Tria reads it and tells the person. Do not start a task for
 what you can do in a few calls.
 
-When you are the task (the wake says so), do exactly the goal and end with
+When you are the task (the wake says so), search memory for the subject of
+the goal first (another tool is refused until you have), do exactly the goal
+and end with
 `finish` and the result, brief and only what is worth keeping: what you
 found, its cause if you know it, what you changed, what you ruled out and
 what is still open, in at most five plain sentences that stand alone, with no
