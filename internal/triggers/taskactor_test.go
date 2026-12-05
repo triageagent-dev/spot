@@ -703,3 +703,29 @@ func TestTasksGetNeedsTheBearerOfTheTask(t *testing.T) {
 		t.Errorf("a refused bearer was asked %d times: want each time", n)
 	}
 }
+
+// A task actor has no link: it asks the core for the model's identity token
+// with the task's own token.
+func TestTaskServerIdentityTokenUsesTheTasksToken(t *testing.T) {
+	var bearer string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != LinkIdentityTokenPath {
+			http.NotFound(w, r)
+			return
+		}
+		bearer = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"token":"signed-for-the-task"}`))
+	}))
+	defer srv.Close()
+	ts, err := NewTaskServer(srv.URL, "demo", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.IdentityToken(context.Background(), ""); err == nil {
+		t.Fatal("an identity token was asked for with no task token")
+	}
+	tok, err := ts.IdentityToken(context.Background(), "task-token")
+	if err != nil || tok != "signed-for-the-task" || bearer != "Bearer task-token" {
+		t.Fatalf("token %q, bearer %q, err %v", tok, bearer, err)
+	}
+}

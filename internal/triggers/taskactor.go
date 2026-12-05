@@ -159,6 +159,17 @@ func NewTaskServer(apiURL, workspace string, log *slog.Logger) (*TaskServer, err
 	}, nil
 }
 
+// IdentityToken asks the core for an identity token for the model with the
+// task's own token (federation with --anthropic-identity-token-from-core): a
+// task actor has no link, and the core signs one for a task's token as it does
+// for a spot's.
+func (t *TaskServer) IdentityToken(ctx context.Context, taskToken string) (string, error) {
+	if taskToken == "" {
+		return "", errors.New("identity token: the task has no token yet")
+	}
+	return fetchIdentityToken(ctx, t.hc, t.base, taskToken)
+}
+
 // Handler serves the probe, the card and the JSON-RPC endpoint.
 func (t *TaskServer) Handler() http.Handler {
 	h := a2asrv.NewHandler(&taskExecutor{s: t},
