@@ -91,16 +91,29 @@ func cleanTags(tags []string) []string {
 }
 
 // Card is the spot's agent card: its name, what it is for, its version and the
-// skills it declares: the built-in cluster skill, one per connector (id
-// connector:<name>, the tools as tags, the hint as the description) and the
-// skills it was given, in that order, the given ones ahead of a built-in with
-// the same id. The card is sent with every hello.
+// skills it declares: the skills it was given, then one per connector (id
+// connector:<name>, the tools as tags, the hint as the description). A spot
+// that was given none declares the built-in cluster skill. The card is sent
+// with every hello.
 func (c Config) Card() *a2a.AgentCard {
 	name := c.ChatName
 	if name == "" {
 		name = c.Name
 	}
 	desc := strings.TrimSpace(c.Description)
+	if desc == "" && len(c.Skills) > 0 {
+		// A spot that was told what it does is described by that, not as the
+		// cluster's hands, which it may not be.
+		names := make([]string, 0, len(c.Skills))
+		for _, sk := range c.Skills {
+			if n := strings.TrimSpace(sk.Name); n != "" {
+				names = append(names, n)
+			} else {
+				names = append(names, sk.ID)
+			}
+		}
+		desc = "A spot of workspace " + c.Tenant + ": " + strings.Join(names, "; ") + "."
+	}
 	if desc == "" {
 		desc = "The hands of workspace " + c.Tenant + " in its cluster: looks at live pods, logs, services and events, and reaches its connectors."
 	}
@@ -108,11 +121,17 @@ func (c Config) Card() *a2a.AgentCard {
 	if version == "" {
 		version = "dev"
 	}
-	skills := []Skill{{
-		ID: "cluster", Name: "Look inside the cluster",
-		Description: "Live pods, logs, services, events and the state of one workload, through the core's cluster tools.",
-		Tags:        []string{"kubernetes", "pods", "logs", "services", "events"},
-	}}
+	// The cluster skill is what a spot is taken for when it was told nothing.
+	// One that was given its skills declares those alone: a spot for GitHub
+	// that also said "cluster" was picked for questions it cannot answer.
+	var skills []Skill
+	if len(c.Skills) == 0 {
+		skills = append(skills, Skill{
+			ID: "cluster", Name: "Look inside the cluster",
+			Description: "Live pods, logs, services, events and the state of one workload, through the core's cluster tools.",
+			Tags:        []string{"kubernetes", "pods", "logs", "services", "events"},
+		})
+	}
 	for _, cn := range c.Connectors {
 		skills = append(skills, Skill{
 			ID: "connector:" + strings.ToLower(cn.Name), Name: cn.Name,
