@@ -603,7 +603,7 @@ func TestARefusedSourceTokenIsReportedAndSpacedOut(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		for k, v := range resp.Header {
 			w.Header()[k] = v
 		}
