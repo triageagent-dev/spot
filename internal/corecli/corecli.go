@@ -89,6 +89,8 @@ const (
 type Client struct {
 	url       string
 	tokenFile string
+	// tokenFrom, when set, gives the bearer token in place of tokenFile.
+	tokenFrom func(context.Context) (string, error)
 	tenant    string
 
 	mu    sync.Mutex
@@ -120,7 +122,22 @@ func (c *Client) SetLogger(l *slog.Logger) {
 	c.log = l
 }
 
-func (c *Client) token() string {
+// SetToken makes the client show the core the token f gives in place of the
+// one in its token file: the spot's identity token, when the core's MCP is
+// behind a gateway that knows the spot by it. Call it before the first call.
+func (c *Client) SetToken(f func(context.Context) (string, error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tokenFrom = f
+}
+
+func (c *Client) token(ctx context.Context) string {
+	if c.tokenFrom != nil {
+		// A token that could not be had is no token: the core refuses the call
+		// and the caller sees that, as with an unreadable file.
+		tok, _ := c.tokenFrom(ctx)
+		return tok
+	}
 	b, err := os.ReadFile(c.tokenFile)
 	if err != nil {
 		return ""
@@ -134,8 +151,8 @@ func (c *Client) connect(ctx context.Context) error {
 		return nil
 	}
 	cl, err := client.NewStreamableHttpClient(c.url,
-		transport.WithHTTPHeaderFunc(func(context.Context) map[string]string {
-			return map[string]string{"Authorization": "Bearer " + c.token()}
+		transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
+			return map[string]string{"Authorization": "Bearer " + c.token(ctx)}
 		}),
 		transport.WithHTTPTimeout(30*time.Second),
 	)
@@ -185,7 +202,7 @@ func (c *Client) open(ctx context.Context) error {
 	if c.c != nil {
 		return nil
 	}
-	tok := c.token()
+	tok := c.token(ctx)
 	if c.denied {
 		if tok == c.deniedTok {
 			return fmt.Errorf("%w: %v", ErrCredentialRejected, c.lastErr)
@@ -287,7 +304,7 @@ func (c *Client) call(ctx context.Context, name string, args map[string]any) (st
 		if err != nil {
 			lastErr = err
 			if unauthorized(err) {
-				c.failed(err, c.token())
+				c.failed(err, c.token(ctx))
 				c.reset()
 				return "", err
 			}

@@ -549,3 +549,17 @@ func TestSubstrateRuntimeTakesFederationWithTheActorsToken(t *testing.T) {
 		}
 	}
 }
+
+// The identity token for the core's MCP is one the core signs for a spot it
+// knows by certificate: the flag is refused for a spot that holds a token file.
+func TestCoreMCPAudienceNeedsACertificateSpot(t *testing.T) {
+	c, err := Parse(with(certArgs, "--core-mcp-audience", "https://gw.invalid/core-mcp"), io.Discard)
+	if err != nil || c.CoreMCPAudience != "https://gw.invalid/core-mcp" {
+		t.Fatalf("with a certificate: %+v %v", c.CoreMCPAudience, err)
+	}
+	tokenArgs := []string{"--tenant", "example", "--core-mcp-url", "https://core.invalid/mcp", "--core-api-url", "http://core.invalid:8080",
+		"--anthropic-key-file", "/s/key", "--core-token-file", "/s/token", "--core-mcp-audience", "https://gw.invalid/core-mcp"}
+	if _, err := Parse(tokenArgs, io.Discard); err == nil {
+		t.Error("a spot with a token file was given an identity token for the core")
+	}
+}

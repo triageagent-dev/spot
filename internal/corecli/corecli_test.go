@@ -466,3 +466,41 @@ func TestATaskLeavesOneNoteAndOneLineInTheBus(t *testing.T) {
 		t.Fatalf("the line in the bus: %v", f.says)
 	}
 }
+
+// With SetToken the client shows the core the token it is given, fresh on
+// every request, and never the one in the file.
+func TestSetTokenReplacesTheTokenFile(t *testing.T) {
+	f := &fakeCore{issuesOut: `{"count":0,"issues":[]}`}
+	srv := f.start(t)
+	defer srv.Close()
+	c := New(srv.URL, tokenFile(t, "access-token"), "example")
+	defer c.Close()
+	var mu sync.Mutex
+	next := "identity-1"
+	c.SetToken(func(context.Context) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return next, nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	next = "identity-2"
+	mu.Unlock()
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.auth[0] != "Bearer identity-1" || f.auth[len(f.auth)-1] != "Bearer identity-2" {
+		t.Fatalf("authorization headers: %v", f.auth)
+	}
+	for _, a := range f.auth {
+		if strings.Contains(a, "access-token") {
+			t.Fatalf("the access token was shown: %v", f.auth)
+		}
+	}
+}

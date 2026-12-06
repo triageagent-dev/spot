@@ -160,7 +160,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 				}
 				return sup.ReplyCheck(replyTo)
 			},
-			Core: coreServer(cfg), Others: otherServers(cfg, identityTokens),
+			Core: coreServer(cfg, identityTokens), Others: otherServers(cfg, identityTokens),
 			Reauth: func(ctx context.Context) error {
 				if link == nil {
 					return errors.New("the spot holds no link to the core")
@@ -246,6 +246,9 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	}
 
 	core := corecli.New(cfg.CoreMCPURL, cfg.CoreTokenFile, cfg.Tenant)
+	if cfg.CoreMCPAudience != "" {
+		core.SetToken(func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.CoreMCPAudience) })
+	}
 	core.SetLogger(log)
 	defer core.Close()
 
@@ -370,8 +373,14 @@ var _ supervisor.TaskCore = (*corecli.Client)(nil)
 // coreServer is the core's MCP server as the tool layer sees it: its tools
 // allowed by name and the destructive ones denied by name, or with
 // --core-tools all every tool it offers.
-func coreServer(cfg config.Config) tools.Server {
+func coreServer(cfg config.Config, identityTokens *idtoken.Source) tools.Server {
 	s := tools.Server{Name: tools.CoreServer, URL: cfg.CoreMCPURL, TokenFile: cfg.CoreTokenFile}
+	if cfg.CoreMCPAudience != "" {
+		// Behind a gateway the spot is known by its identity token, here as at
+		// the gateway's other routes.
+		s.TokenFile = ""
+		s.Token = func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.CoreMCPAudience) }
+	}
 	if cfg.CoreTools == "all" {
 		s.AllowAll = true
 		return s

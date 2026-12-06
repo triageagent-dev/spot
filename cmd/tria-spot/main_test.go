@@ -26,13 +26,28 @@ func TestVersionAndUsage(t *testing.T) {
 
 func TestCoreServerDefaultsToTheCuratedListsAndAllOptsOut(t *testing.T) {
 	cfg := config.Config{CoreMCPURL: "http://core.invalid/mcp", CoreTokenFile: "/t", CoreTools: "curated"}
-	s := coreServer(cfg)
+	s := coreServer(cfg, nil)
 	if s.AllowAll || len(s.Allow) == 0 || len(s.Deny) == 0 || s.Name != "core" || s.TokenFile != "/t" {
 		t.Fatalf("curated: %+v", s)
 	}
 	cfg.CoreTools = "all"
-	if s = coreServer(cfg); !s.AllowAll || len(s.Deny) != 0 {
+	if s = coreServer(cfg, nil); !s.AllowAll || len(s.Deny) != 0 {
 		t.Fatalf("all: %+v", s)
+	}
+	// Behind a gateway the core is shown the identity token made for it, and
+	// the access token's file is not read.
+	cfg.CoreMCPAudience = "https://gw.invalid/core-mcp"
+	var asked string
+	src := idtoken.New(func(_ context.Context, audience string) (string, error) {
+		asked = audience
+		return "identity", nil
+	})
+	s = coreServer(cfg, src)
+	if s.TokenFile != "" || s.Token == nil {
+		t.Fatalf("behind a gateway: %+v", s)
+	}
+	if tok, err := s.Token(context.Background()); err != nil || tok != "identity" || asked != cfg.CoreMCPAudience {
+		t.Fatalf("token %q for %q: %v", tok, asked, err)
 	}
 }
 
