@@ -239,6 +239,31 @@ func (l *Link) ReportStats(s Stats) {
 	l.mu.Unlock()
 }
 
+// SendStats sends the kept stats to the core now and not when the spot next
+// goes idle: a turn is starting, and the core should show who the spot is
+// while it works. Stats the core could not take stay kept for Idle.
+func (l *Link) SendStats() {
+	if !l.connected.Load() {
+		return
+	}
+	l.mu.Lock()
+	st := l.stats
+	l.stats = nil
+	l.mu.Unlock()
+	if st == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if l.report(ctx, map[string]any{"stats": st}) != nil {
+		l.mu.Lock()
+		if l.stats == nil {
+			l.stats = st
+		}
+		l.mu.Unlock()
+	}
+}
+
 // SetSchedule sets the schedule hello is followed by.
 func (l *Link) SetSchedule(s Schedule) {
 	l.mu.Lock()

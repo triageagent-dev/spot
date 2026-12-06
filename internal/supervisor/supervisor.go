@@ -2026,6 +2026,10 @@ func (s *Supervisor) turn(ctx context.Context, p *pending) {
 	// Told now and not at the turn's end: a turn may run long, and until then the
 	// core would show what an earlier run of the spot said of itself.
 	s.reportStats(true)
+	if now, ok := s.trig.(interface{ SendStats() }); ok {
+		// A link that keeps its stats for the idle moment sends them now.
+		go now.SendStats()
+	}
 	s.log.Info("turn start", "reason", p.reason, "facts", len(p.facts))
 	s.rollDay()
 	s.wakes[string(p.reason)]++
