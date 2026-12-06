@@ -153,3 +153,24 @@ func TestATaskActorAtTheCeilingDoesNotRunAndSaysSo(t *testing.T) {
 		t.Fatalf("bus %+v", h.core.bus)
 	}
 }
+
+// A model that ends its turn with the answer, and never passes it to finish, has
+// still answered: the answer is the task's result, not "ended without a result".
+func TestATaskThatEndsWithItsAnswerAndNoFinishKeepsTheAnswer(t *testing.T) {
+	h := newHarness(t, nil)
+	sup := taskActor(t, h)
+	h.set("text", "All 9 nodes are Ready, none cordoned, no pressure.")
+	res, err := sup.RunTask(context.Background(), triggers.Task{Key: "task-7", Goal: "check the nodes", ReplyTo: "$req"})
+	must(t, err)
+	h.core.mu.Lock()
+	defer h.core.mu.Unlock()
+	if res.Failed || res.Line != "All 9 nodes are Ready, none cordoned, no pressure." {
+		t.Fatalf("the result: %+v", res)
+	}
+	if len(h.core.notes) != 1 || h.core.notes[0].Result != "All 9 nodes are Ready, none cordoned, no pressure." {
+		t.Fatalf("the note: %+v", h.core.notes)
+	}
+	if got := clipResult(strings.Repeat("a", maxTaskResult+10)); len([]rune(got)) != maxTaskResult+1 {
+		t.Fatalf("a long answer is not clipped: %d", len([]rune(got)))
+	}
+}

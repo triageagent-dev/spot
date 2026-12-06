@@ -88,6 +88,11 @@ func (s *Supervisor) RunTask(ctx context.Context, t triggers.Task) (triggers.Tas
 
 		failed = (res.Failed || res.CoreDown) && !res.Canceled
 		result = strings.TrimSpace(res.Summary)
+		if result == "" && !stopped && !res.Failed && !res.CoreDown {
+			// A model that ends its turn with the answer instead of passing it to
+			// finish has still answered: the answer is the result.
+			result = clipResult(strings.TrimSpace(res.Text))
+		}
 		switch {
 		case failed:
 			result = "failed: " + failureText(res, s.cfg.LLMAuth)
@@ -150,4 +155,16 @@ func oneLine(s string, n int) string {
 		return s
 	}
 	return clipBytes(s, n-3) + "..."
+}
+
+// maxTaskResult is how long a result taken from the turn's last words may be,
+// as long as one passed to finish.
+const maxTaskResult = 1500
+
+func clipResult(s string) string {
+	r := []rune(s)
+	if len(r) <= maxTaskResult {
+		return s
+	}
+	return string(r[:maxTaskResult]) + "…"
 }
