@@ -24,6 +24,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/prompt"
 	"github.com/triageagent-dev/spot/internal/schedule"
 	"github.com/triageagent-dev/spot/internal/tools"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 	"github.com/triageagent-dev/spot/internal/triggers"
 )
 
@@ -1960,6 +1961,9 @@ func (s *Supervisor) renewToken(ctx context.Context) {
 }
 
 func (s *Supervisor) turn(ctx context.Context, p *pending) {
+	// A wake is one run: what is read before the model's turn and written
+	// after it goes out under the turn's trace.
+	ctx = tracectx.WithRun(ctx)
 	sess := s.led.LoadSession()
 	interrupted := sess.Running
 	// Every wake is an empty conversation: nothing is resumed. What the spot

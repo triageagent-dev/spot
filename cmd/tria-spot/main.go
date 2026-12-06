@@ -34,6 +34,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/supervisor"
 	"github.com/triageagent-dev/spot/internal/telemetry"
 	"github.com/triageagent-dev/spot/internal/tools"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 	"github.com/triageagent-dev/spot/internal/triggers"
 )
 
@@ -216,6 +217,9 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			return ts.IdentityToken(ctx, task.Token, audience)
 		}
 		taskIdentity.Store(&byTask)
+		// A task actor lives for its one task: all it does from here on,
+		// reading its instructions included, is that run.
+		ctx = tracectx.WithRun(ctx)
 		log.Info("task actor: the task is confirmed", "key", task.Key)
 		taskSrv = ts
 	} else if cfg.CoreAPIURL != "" {

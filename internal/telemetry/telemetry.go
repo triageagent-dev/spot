@@ -12,6 +12,7 @@ package telemetry
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -88,6 +90,7 @@ func New(ctx context.Context, o Options) (*Provider, error) {
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exp, sdktrace.WithBatchTimeout(2*time.Second)),
 		sdktrace.WithResource(resource.NewSchemaless(resourceAttributes(o)...)),
+		sdktrace.WithIDGenerator(runIDs{}),
 	)
 	return &Provider{tp: tp, tracer: tp.Tracer("tria-spot"), o: o}, nil
 }
@@ -502,4 +505,29 @@ func jsonObjectWithin(base map[string]any, key, text string) string {
 			return string(b)
 		}
 	}
+}
+
+// runIDs gives a new trace the id of the run its context carries
+// (tracectx.WithRun), so the turn's spans and the calls the supervisor makes
+// around the turn are one trace; with no run, a random id as always.
+type runIDs struct{}
+
+func (runIDs) NewIDs(ctx context.Context) (trace.TraceID, trace.SpanID) {
+	var tid trace.TraceID
+	if run, ok := tracectx.RunTrace(ctx); ok {
+		tid = run
+	} else {
+		for !tid.IsValid() {
+			_, _ = rand.Read(tid[:])
+		}
+	}
+	return tid, runIDs{}.NewSpanID(ctx, tid)
+}
+
+func (runIDs) NewSpanID(context.Context, trace.TraceID) trace.SpanID {
+	var sid trace.SpanID
+	for !sid.IsValid() {
+		_, _ = rand.Read(sid[:])
+	}
+	return sid
 }

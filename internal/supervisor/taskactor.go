@@ -9,6 +9,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/agent"
 	"github.com/triageagent-dev/spot/internal/prompt"
 	"github.com/triageagent-dev/spot/internal/tools"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 	"github.com/triageagent-dev/spot/internal/triggers"
 )
 
@@ -38,6 +39,8 @@ const maxBusLine = 300
 // what it needs); a task that fails is a result like any other and Tria is told
 // so.
 func (s *Supervisor) RunTask(ctx context.Context, t triggers.Task) (triggers.TaskResult, error) {
+	// A task is one run, under one trace.
+	ctx = tracectx.WithRun(ctx)
 	tc, ok := s.core.(TaskCore)
 	if !ok {
 		return triggers.TaskResult{}, errors.New("the core client cannot leave a task result")
