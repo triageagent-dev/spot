@@ -20,6 +20,7 @@ import (
 
 	"github.com/triageagent-dev/spot/internal/injected"
 	"github.com/triageagent-dev/spot/internal/llm"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 )
 
 func attrs(kv []attribute.KeyValue) map[string]attribute.Value {
@@ -464,3 +465,42 @@ func TestAnInjectedTokenIsSentAsAPlaceholderBearer(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The turn of a run takes the run's trace id as a root span of its own, so
+// the calls made around the turn and the turn's spans are one trace.
+func TestTheTurnOfARunTakesTheRunsTrace(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	p, err := New(context.Background(), Options{Name: "spot-a", exporter: exp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := tracectx.WithRun(context.Background())
+	want, _ := tracectx.RunTrace(ctx)
+	tctx, turn := p.StartTurn(ctx, "edge", "the prompt")
+	tl := turn.Tool("core__x", "toolu_1", nil)
+	tl.End("ok", false)
+	turn.End("done", nil)
+	// a turn with no run still gets a trace of its own
+	_, lone := p.StartTurn(context.Background(), "edge", "the prompt")
+	lone.End("done", nil)
+	if err := p.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := tracectx.Traceparent(tctx); len(got) != 55 || got[3:35] != want.String() {
+		t.Fatalf("inside the turn the calls carry %q, the run is %s", got, want)
+	}
+	roots, inRun := 0, 0
+	for _, s := range exp.GetSpans() {
+		if s.SpanContext.TraceID() == want {
+			inRun++
+			if !s.Parent.IsValid() {
+				roots++
+			}
+		} else if !s.SpanContext.TraceID().IsValid() {
+			t.Fatal("a span with no trace id")
+		}
+	}
+	if inRun != 2 || roots != 1 {
+		t.Fatalf("%d spans in the run's trace, %d of them roots", inRun, roots)
+	}
+}

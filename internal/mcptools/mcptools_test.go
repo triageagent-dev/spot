@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
 	"github.com/mark3labs/mcp-go/server/servertest"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 )
 
 func ctx(t *testing.T) context.Context {
@@ -197,5 +200,47 @@ func TestNoTokenFileSendsNoAuthorization(t *testing.T) {
 		if h != "" {
 			t.Errorf("a connector gets no credential: %q", h)
 		}
+	}
+}
+
+// The request that closes a session is built by the MCP client without the
+// headers of the others: it still carries the token and the trace of the run.
+func TestTheCloseCarriesTheTokenAndTheTrace(t *testing.T) {
+	s := server.NewMCPServer("example", "1")
+	s.AddTool(mcp.NewTool("a"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText("ok"), nil
+	})
+	inner := server.NewStreamableHTTPServer(s)
+	type seen struct{ method, auth, trace string }
+	var mu sync.Mutex
+	var all []seen
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		all = append(all, seen{r.Method, r.Header.Get("Authorization"), r.Header.Get(tracectx.Header)})
+		mu.Unlock()
+		inner.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	run := tracectx.WithRun(ctx(t))
+	c, err := ConnectBearer(run, ts.URL, func(context.Context) string { return "tok" }, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Call(run, "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	want := tracectx.Traceparent(run)
+	closed := false
+	for i, r := range all {
+		closed = closed || r.method == http.MethodDelete
+		if r.auth != "Bearer tok" || r.trace != want {
+			t.Fatalf("request %d (%s) went with token %q and trace %q, want trace %q", i+1, r.method, r.auth, r.trace, want)
+		}
+	}
+	if !closed {
+		t.Fatal("closing sent no request: the test does not cover the close")
 	}
 }

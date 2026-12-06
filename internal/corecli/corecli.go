@@ -24,6 +24,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/triageagent-dev/spot/internal/mcptools"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 )
 
 // Issue is the subset of list_open_issues the edge detector uses.
@@ -95,8 +96,10 @@ type Client struct {
 	// tokenFrom, when set, gives the bearer token in place of tokenFile.
 	tokenFrom func(context.Context) (string, error)
 	// sent is the token the last request carried: the one a refusal is about.
-	sent   atomic.Pointer[string]
-	tenant string
+	sent atomic.Pointer[string]
+	// refused, when set, is told a token the core refused.
+	refused func(token string)
+	tenant  string
 
 	mu    sync.Mutex
 	c     *client.Client
@@ -136,6 +139,14 @@ func (c *Client) SetToken(f func(context.Context) (string, error)) {
 	c.tokenFrom = f
 }
 
+// OnRefused sets what is told the token the core refused, so a source that
+// keeps tokens stops handing that one out. Call it before the first call.
+func (c *Client) OnRefused(f func(token string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refused = f
+}
+
 // token is the bearer token to show now. A token source that fails says why;
 // a file that cannot be read is an empty token, which the core refuses.
 func (c *Client) token(ctx context.Context) (string, error) {
@@ -173,10 +184,17 @@ func (c *Client) connect(ctx context.Context) error {
 		// The request that closes a session carries the token too.
 		transport.WithHTTPBasicClient(mcptools.AuthClient(c.bearer)),
 		transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
-			if tok := c.bearer(ctx); tok != "" {
-				return map[string]string{"Authorization": "Bearer " + tok}
+			h := map[string]string{}
+			// The trace of the wake that makes the call, for a gateway that
+			// traces: what the supervisor itself reads and writes for a wake
+			// is part of that wake's trace, not a trace of its own.
+			if tp := tracectx.Traceparent(ctx); tp != "" {
+				h[tracectx.Header] = tp
 			}
-			return nil
+			if tok := c.bearer(ctx); tok != "" {
+				h["Authorization"] = "Bearer " + tok
+			}
+			return h
 		}),
 		transport.WithHTTPTimeout(30*time.Second),
 	)
@@ -262,6 +280,15 @@ func (c *Client) failed(err error, tok string) {
 	c.failures++
 	if unauthorized(err) {
 		c.denied, c.deniedTok = true, tok
+		if c.refused != nil {
+			c.refused(tok)
+		}
+		// A source gives another token at once, where a file gives the same
+		// one until somebody changes it: the refusals of a source are spaced
+		// out as any other failure is.
+		if c.tokenFrom != nil {
+			c.retryAt = c.now().Add(min(retryMin<<min(c.failures-1, 20), retryMax))
+		}
 	} else {
 		d := retryMin << min(c.failures-1, 20)
 		if d > retryMax {

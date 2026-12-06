@@ -34,6 +34,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/supervisor"
 	"github.com/triageagent-dev/spot/internal/telemetry"
 	"github.com/triageagent-dev/spot/internal/tools"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 	"github.com/triageagent-dev/spot/internal/triggers"
 )
 
@@ -165,7 +166,12 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 				if link == nil {
 					return errors.New("the spot holds no link to the core")
 				}
-				return link.Refresh(ctx)
+				if err := link.Refresh(ctx); err != nil {
+					return err
+				}
+				// What was signed for the access token before is asked for again.
+				identityTokens.Reset()
+				return nil
 			},
 			CallTimeout: cfg.ToolTimeout, ResultMax: cfg.ToolResultMax, SpotName: cfg.Name, RecallFirst: cfg.RecallFirst, NotesOnly: cfg.NotesOnly, PostGate: cfg.PostGate, FenceResults: cfg.FenceResults, Tasks: cfg.MaxTasks > 0 && !cfg.TaskActor(), TasksViaCore: cfg.Substrate(), TasksOffered: func() bool { return link != nil && link.TasksOffered() }, Tenant: cfg.Tenant, Logger: log,
 		})
@@ -211,6 +217,9 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			return ts.IdentityToken(ctx, task.Token, audience)
 		}
 		taskIdentity.Store(&byTask)
+		// A task actor lives for its one task: all it does from here on,
+		// reading its instructions included, is that run.
+		ctx = tracectx.WithRun(ctx)
 		log.Info("task actor: the task is confirmed", "key", task.Key)
 		taskSrv = ts
 	} else if cfg.CoreAPIURL != "" {
@@ -248,6 +257,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	core := corecli.New(cfg.CoreMCPURL, cfg.CoreTokenFile, cfg.Tenant)
 	if cfg.CoreMCPAudience != "" {
 		core.SetToken(func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.CoreMCPAudience) })
+		core.OnRefused(identityTokens.Forget)
 	}
 	core.SetLogger(log)
 	defer core.Close()

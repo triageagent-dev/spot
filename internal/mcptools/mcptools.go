@@ -58,27 +58,41 @@ func Connect(ctx context.Context, url, tokenFile string, httpTimeout time.Durati
 	return ConnectBearer(ctx, url, func(context.Context) string { return readToken(tokenFile) }, httpTimeout)
 }
 
-// AuthClient is an HTTP client that puts the bearer token on a request that
-// carries none. The MCP client builds the request that closes a session by
-// itself, without the headers of its other requests, and a server that knows
-// its callers by their token refuses that one. nil bearer changes nothing.
+// AuthClient is an HTTP client that completes a request the MCP client builds
+// by itself, without the headers of its other requests: the one that closes a
+// session. It puts the bearer token on a request that carries none, since a
+// server that knows its callers by their token refuses one without, and the
+// trace context of the request before it, since closing a session is part of
+// the run that used it. nil bearer adds no token.
 func AuthClient(bearer func(context.Context) string) *http.Client {
-	if bearer == nil {
-		return &http.Client{}
-	}
-	return &http.Client{Transport: authTransport{bearer: bearer}}
+	return &http.Client{Transport: &authTransport{bearer: bearer}}
 }
 
 type authTransport struct {
 	bearer func(context.Context) string
+	// trace is the trace context the last request carried.
+	trace atomic.Pointer[string]
 }
 
-func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Header.Get("Authorization") == "" {
-		if tok := t.bearer(req.Context()); tok != "" {
-			// A RoundTripper does not change the request it is given.
-			req = req.Clone(req.Context())
+func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	tp := req.Header.Get(tracectx.Header)
+	if tp != "" {
+		t.trace.Store(&tp)
+	} else if last := t.trace.Load(); last != nil {
+		tp = *last
+	}
+	tok := ""
+	if t.bearer != nil && req.Header.Get("Authorization") == "" {
+		tok = t.bearer(req.Context())
+	}
+	if tok != "" || (tp != "" && req.Header.Get(tracectx.Header) == "") {
+		// A RoundTripper does not change the request it is given.
+		req = req.Clone(req.Context())
+		if tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if tp != "" {
+			req.Header.Set(tracectx.Header, tp)
 		}
 	}
 	return http.DefaultTransport.RoundTrip(req)

@@ -424,6 +424,10 @@ spec:
       protocol: HTTP
       randomSampling: "true"
       clientSampling: "true"
+      # Only what a spot does under its identity is traced: the model, the MCP
+      # targets and the core's MCP. The spot's link to the core is plumbing of
+      # the platform and carries no identity token; it is not exported.
+      filter: 'has(jwt.sub)'
       resources:
       - name: service.name
         expression: '"spots-gw"'

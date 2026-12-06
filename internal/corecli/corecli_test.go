@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,12 +19,14 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type fakeCore struct {
 	says      []map[string]any
 	mu        sync.Mutex
 	auth      []string
+	traces    []string
 	upserts   []map[string]any
 	issuesOut string
 	withRoom  bool
@@ -81,6 +84,7 @@ func (f *fakeCore) start(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		f.traces = append(f.traces, r.Header.Get("traceparent"))
 		f.mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
@@ -572,5 +576,93 @@ func TestATokenThatCannotBeHadIsNotARefusal(t *testing.T) {
 	clock = clock.Add(time.Hour) // past the wait after a failure
 	if _, err := c.ListOpenIssues(ctx); err != nil {
 		t.Fatalf("with a token again: %v", err)
+	}
+}
+
+// A token the core refuses is reported to its source, and the next try, with
+// another token, waits as after any failure.
+func TestARefusedSourceTokenIsReportedAndSpacedOut(t *testing.T) {
+	f := &fakeCore{issuesOut: `{"count":0,"issues":[]}`}
+	inner := f.start(t)
+	defer inner.Close()
+	var mu sync.Mutex
+	good := "identity-2"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ok := r.Header.Get("Authorization") == "Bearer "+good
+		mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		r.URL.Path = "/"
+		proxy, _ := http.NewRequest(r.Method, inner.URL, r.Body)
+		proxy.Header = r.Header
+		resp, err := http.DefaultClient.Do(proxy)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, tokenFile(t, "unused"), "example")
+	defer c.Close()
+	clock := time.Now()
+	c.now = func() time.Time { return clock }
+	next := "identity-1"
+	c.SetToken(func(context.Context) (string, error) { return next, nil })
+	var forgotten []string
+	c.OnRefused(func(tok string) { forgotten = append(forgotten, tok); next = "identity-2" })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	if _, err := c.ListOpenIssues(ctx); err == nil {
+		t.Fatal("a refused token was accepted")
+	}
+	if len(forgotten) != 1 || forgotten[0] != "identity-1" {
+		t.Fatalf("told its source: %v", forgotten)
+	}
+	// at once, even with another token, it waits
+	if _, err := c.ListOpenIssues(ctx); err == nil || !strings.Contains(err.Error(), "next try") {
+		t.Fatalf("the next call at once: %v", err)
+	}
+	clock = clock.Add(time.Hour)
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatalf("with the new token after the wait: %v", err)
+	}
+}
+
+// What the supervisor reads and writes for a wake carries that wake's trace,
+// the connection it opens for it included.
+func TestCallsCarryTheTraceOfTheWake(t *testing.T) {
+	f := &fakeCore{issuesOut: `{"count":0,"issues":[]}`}
+	srv := f.start(t)
+	defer srv.Close()
+	c := New(srv.URL, tokenFile(t, "tok"), "example")
+	defer c.Close()
+	tid, _ := trace.TraceIDFromHex("0af7651916cd43dd8448eb211c80319c")
+	sid, _ := trace.SpanIDFromHex("b7ad6b7169203331")
+	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: tid, SpanID: sid, TraceFlags: trace.FlagsSampled})
+	ctx, cancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), sc), 20*time.Second)
+	defer cancel()
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.traces) == 0 {
+		t.Fatal("no request reached the core")
+	}
+	for i, tp := range f.traces {
+		if tp != "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" {
+			t.Fatalf("request %d of %d went with traceparent %q", i+1, len(f.traces), tp)
+		}
 	}
 }
