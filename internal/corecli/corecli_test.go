@@ -19,12 +19,14 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type fakeCore struct {
 	says      []map[string]any
 	mu        sync.Mutex
 	auth      []string
+	traces    []string
 	upserts   []map[string]any
 	issuesOut string
 	withRoom  bool
@@ -82,6 +84,7 @@ func (f *fakeCore) start(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		f.traces = append(f.traces, r.Header.Get("traceparent"))
 		f.mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
@@ -633,5 +636,33 @@ func TestARefusedSourceTokenIsReportedAndSpacedOut(t *testing.T) {
 	clock = clock.Add(time.Hour)
 	if _, err := c.ListOpenIssues(ctx); err != nil {
 		t.Fatalf("with the new token after the wait: %v", err)
+	}
+}
+
+// What the supervisor reads and writes for a wake carries that wake's trace,
+// the connection it opens for it included.
+func TestCallsCarryTheTraceOfTheWake(t *testing.T) {
+	f := &fakeCore{issuesOut: `{"count":0,"issues":[]}`}
+	srv := f.start(t)
+	defer srv.Close()
+	c := New(srv.URL, tokenFile(t, "tok"), "example")
+	defer c.Close()
+	tid, _ := trace.TraceIDFromHex("0af7651916cd43dd8448eb211c80319c")
+	sid, _ := trace.SpanIDFromHex("b7ad6b7169203331")
+	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: tid, SpanID: sid, TraceFlags: trace.FlagsSampled})
+	ctx, cancel := context.WithTimeout(trace.ContextWithSpanContext(context.Background(), sc), 20*time.Second)
+	defer cancel()
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.traces) == 0 {
+		t.Fatal("no request reached the core")
+	}
+	for i, tp := range f.traces {
+		if tp != "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" {
+			t.Fatalf("request %d of %d went with traceparent %q", i+1, len(f.traces), tp)
+		}
 	}
 }

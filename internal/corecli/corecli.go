@@ -24,6 +24,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/triageagent-dev/spot/internal/mcptools"
+	"github.com/triageagent-dev/spot/internal/tracectx"
 )
 
 // Issue is the subset of list_open_issues the edge detector uses.
@@ -183,10 +184,17 @@ func (c *Client) connect(ctx context.Context) error {
 		// The request that closes a session carries the token too.
 		transport.WithHTTPBasicClient(mcptools.AuthClient(c.bearer)),
 		transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
-			if tok := c.bearer(ctx); tok != "" {
-				return map[string]string{"Authorization": "Bearer " + tok}
+			h := map[string]string{}
+			// The trace of the wake that makes the call, for a gateway that
+			// traces: what the supervisor itself reads and writes for a wake
+			// is part of that wake's trace, not a trace of its own.
+			if tp := tracectx.Traceparent(ctx); tp != "" {
+				h[tracectx.Header] = tp
 			}
-			return nil
+			if tok := c.bearer(ctx); tok != "" {
+				h["Authorization"] = "Bearer " + tok
+			}
+			return h
 		}),
 		transport.WithHTTPTimeout(30*time.Second),
 	)
