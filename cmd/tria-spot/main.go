@@ -17,12 +17,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/triageagent-dev/spot/internal/agent"
+	"github.com/triageagent-dev/spot/internal/command"
 	"github.com/triageagent-dev/spot/internal/config"
 	"github.com/triageagent-dev/spot/internal/corecli"
 	"github.com/triageagent-dev/spot/internal/identity"
@@ -55,6 +57,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		case "version", "--version", "-version":
 			_, _ = fmt.Fprintf(out, "tria-spot %s (%s, %s)\n", version, gitCommit, buildDate)
 			return 0
+		case "count":
+			return count(args[1:], out, errOut)
 		case "run":
 			args = args[1:]
 		}
@@ -108,10 +112,13 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		}
 		return "", errors.New("identity token: this process has neither a link to the core nor a task")
 	})
-	model, err := newModel(ctx, cfg, log, identityTokens)
-	if err != nil {
-		log.Error("model client", "err", err)
-		return 1
+	// A spot with no model has no client: its wake runs a command.
+	var model llm.Client
+	if cfg.LLMProvider != config.ProviderNone {
+		if model, err = newModel(ctx, cfg, log, identityTokens); err != nil {
+			log.Error("model client", "err", err)
+			return 1
+		}
 	}
 
 	tel, err := telemetry.New(ctx, telemetry.Options{
@@ -287,7 +294,17 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		})
 	}
 
-	sup = supervisor.New(cfg, led, core, newAgent(), log)
+	if cfg.LLMProvider == config.ProviderNone {
+		turner, err := command.New(cfg.Command, log)
+		if err != nil {
+			log.Error("command", "err", err)
+			return 1
+		}
+		log.Info("no model: a wake runs the command", "program", turner.Argv[0])
+		sup = supervisor.New(cfg, led, core, turner, log)
+	} else {
+		sup = supervisor.New(cfg, led, core, newAgent(), log)
+	}
 	if cfg.MaxTasks > 0 {
 		sup.SetTaskTurner(func() supervisor.Turner { return newAgent() })
 	}
@@ -332,6 +349,36 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		return 1
 	}
 	log.Info("stopped")
+	return 0
+}
+
+// count is the smallest work a spot with no model can be given: it prints the
+// numbers from 1 to n, one each interval (a second when none is given), and
+// ends. "tria-spot count 1000" as a spot's --command keeps it busy for a while.
+func count(args []string, out, errOut io.Writer) int {
+	usage := func() int {
+		_, _ = fmt.Fprintln(errOut, "usage: tria-spot count <n> [interval, e.g. 500ms]")
+		return 2
+	}
+	if len(args) < 1 || len(args) > 2 {
+		return usage()
+	}
+	n, err := strconv.Atoi(args[0])
+	if err != nil || n < 1 {
+		return usage()
+	}
+	every := time.Second
+	if len(args) == 2 {
+		if every, err = time.ParseDuration(args[1]); err != nil || every < 0 {
+			return usage()
+		}
+	}
+	for i := 1; i <= n; i++ {
+		_, _ = fmt.Fprintln(out, i)
+		if i < n {
+			time.Sleep(every)
+		}
+	}
 	return 0
 }
 

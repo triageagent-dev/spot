@@ -76,7 +76,10 @@ type Config struct {
 	// a projected identity token is exchanged for a short-lived access token;
 	// Anthropic only) or "vertex" (Claude or Gemini on Google Vertex AI through
 	// the pod's Workload Identity). The ids are not secrets.
-	LLMAuth           string
+	LLMAuth string
+	// Command is what a spot with no model (ProviderNone) runs on a wake: a
+	// program and its arguments, separated by spaces.
+	Command           string
 	AnthropicKeyFile  string
 	GeminiKeyFile     string
 	IdentityTokenFile string
@@ -227,6 +230,9 @@ const MCPGatewayServer = "mcp"
 const (
 	ProviderAnthropic = "anthropic"
 	ProviderGemini    = "gemini"
+	// ProviderNone is a spot with no model: it joins the core, sleeps and wakes
+	// as any spot does, and a wake runs --command in place of a turn of a model.
+	ProviderNone = "none"
 )
 
 // Defaults.
@@ -266,7 +272,8 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.Description, "description", "", "what this spot is for, in a sentence or two, for its agent card (the core's ADR-114): Tria picks a spot by its card when the workspace has several; default names the workspace and the cluster work")
 	fs.StringVar(&c.SkillsFile, "skills-file", "", "JSON file listing the skills this spot declares on its agent card beside the built-in cluster skill and one per connector: [{id, name, description, tags}]; empty = none")
 	fs.StringVar(&c.SkillsJSON, "skills-json", "", "the skills as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --skills-file")
-	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini")
+	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini, or none for a spot with no model, whose wake runs --command")
+	fs.StringVar(&c.Command, "command", "", "the program a spot with no model runs on a wake, and its arguments, separated by spaces (required with --llm-provider=none, rejected otherwise)")
 	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
 	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected, gateway: the API's URL when it is not https://api.anthropic.com (an in-cluster proxy, the gateway); required with --llm-auth=gateway")
 	fs.StringVar(&c.LLMIdentityAudience, "llm-identity-audience", "", "gateway: the audience of the identity token shown to the gateway in front of the model (empty = the core's first)")
@@ -400,7 +407,7 @@ func (c Config) validateRuntime() []error {
 		return nil
 	case RuntimeSubstrate:
 		var errs []error
-		if c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway && (c.LLMAuth != AuthFederation || !c.IdentityTokenFromCore) {
+		if c.LLMProvider != ProviderNone && c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway && (c.LLMAuth != AuthFederation || !c.IdentityTokenFromCore) {
 			errs = append(errs, errors.New("--runtime=substrate needs --llm-auth=gateway, --llm-auth=injected, or --llm-auth=federation with --anthropic-identity-token-from-core: an actor holds no model credential"))
 		}
 		if c.CoreCAFingerprint == "" && !c.TaskActor() {
@@ -435,7 +442,13 @@ func (c *Config) applyDefaults() {
 			c.Model = DefaultAnthropicModel
 		case ProviderGemini:
 			c.Model = DefaultGeminiModel
+		case ProviderNone:
+			c.Model = ProviderNone
 		}
+	}
+	if c.LLMProvider == ProviderNone {
+		// One command at a time: no second lane and no tasks beside it.
+		c.FastLane, c.MaxTasks = false, 0
 	}
 	if c.Name == "" && c.Tenant != "" {
 		c.Name = c.Tenant + "-spot"
@@ -674,8 +687,15 @@ func (c *Config) Validate() error {
 		default:
 			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, vertex", c.LLMAuth))
 		}
+	case ProviderNone:
+		if len(strings.Fields(c.Command)) == 0 {
+			errs = append(errs, errors.New("--llm-provider=none needs --command: what the spot runs on a wake"))
+		}
 	default:
-		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini", c.LLMProvider))
+		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini, none", c.LLMProvider))
+	}
+	if c.Command != "" && c.LLMProvider != ProviderNone {
+		errs = append(errs, errors.New("--command only applies with --llm-provider=none"))
 	}
 	if c.LLMBaseURL != "" {
 		if c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway {

@@ -596,3 +596,26 @@ func TestActorIdentityIsTheGatewaysOnlyToken(t *testing.T) {
 		t.Fatal("--actor-identity outside substrate was accepted")
 	}
 }
+
+func TestNoModelProvider(t *testing.T) {
+	base := []string{"--tenant", "example", "--core-mcp-url", "https://core.invalid/mcp", "--core-token-file", "/s/token"}
+	none := with(base, "--llm-provider", "none", "--command", "tria-spot count 1000")
+	c, err := Parse(none, io.Discard)
+	if err != nil || c.LLMProvider != ProviderNone || c.Model != ProviderNone || c.Command != "tria-spot count 1000" || c.FastLane || c.MaxTasks != 0 {
+		t.Fatalf("no model: %+v %v", c, err)
+	}
+	// As an actor it needs no way to reach a model.
+	actor := with(base[:4], "--llm-provider", "none", "--command", "tria-spot count 5", "--runtime", "substrate",
+		"--core-api-url", "https://core.invalid", "--core-ca-fingerprint", "SHA256:"+strings.Repeat("ab", 32), "--actor-identity")
+	if _, err = Parse(actor, io.Discard); err != nil {
+		t.Fatalf("no model as an actor: %v", err)
+	}
+	for name, args := range map[string][]string{
+		"no command":               with(base, "--llm-provider", "none"),
+		"a command beside a model": with(base, "--anthropic-key-file", "/s/key", "--command", "tria-spot count 5"),
+	} {
+		if _, err := Parse(args, io.Discard); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+}
