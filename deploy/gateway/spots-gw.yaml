@@ -395,3 +395,18 @@ spec:
           expression: 'jwt.spot'
         - name: ego.thread
           expression: 'jwt.spot'
+        # What was said, by the OpenTelemetry names for it, so the gateway's trace
+        # alone shows a run of an agent that sends no telemetry of its own: the
+        # prompt, the model's reply and the tool calls it asked for, and for a
+        # tool call through the gateway its arguments and its result. A span of
+        # another kind has none of these and gets no such attribute.
+        - name: gen_ai.input.messages
+          expression: 'toJson(llm.prompt)'
+        - name: gen_ai.output.messages
+          expression: 'toJson(llm.completion)'
+        - name: gen_ai.output.tool_calls
+          expression: 'toJson(llm.toolCalls)'
+        - name: gen_ai.tool.call.arguments
+          expression: 'toJson(mcp.tool.arguments)'
+        - name: gen_ai.tool.call.result
+          expression: 'toJson(mcp.tool.result)'
