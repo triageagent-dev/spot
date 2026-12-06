@@ -116,6 +116,13 @@ func LoadTrust(dir, spot, workspace, caFingerprint string) (*Identity, error) {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	id := &Identity{dir: dir, spot: spot, workspace: workspace, caFingerprint: caFingerprint}
+	// A spot that joined by certificate before leaves its key and certificate
+	// behind: they are of no use now and are not kept.
+	for _, f := range []string{keyFile, certFile} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("identity: dropping the %s of an earlier join: %w", f, err)
+		}
+	}
 	var err error
 	if id.caCert, err = id.read(caFile); err != nil {
 		return nil, err

@@ -69,6 +69,12 @@ func TestAnActorKnownByThePlatformTokenHoldsNothing(t *testing.T) {
 
 	dir := t.TempDir()
 	tok := filepath.Join(dir, "token")
+	// What an earlier join by certificate left behind is dropped.
+	for _, f := range []string{"key.pem", "cert.der"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	l, err := NewLink(srv.URL, Cert{
 		Open: func() (*identity.Identity, error) {
 			return identity.LoadTrust(dir, "example-spot", "ws-1", identity.Fingerprint(c.caPub))

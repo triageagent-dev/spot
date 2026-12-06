@@ -523,6 +523,10 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 		// Known by the platform's token alone: no key is made and nothing is
 		// joined; the core CA is trusted to verify the core's requests.
 		cert.GatewayBearer, cert.ActorIdentity = injected.Token, true
+		// The access token an earlier run saved is of no use either.
+		if err := os.Remove(cfg.CoreTokenFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Warn("the access token of an earlier run could not be removed", "err", err)
+		}
 		open = func() (*identity.Identity, error) {
 			return identity.LoadTrust(cfg.IdentityDir, cfg.Name, cfg.Tenant, cfg.CoreCAFingerprint)
 		}
