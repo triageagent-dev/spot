@@ -1,10 +1,17 @@
 # One gateway in front of everything a spot's actor may call.
 #
-# Who may use which MCP server is not written here. The core writes it into the
-# actor's egress rule (from the spot's blueprint) as the audiences of the
-# platform-signed actor token; a request's task actor gets a copy of that rule.
-# The one rule below reads it. Nothing in this file names a spot, an actor or
-# a workspace.
+# Who may use which MCP server is not written here: it is the core's policy
+# (spots.identity.mcp), and the one rule below reads what the core says.
+# Nothing in this file names a spot, an actor or a workspace.
+#
+# Two kinds of caller (the core's ADR-128 and ADR-123):
+#   an actor of Agent Substrate holds no token. Its egress puts the platform's
+#     token of the actor on every request (--actor-identity in the spot, and an
+#     Authorization actorJwt entry for this host in the egress rule, audience
+#     https://spots-gw.<spots-namespace>.svc.cluster.local, which is the core's
+#     spots.actorJoin.gatewayAudience). The gateway checks it, asks the core who
+#     the actor is, and uses the answer.
+#   a spot that is not an actor shows the identity token the core signed for it.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayParameters
 metadata:
@@ -91,7 +98,7 @@ spec:
         action: Require
         policy:
           matchExpressions:
-          - 'mcp.tool.target in jwt.mcp'
+          - 'mcp.tool.target in (jwt.iss == "<platform-issuer>" ? extauthz.mcp : jwt.mcp)'
 ---
 # The gateway takes traffic from the platform's egress (actors) and from the
 # pods of a namespace labelled as a client of it (spots that run as pods).
@@ -186,12 +193,42 @@ spec:
     jwtAuthentication:
       mode: Strict
       providers:
+      # An actor: the platform's token, which its egress put on the request.
+      - issuer: <platform-issuer>
+        audiences:
+        - https://spots-gw.<spots-namespace>.svc.cluster.local
+        jwks:
+          inline: '<platform-jwks>'
+      # A spot that is not an actor: the identity token the core signed for it.
       - issuer: https://<core-host>/v2/messenger/spot/identity
         audiences:
         - https://spots-gw.<spots-namespace>.svc.cluster.local/mcp
         jwks:
           remote:
             url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+    # For an actor the core is asked who it is; the answer is kept for less
+    # than the life of an identity token.
+    extAuth:
+      conditional:
+      - condition: 'jwt.iss == "<platform-issuer>"'
+        policy:
+          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          failureMode: FailClosed
+          http:
+            path: '"/v2/messenger/spot/actor"'
+            addRequestHeaders:
+              ":method": '"GET"'
+              authorization: '"Bearer " + jwt.rawToken.unredacted()'
+            responseMetadata:
+              workspace: 'json(response.body).workspace'
+              spot: 'json(response.body).spot'
+              task: 'json(response.body).task'
+              mcp: 'json(response.body).mcp'
+              token: 'has(json(response.body).token) ? json(response.body).token : ""'
+          cache:
+            key:
+            - 'jwt.rawToken.unredacted()'
+            ttl: 120s
 ---
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
@@ -207,10 +244,11 @@ spec:
       oauthTokenExchange:
         url: https://api.anthropic.com/v1/oauth/token
         grantType: JwtBearer
-        # The caller's verified identity token is what is exchanged.
+        # What is exchanged is the identity token the core signed for the spot:
+        # for an actor the one in the core's answer, else the one the spot showed.
         subjectToken:
           source:
-            expression: jwt.rawToken.unredacted()
+            expression: 'jwt.iss == "<platform-issuer>" ? extauthz.token : jwt.rawToken.unredacted()'
         additionalParams:
           federation_rule_id: '"<federation-rule-id>"'
           organization_id: '"<organization-id>"'
@@ -261,12 +299,42 @@ spec:
     jwtAuthentication:
       mode: Strict
       providers:
+      # An actor: the platform's token, which its egress put on the request.
+      - issuer: <platform-issuer>
+        audiences:
+        - https://spots-gw.<spots-namespace>.svc.cluster.local
+        jwks:
+          inline: '<platform-jwks>'
+      # A spot that is not an actor: the identity token the core signed for it.
       - issuer: https://<core-host>/v2/messenger/spot/identity
         audiences:
         - https://api.anthropic.com
         jwks:
           remote:
             url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+    # For an actor the core is asked who it is; the answer is kept for less
+    # than the life of an identity token.
+    extAuth:
+      conditional:
+      - condition: 'jwt.iss == "<platform-issuer>"'
+        policy:
+          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          failureMode: FailClosed
+          http:
+            path: '"/v2/messenger/spot/actor/token"'
+            addRequestHeaders:
+              ":method": '"GET"'
+              authorization: '"Bearer " + jwt.rawToken.unredacted()'
+            responseMetadata:
+              workspace: 'json(response.body).workspace'
+              spot: 'json(response.body).spot'
+              task: 'json(response.body).task'
+              mcp: 'json(response.body).mcp'
+              token: 'has(json(response.body).token) ? json(response.body).token : ""'
+          cache:
+            key:
+            - 'jwt.rawToken.unredacted()'
+            ttl: 120s
 ---
 # An MCP server takes traffic only from the gateway.
 apiVersion: networking.k8s.io/v1
@@ -380,12 +448,42 @@ spec:
     jwtAuthentication:
       mode: Strict
       providers:
+      # An actor: the platform's token, which its egress put on the request.
+      - issuer: <platform-issuer>
+        audiences:
+        - https://spots-gw.<spots-namespace>.svc.cluster.local
+        jwks:
+          inline: '<platform-jwks>'
+      # A spot that is not an actor: the identity token the core signed for it.
       - issuer: https://<core-host>/v2/messenger/spot/identity
         audiences:
         - https://spots-gw.<spots-namespace>.svc.cluster.local/core-mcp
         jwks:
           remote:
             url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+    # For an actor the core is asked who it is; the answer is kept for less
+    # than the life of an identity token.
+    extAuth:
+      conditional:
+      - condition: 'jwt.iss == "<platform-issuer>"'
+        policy:
+          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          failureMode: FailClosed
+          http:
+            path: '"/v2/messenger/spot/actor"'
+            addRequestHeaders:
+              ":method": '"GET"'
+              authorization: '"Bearer " + jwt.rawToken.unredacted()'
+            responseMetadata:
+              workspace: 'json(response.body).workspace'
+              spot: 'json(response.body).spot'
+              task: 'json(response.body).task'
+              mcp: 'json(response.body).mcp'
+              token: 'has(json(response.body).token) ? json(response.body).token : ""'
+          cache:
+            key:
+            - 'jwt.rawToken.unredacted()'
+            ttl: 120s
 ---
 # The gateway's own traces go to ego: one span for every request a spot makes
 # through it (MCP, model, core), with the workspace, spot and task taken from
@@ -438,17 +536,17 @@ spec:
         - mcp.session.id
         add:
         - name: triage.tenant
-          expression: 'jwt.workspace'
+          expression: 'jwt.iss == "<platform-issuer>" ? extauthz.workspace : jwt.workspace'
         - name: triage.spot
-          expression: 'jwt.spot'
+          expression: 'jwt.iss == "<platform-issuer>" ? extauthz.spot : jwt.spot'
         - name: triage.task
-          expression: 'jwt.task'
+          expression: 'jwt.iss == "<platform-issuer>" ? extauthz.task : jwt.task'
         - name: gen_ai.agent.name
-          expression: 'jwt.spot'
+          expression: 'jwt.iss == "<platform-issuer>" ? extauthz.spot : jwt.spot'
         # A request that runs on a task actor is one piece of work of its own:
         # its calls are one thread, apart from the spot's own.
         - name: ego.thread
-          expression: 'has(jwt.task) ? jwt.spot + "/" + jwt.task : jwt.spot'
+          expression: 'jwt.iss == "<platform-issuer>" ? (extauthz.task != "" ? extauthz.spot + "/" + extauthz.task : extauthz.spot) : (has(jwt.task) ? jwt.spot + "/" + jwt.task : jwt.spot)'
         # What was said, by the OpenTelemetry names for it, so the gateway's trace
         # alone shows a run of an agent that sends no telemetry of its own: the
         # prompt, the model's reply and the tool calls it asked for, and for a
