@@ -103,7 +103,11 @@ type Config struct {
 	// MCPGatewayHint what the prompt says about the tools.
 	MCPGatewayURL      string
 	MCPGatewayAudience string
-	MCPGatewayHint     string
+	// CoreMCPAudience is set when the core's MCP is reached through a gateway
+	// that knows the spot by its identity token: the audience of the token the
+	// spot then shows there, in place of its access token.
+	CoreMCPAudience string
+	MCPGatewayHint  string
 	// Runtime is where the spot runs: "deployment" (a pod that holds a
 	// websocket to the core, the default) or "substrate" (an Agent Substrate
 	// actor: no stream, the core's wake arrives as a request on Listen; the
@@ -261,6 +265,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected, gateway: the API's URL when it is not https://api.anthropic.com (an in-cluster proxy, the gateway); required with --llm-auth=gateway")
 	fs.StringVar(&c.LLMIdentityAudience, "llm-identity-audience", "", "gateway: the audience of the identity token shown to the gateway in front of the model (empty = the core's first)")
 	fs.StringVar(&c.MCPGatewayURL, "mcp-gateway-url", "", "the MCP gateway that serves this spot its tools: it knows the spot by the identity token the core signs and lists the tools the spot may call (needs --core-api-url)")
+	fs.StringVar(&c.CoreMCPAudience, "core-mcp-audience", "", "the core's MCP (--core-mcp-url) is behind a gateway that knows the spot by its identity token: the audience of the token shown there, in place of the access token (needs --core-api-url)")
 	fs.StringVar(&c.MCPGatewayAudience, "mcp-gateway-audience", "", "the audience of the identity token shown to the MCP gateway (required with --mcp-gateway-url)")
 	fs.StringVar(&c.MCPGatewayHint, "mcp-gateway-hint", "", "one or two plain sentences for the prompt about the tools the MCP gateway gives")
 	fs.StringVar(&c.Runtime, "runtime", RuntimeDeployment, "where the spot runs: deployment (a pod with a websocket to the core) or substrate (an Agent Substrate actor, woken by the core over HTTP; the core's ADR-107)")
@@ -501,8 +506,11 @@ func (c *Config) Validate() error {
 	case c.CoreAPIURL == "":
 		errs = append(errs, errors.New("--mcp-gateway-url needs --core-api-url: the core signs the token the gateway knows the spot by"))
 	}
-	if (c.MCPGatewayURL != "" || c.LLMAuth == AuthGateway) && !c.CertificateIdentity() && !c.TaskActor() {
-		errs = append(errs, errors.New("a gateway (--mcp-gateway-url, --llm-auth=gateway) needs a spot that joins the core by certificate: the core signs an identity token only for one it knows that way"))
+	if c.CoreMCPAudience != "" && c.CoreAPIURL == "" {
+		errs = append(errs, errors.New("--core-mcp-audience needs --core-api-url: the core signs the token the gateway knows the spot by"))
+	}
+	if (c.MCPGatewayURL != "" || c.LLMAuth == AuthGateway || c.CoreMCPAudience != "") && !c.CertificateIdentity() && !c.TaskActor() {
+		errs = append(errs, errors.New("a gateway (--mcp-gateway-url, --llm-auth=gateway, --core-mcp-audience) needs a spot that joins the core by certificate: the core signs an identity token only for one it knows that way"))
 	}
 	if c.MCPGatewayURL != "" {
 		for _, cn := range c.Connectors {

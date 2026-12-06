@@ -286,9 +286,14 @@ spec:
         matchLabels:
           gateway.networking.k8s.io/gateway-name: spots-gw
 ---
-# The core through the gateway: the spot's link to the core and the core's MCP
-# endpoint pass through as they are. The core itself checks the spot's
-# certificate and tokens; the gateway adds nothing and holds nothing here.
+# The core through the gateway.
+#   link: the spot's link to the core passes through as it is; the core checks
+#         the spot's certificate and tokens itself.
+#   MCP:  the core's MCP endpoint is an MCP route like the others. The spot
+#         shows its identity token (--core-mcp-audience, and the core's policy
+#         spots.identity.coreAudience with the same value), the gateway checks
+#         it and hands it on, and the core checks it again. So the gateway's
+#         trace names the caller, the tool, its arguments and its result.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
 metadata:
@@ -305,9 +310,21 @@ metadata:
   name: core-mcp
   namespace: <spots-namespace>
 spec:
-  static:
-    host: <core-mcp-service>.<core-namespace>.svc.cluster.local
-    port: 8083
+  mcp:
+    # One target: its tools keep the names the core gives them.
+    prefixMode: Never
+    failureMode: FailClosed
+    targets:
+    - name: core
+      static:
+        host: <core-mcp-service>.<core-namespace>.svc.cluster.local
+        port: 8083
+        path: /mcp
+        protocol: StreamableHTTP
+        policies:
+          auth:
+            # The token the gateway checked is the one the core is shown.
+            passthrough: {}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -328,20 +345,47 @@ spec:
     - group: agentgateway.dev
       kind: AgentgatewayBackend
       name: core-api
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-core-mcp
+  namespace: <spots-namespace>
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
   - matches:
     - path:
         type: PathPrefix
         value: /core-mcp
-    filters:
-    - type: URLRewrite
-      urlRewrite:
-        path:
-          type: ReplacePrefixMatch
-          replacePrefixMatch: /mcp
     backendRefs:
     - group: agentgateway.dev
       kind: AgentgatewayBackend
       name: core-mcp
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: spots-core-mcp-caller
+  namespace: <spots-namespace>
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: spots-core-mcp
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      - issuer: https://<core-host>/v2/messenger/spot/identity
+        audiences:
+        - https://spots-gw.<spots-namespace>.svc.cluster.local/core-mcp
+        jwks:
+          remote:
+            url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
 ---
 # The gateway's own traces go to ego: one span for every request a spot makes
 # through it (MCP, model, core), with the workspace, spot and task taken from
@@ -384,6 +428,10 @@ spec:
       - name: service.name
         expression: '"spots-gw"'
       attributes:
+        # The id of an MCP session is what a client shows to use that session;
+        # it is not written to a trace.
+        remove:
+        - mcp.session.id
         add:
         - name: triage.tenant
           expression: 'jwt.workspace'
@@ -393,8 +441,10 @@ spec:
           expression: 'jwt.task'
         - name: gen_ai.agent.name
           expression: 'jwt.spot'
+        # A request that runs on a task actor is one piece of work of its own:
+        # its calls are one thread, apart from the spot's own.
         - name: ego.thread
-          expression: 'jwt.spot'
+          expression: 'has(jwt.task) ? jwt.spot + "/" + jwt.task : jwt.spot'
         # What was said, by the OpenTelemetry names for it, so the gateway's trace
         # alone shows a run of an agent that sends no telemetry of its own: the
         # prompt, the model's reply and the tool calls it asked for, and for a
