@@ -209,9 +209,13 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		if task, err = ts.Wait(ctx); err != nil {
 			return 0
 		}
-		if err := identity.WriteFile(cfg.CoreTokenFile, []byte(task.Token)); err != nil {
-			log.Error("the task's token could not be saved", "err", err)
-			return 1
+		// With --actor-identity the task's token is not kept: what the actor
+		// sends carries a placeholder the egress replaces.
+		if !cfg.ActorIdentity {
+			if err := identity.WriteFile(cfg.CoreTokenFile, []byte(task.Token)); err != nil {
+				log.Error("the task's token could not be saved", "err", err)
+				return 1
+			}
 		}
 		byTask := func(ctx context.Context, audience string) (string, error) {
 			return ts.IdentityToken(ctx, task.Token, audience)
@@ -512,11 +516,16 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 	cert := triggers.Cert{
 		Name: cfg.Name, Workspace: cfg.Tenant, Version: cfg.Version, Card: cfg.Card(), TokenFile: cfg.CoreTokenFile, EnrollKeyFile: cfg.EnrollKeyFile, EnrollKeyInjected: cfg.EnrollKeyInjected,
 	}
-	if cfg.ActorIdentity {
-		cert.GatewayBearer = injected.Token
-	}
 	open := func() (*identity.Identity, error) {
 		return identity.Load(cfg.IdentityDir, cfg.Name, cfg.Tenant, cfg.CoreCAFingerprint)
+	}
+	if cfg.ActorIdentity {
+		// Known by the platform's token alone: no key is made and nothing is
+		// joined; the core CA is trusted to verify the core's requests.
+		cert.GatewayBearer, cert.ActorIdentity = injected.Token, true
+		open = func() (*identity.Identity, error) {
+			return identity.LoadTrust(cfg.IdentityDir, cfg.Name, cfg.Tenant, cfg.CoreCAFingerprint)
+		}
 	}
 	if cfg.Substrate() {
 		// The key is made when the core first asks, not when the process starts: an

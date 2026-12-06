@@ -155,6 +155,9 @@ func (l *Link) Refresh(ctx context.Context) error {
 // token, and a turn that follows at once, in the same run, would have its
 // first requests to the core refused.
 func (l *Link) RenewAfterReport(ctx context.Context) error {
+	if l.cert.ActorIdentity {
+		return nil // the spot holds no token that could have ended
+	}
 	l.mu.Lock()
 	reported := l.reported
 	l.mu.Unlock()
@@ -643,6 +646,10 @@ func (l *Link) connect(ctx context.Context) error {
 			return fmt.Errorf("the core is not the one this spot trusts: %w", err)
 		}
 
+		if l.cert.ActorIdentity {
+			// Known by the platform's token: nothing to join or renew.
+			return l.helloByActor(ctx)
+		}
 		cert, usable, renew := id.CertState(time.Now())
 		switch {
 		case !usable:
@@ -703,6 +710,50 @@ func (l *Link) hello(ctx context.Context, coreNonce, cert []byte) error {
 	l.add(frame{Name: out.Name, Budget: out.Budget})
 	l.connected.Store(true)
 	l.log.Info("the link to the core is up", "actor", out.Actor)
+	l.sendSchedule(ctx)
+	l.markReady()
+	return nil
+}
+
+// helloByActor says hello with no certificate and no proof: the egress puts
+// the platform's token of the actor on the request, and that is who the core
+// takes it from. The core gives no token to hold; what the spot sends from
+// then on carries the same placeholder.
+func (l *Link) helloByActor(ctx context.Context) error {
+	var out linkIn
+	ctxc, cancel := context.WithTimeout(ctx, joinWait)
+	defer cancel()
+	h := map[string]any{
+		"spot": l.cert.Name, "workspace": l.cert.Workspace, "version": l.cert.Version, "runtime": "substrate",
+		"tokenCheck": "signed",
+	}
+	if l.cert.Card != nil {
+		h["card"] = l.cert.Card
+	}
+	status, err := l.post(ctxc, LinkPath, "", map[string]any{"kind": "hello", "hello": h}, &out)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		why := "refused"
+		if out.JoinResult != nil {
+			why = strings.TrimSpace(out.JoinResult.Status + " " + out.JoinResult.Message)
+		}
+		return fmt.Errorf("the core refused the hello: %s", why)
+	}
+	if err != nil {
+		return err
+	}
+	if out.Kind != "hello" {
+		return fmt.Errorf("the core's answer to hello is %q", out.Kind)
+	}
+	l.mu.Lock()
+	l.actor = out.Actor
+	// Nothing ends: the placeholder is what every report carries, and the
+	// egress replaces it each time.
+	l.bearer, l.tokenExp, l.reported = l.cert.GatewayBearer, time.Now().Add(365*24*time.Hour), false
+	l.mu.Unlock()
+	l.tasks.Store(out.Tasks)
+	l.add(frame{Name: out.Name, Budget: out.Budget})
+	l.connected.Store(true)
+	l.log.Info("the link to the core is up", "actor", out.Actor, "identity", "the platform's token")
 	l.sendSchedule(ctx)
 	l.markReady()
 	return nil
@@ -820,7 +871,12 @@ func (l *Link) authorised(r *http.Request) bool {
 	l.mu.Lock()
 	known := []string{l.bearer, l.prevBearer}
 	l.mu.Unlock()
-	if known[0] == "" {
+	if l.cert.ActorIdentity {
+		// The spot holds no token of the core to compare with (what it sends
+		// is a placeholder anyone could repeat): only a token the core CA
+		// signed for this spot, seen for the first time, is the core.
+		known = []string{"", ""}
+	} else if known[0] == "" {
 		known[0] = l.savedToken(now)
 	}
 	match := 0

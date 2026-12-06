@@ -569,7 +569,11 @@ func TestActorIdentityIsTheGatewaysOnlyToken(t *testing.T) {
 	base := []string{
 		"--tenant=example", "--name=example-spot", "--runtime=substrate", "--listen=:80", "--state-dir=" + t.TempDir(),
 		"--core-mcp-url=http://gw.invalid/core-mcp", "--core-api-url=http://gw.invalid", "--core-ca-fingerprint=SHA256:" + strings.Repeat("a", 64),
-		"--enroll-key-injected", "--llm-auth=gateway", "--llm-base-url=http://gw.invalid", "--mcp-gateway-url=http://gw.invalid/mcp",
+		"--llm-auth=gateway", "--llm-base-url=http://gw.invalid", "--mcp-gateway-url=http://gw.invalid/mcp",
+	}
+	// A spot the platform vouches for joins nothing.
+	if _, err := Parse(append(slices.Clone(base), "--actor-identity", "--enroll-key-injected"), io.Discard); err == nil {
+		t.Fatal("--actor-identity with an enrollment key was accepted")
 	}
 	c, err := Parse(append(slices.Clone(base), "--actor-identity"), io.Discard)
 	if err != nil || !c.ActorIdentity {

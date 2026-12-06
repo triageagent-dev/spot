@@ -273,7 +273,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.MCPGatewayURL, "mcp-gateway-url", "", "the MCP gateway that serves this spot its tools: it knows the spot by the identity token the core signs and lists the tools the spot may call (needs --core-api-url)")
 	fs.StringVar(&c.CoreMCPAudience, "core-mcp-audience", "", "the core's MCP (--core-mcp-url) is behind a gateway that knows the spot by its identity token: the audience of the token shown there, in place of the access token (needs --core-api-url)")
 	fs.StringVar(&c.MCPGatewayAudience, "mcp-gateway-audience", "", "the audience of the identity token shown to the MCP gateway (required with --mcp-gateway-url)")
-	fs.BoolVar(&c.ActorIdentity, "actor-identity", false, "substrate: the gateway (--mcp-gateway-url, --llm-auth=gateway, --core-mcp-url) knows the spot by the token the platform signs for its actor: the spot sends a placeholder bearer, the egress in front of the gateway replaces it, and no identity token is asked of the core; not with --mcp-gateway-audience, --core-mcp-audience or --llm-identity-audience")
+	fs.BoolVar(&c.ActorIdentity, "actor-identity", false, "substrate: the gateway and the core know the spot by the token the platform signs for its actor. The spot sends a placeholder bearer on every request, the egress in front of the gateway replaces it, and the spot holds nothing: no key, no certificate, no access token, no identity token. --core-ca-fingerprint is still needed, to verify what the core sends. Not with an enrollment key, --mcp-gateway-audience, --core-mcp-audience or --llm-identity-audience")
 	fs.StringVar(&c.MCPGatewayHint, "mcp-gateway-hint", "", "one or two plain sentences for the prompt about the tools the MCP gateway gives")
 	fs.StringVar(&c.Runtime, "runtime", RuntimeDeployment, "where the spot runs: deployment (a pod with a websocket to the core) or substrate (an Agent Substrate actor, woken by the core over HTTP; the core's ADR-107)")
 	fs.BoolVar(&c.TaskActorMode, "task-actor", false, "substrate: makes this a task actor, an A2A agent the core made for one piece of work. It takes one message/send whose bearer is its task token, confirms the task with the core (--core-api-url), runs it and never joins the core")
@@ -524,6 +524,9 @@ func (c *Config) Validate() error {
 		}
 		if c.MCPGatewayAudience != "" || c.CoreMCPAudience != "" || c.LLMIdentityAudience != "" {
 			errs = append(errs, errors.New("--actor-identity takes no --mcp-gateway-audience, --core-mcp-audience or --llm-identity-audience: the spot shows the gateway no identity token of the core"))
+		}
+		if c.EnrollKeyInjected || c.EnrollKeyFile != "" {
+			errs = append(errs, errors.New("--actor-identity takes no enrollment key: the spot joins nothing, the core knows its actor by the platform's token"))
 		}
 		if c.LLMProvider == ProviderAnthropic && c.LLMAuth != AuthGateway {
 			errs = append(errs, errors.New("--actor-identity needs --llm-auth=gateway: the gateway holds the model's credential"))
