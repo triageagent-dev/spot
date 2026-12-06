@@ -16,11 +16,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/triageagent-dev/spot/internal/mcptools"
 )
 
 // Issue is the subset of list_open_issues the edge detector uses.
@@ -91,7 +94,9 @@ type Client struct {
 	tokenFile string
 	// tokenFrom, when set, gives the bearer token in place of tokenFile.
 	tokenFrom func(context.Context) (string, error)
-	tenant    string
+	// sent is the token the last request carried: the one a refusal is about.
+	sent   atomic.Pointer[string]
+	tenant string
 
 	mu    sync.Mutex
 	c     *client.Client
@@ -131,18 +136,32 @@ func (c *Client) SetToken(f func(context.Context) (string, error)) {
 	c.tokenFrom = f
 }
 
-func (c *Client) token(ctx context.Context) string {
+// token is the bearer token to show now. A token source that fails says why;
+// a file that cannot be read is an empty token, which the core refuses.
+func (c *Client) token(ctx context.Context) (string, error) {
 	if c.tokenFrom != nil {
-		// A token that could not be had is no token: the core refuses the call
-		// and the caller sees that, as with an unreadable file.
-		tok, _ := c.tokenFrom(ctx)
-		return tok
+		return c.tokenFrom(ctx)
 	}
 	b, err := os.ReadFile(c.tokenFile)
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	return strings.TrimSpace(string(b))
+	return strings.TrimSpace(string(b)), nil
+}
+
+// bearer is token for a request on its way: it is remembered as the one sent.
+func (c *Client) bearer(ctx context.Context) string {
+	tok, _ := c.token(ctx)
+	c.sent.Store(&tok)
+	return tok
+}
+
+// lastSent is the token the last request carried.
+func (c *Client) lastSent() string {
+	if p := c.sent.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 // connect must be called with c.mu held.
@@ -151,8 +170,13 @@ func (c *Client) connect(ctx context.Context) error {
 		return nil
 	}
 	cl, err := client.NewStreamableHttpClient(c.url,
+		// The request that closes a session carries the token too.
+		transport.WithHTTPBasicClient(mcptools.AuthClient(c.bearer)),
 		transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
-			return map[string]string{"Authorization": "Bearer " + c.token(ctx)}
+			if tok := c.bearer(ctx); tok != "" {
+				return map[string]string{"Authorization": "Bearer " + tok}
+			}
+			return nil
 		}),
 		transport.WithHTTPTimeout(30*time.Second),
 	)
@@ -202,17 +226,26 @@ func (c *Client) open(ctx context.Context) error {
 	if c.c != nil {
 		return nil
 	}
-	tok := c.token(ctx)
+	// The wait after a failure comes first: asking for the token may be a
+	// call of its own, and is not made while waiting.
+	if now := c.now(); now.Before(c.retryAt) {
+		return fmt.Errorf("the core was not reachable, next try in %s: %w", c.retryAt.Sub(now).Round(time.Second), c.lastErr)
+	}
+	tok, err := c.token(ctx)
+	if err != nil {
+		// No token to show is not the core refusing one: it is said as it is
+		// and tried again later.
+		err = fmt.Errorf("the token for the core: %w", err)
+		c.failed(err, "")
+		return err
+	}
 	if c.denied {
 		if tok == c.deniedTok {
 			return fmt.Errorf("%w: %v", ErrCredentialRejected, c.lastErr)
 		}
 		c.denied = false // another token: try it
 	}
-	if now := c.now(); now.Before(c.retryAt) {
-		return fmt.Errorf("the core was not reachable, next try in %s: %w", c.retryAt.Sub(now).Round(time.Second), c.lastErr)
-	}
-	err := c.connect(ctx)
+	err = c.connect(ctx)
 	if err == nil {
 		c.failures, c.lastErr, c.denied = 0, nil, false
 		return nil
@@ -245,7 +278,7 @@ func (c *Client) failed(err error, tok string) {
 	} else {
 		c.lastWarn = now
 	}
-	next := "when the token file changes"
+	next := "when the token changes"
 	if !c.denied {
 		next = "in " + c.retryAt.Sub(c.now()).Round(time.Second).String()
 	}
@@ -304,7 +337,7 @@ func (c *Client) call(ctx context.Context, name string, args map[string]any) (st
 		if err != nil {
 			lastErr = err
 			if unauthorized(err) {
-				c.failed(err, c.token(ctx))
+				c.failed(err, c.lastSent())
 				c.reset()
 				return "", err
 			}

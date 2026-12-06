@@ -504,3 +504,73 @@ func TestSetTokenReplacesTheTokenFile(t *testing.T) {
 		}
 	}
 }
+
+// Every request carries the token, the one that closes the session included:
+// a gateway that knows its callers by their token refuses one without.
+func TestTheSessionIsClosedWithTheToken(t *testing.T) {
+	f := &fakeCore{issuesOut: `{"count":0,"issues":[]}`}
+	srv := f.start(t)
+	defer srv.Close()
+	c := New(srv.URL, tokenFile(t, "unused"), "example")
+	c.SetToken(func(context.Context) (string, error) { return "identity", nil })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	before := len(f.auth)
+	f.mu.Unlock()
+	c.Close()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.auth) <= before {
+		t.Fatal("closing sent no request: the test does not cover the close")
+	}
+	for i, a := range f.auth {
+		if a != "Bearer identity" {
+			t.Fatalf("request %d of %d went with %q", i+1, len(f.auth), a)
+		}
+	}
+}
+
+// A token that cannot be had is said as that, not as the core refusing a
+// token, and the client works again once there is one.
+func TestATokenThatCannotBeHadIsNotARefusal(t *testing.T) {
+	f := &fakeCore{issuesOut: `{"count":0,"issues":[]}`}
+	srv := f.start(t)
+	defer srv.Close()
+	c := New(srv.URL, tokenFile(t, "unused"), "example")
+	defer c.Close()
+	clock := time.Now()
+	c.now = func() time.Time { return clock }
+	var mu sync.Mutex
+	fail := true
+	c.SetToken(func(context.Context) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if fail {
+			return "", errors.New("the spot has not said hello")
+		}
+		return "identity", nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := c.ListOpenIssues(ctx)
+	if err == nil || !strings.Contains(err.Error(), "has not said hello") || errors.Is(err, ErrCredentialRejected) {
+		t.Fatalf("err = %v", err)
+	}
+	f.mu.Lock()
+	sent := len(f.auth)
+	f.mu.Unlock()
+	if sent != 0 {
+		t.Fatalf("%d requests went to the core with no token", sent)
+	}
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	clock = clock.Add(time.Hour) // past the wait after a failure
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatalf("with a token again: %v", err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/triageagent-dev/spot/internal/tracectx"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -57,11 +58,37 @@ func Connect(ctx context.Context, url, tokenFile string, httpTimeout time.Durati
 	return ConnectBearer(ctx, url, func(context.Context) string { return readToken(tokenFile) }, httpTimeout)
 }
 
+// AuthClient is an HTTP client that puts the bearer token on a request that
+// carries none. The MCP client builds the request that closes a session by
+// itself, without the headers of its other requests, and a server that knows
+// its callers by their token refuses that one. nil bearer changes nothing.
+func AuthClient(bearer func(context.Context) string) *http.Client {
+	if bearer == nil {
+		return &http.Client{}
+	}
+	return &http.Client{Transport: authTransport{bearer: bearer}}
+}
+
+type authTransport struct {
+	bearer func(context.Context) string
+}
+
+func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Header.Get("Authorization") == "" {
+		if tok := t.bearer(req.Context()); tok != "" {
+			// A RoundTripper does not change the request it is given.
+			req = req.Clone(req.Context())
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
 // ConnectBearer is Connect with the bearer token taken from a function on
 // every request; nil sends none. A request whose token is empty goes with no
 // Authorization header and the server refuses it.
 func ConnectBearer(ctx context.Context, url string, bearer func(context.Context) string, httpTimeout time.Duration) (*Conn, error) {
-	opts := []transport.StreamableHTTPCOption{transport.WithHTTPTimeout(httpTimeout)}
+	opts := []transport.StreamableHTTPCOption{transport.WithHTTPBasicClient(AuthClient(bearer)), transport.WithHTTPTimeout(httpTimeout)}
 	opts = append(opts, transport.WithHTTPHeaderFunc(func(ctx context.Context) map[string]string {
 		h := map[string]string{}
 		// The trace of the turn that makes the call, for a gateway that traces.
