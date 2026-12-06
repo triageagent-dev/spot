@@ -114,6 +114,9 @@ func (c Config) Card() *a2a.AgentCard {
 		}
 		desc = "A spot of workspace " + c.Tenant + ": " + strings.Join(names, "; ") + "."
 	}
+	if desc == "" && c.LLMProvider == ProviderNone {
+		desc = "A spot of workspace " + c.Tenant + " with no model: a wake runs " + c.Command + "."
+	}
 	if desc == "" {
 		desc = "The hands of workspace " + c.Tenant + " in its cluster: looks at live pods, logs, services and events, and reaches its connectors."
 	}
@@ -125,7 +128,8 @@ func (c Config) Card() *a2a.AgentCard {
 	// One that was given its skills declares those alone: a spot for GitHub
 	// that also said "cluster" was picked for questions it cannot answer.
 	var skills []Skill
-	if len(c.Skills) == 0 {
+	// A spot with no model takes no questions, so it declares no skill.
+	if len(c.Skills) == 0 && c.LLMProvider != ProviderNone {
 		skills = append(skills, Skill{
 			ID: "cluster", Name: "Look inside the cluster",
 			Description: "Live pods, logs, services, events and the state of one workload, through the core's cluster tools.",
