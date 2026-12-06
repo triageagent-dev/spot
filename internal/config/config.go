@@ -108,6 +108,12 @@ type Config struct {
 	// spot then shows there, in place of its access token.
 	CoreMCPAudience string
 	MCPGatewayHint  string
+	// ActorIdentity makes the platform's token the spot's identity at the
+	// gateway (the core's ADR-128): every request to the gateway (the model,
+	// the MCP tools, the core's MCP) carries a placeholder bearer, and the
+	// egress of the actor replaces it with the token the platform signs for
+	// the actor. The spot asks the core for no identity token and holds none.
+	ActorIdentity bool
 	// Runtime is where the spot runs: "deployment" (a pod that holds a
 	// websocket to the core, the default) or "substrate" (an Agent Substrate
 	// actor: no stream, the core's wake arrives as a request on Listen; the
@@ -267,6 +273,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.MCPGatewayURL, "mcp-gateway-url", "", "the MCP gateway that serves this spot its tools: it knows the spot by the identity token the core signs and lists the tools the spot may call (needs --core-api-url)")
 	fs.StringVar(&c.CoreMCPAudience, "core-mcp-audience", "", "the core's MCP (--core-mcp-url) is behind a gateway that knows the spot by its identity token: the audience of the token shown there, in place of the access token (needs --core-api-url)")
 	fs.StringVar(&c.MCPGatewayAudience, "mcp-gateway-audience", "", "the audience of the identity token shown to the MCP gateway (required with --mcp-gateway-url)")
+	fs.BoolVar(&c.ActorIdentity, "actor-identity", false, "substrate: the gateway (--mcp-gateway-url, --llm-auth=gateway, --core-mcp-url) knows the spot by the token the platform signs for its actor: the spot sends a placeholder bearer, the egress in front of the gateway replaces it, and no identity token is asked of the core; not with --mcp-gateway-audience, --core-mcp-audience or --llm-identity-audience")
 	fs.StringVar(&c.MCPGatewayHint, "mcp-gateway-hint", "", "one or two plain sentences for the prompt about the tools the MCP gateway gives")
 	fs.StringVar(&c.Runtime, "runtime", RuntimeDeployment, "where the spot runs: deployment (a pod with a websocket to the core) or substrate (an Agent Substrate actor, woken by the core over HTTP; the core's ADR-107)")
 	fs.BoolVar(&c.TaskActorMode, "task-actor", false, "substrate: makes this a task actor, an A2A agent the core made for one piece of work. It takes one message/send whose bearer is its task token, confirms the task with the core (--core-api-url), runs it and never joins the core")
@@ -501,15 +508,28 @@ func (c *Config) Validate() error {
 		}
 	case !strings.HasPrefix(c.MCPGatewayURL, "http://") && !strings.HasPrefix(c.MCPGatewayURL, "https://"):
 		errs = append(errs, errors.New("--mcp-gateway-url must be an http:// or https:// URL"))
-	case c.MCPGatewayAudience == "":
+	case c.MCPGatewayAudience == "" && !c.ActorIdentity:
 		errs = append(errs, errors.New("--mcp-gateway-url needs --mcp-gateway-audience: the gateway takes only a token made for it"))
-	case c.CoreAPIURL == "":
+	case c.CoreAPIURL == "" && !c.ActorIdentity:
 		errs = append(errs, errors.New("--mcp-gateway-url needs --core-api-url: the core signs the token the gateway knows the spot by"))
 	}
 	if c.CoreMCPAudience != "" && c.CoreAPIURL == "" {
 		errs = append(errs, errors.New("--core-mcp-audience needs --core-api-url: the core signs the token the gateway knows the spot by"))
 	}
-	if (c.MCPGatewayURL != "" || c.LLMAuth == AuthGateway || c.CoreMCPAudience != "") && !c.CertificateIdentity() && !c.TaskActor() {
+	if c.ActorIdentity {
+		// The platform signs for an actor and for nothing else, and one token
+		// is the whole of what the gateway is shown.
+		if !c.Substrate() {
+			errs = append(errs, errors.New("--actor-identity needs --runtime=substrate: only the egress of an actor puts the platform's token on a request"))
+		}
+		if c.MCPGatewayAudience != "" || c.CoreMCPAudience != "" || c.LLMIdentityAudience != "" {
+			errs = append(errs, errors.New("--actor-identity takes no --mcp-gateway-audience, --core-mcp-audience or --llm-identity-audience: the spot shows the gateway no identity token of the core"))
+		}
+		if c.LLMProvider == ProviderAnthropic && c.LLMAuth != AuthGateway {
+			errs = append(errs, errors.New("--actor-identity needs --llm-auth=gateway: the gateway holds the model's credential"))
+		}
+	}
+	if (c.MCPGatewayURL != "" || c.LLMAuth == AuthGateway || c.CoreMCPAudience != "") && !c.ActorIdentity && !c.CertificateIdentity() && !c.TaskActor() {
 		errs = append(errs, errors.New("a gateway (--mcp-gateway-url, --llm-auth=gateway, --core-mcp-audience) needs a spot that joins the core by certificate: the core signs an identity token only for one it knows that way"))
 	}
 	if c.MCPGatewayURL != "" {
@@ -619,7 +639,9 @@ func (c *Config) Validate() error {
 			}
 			only(AuthFederation, federation)
 			req(c.LLMBaseURL, "llm-base-url")
-			req(c.CoreAPIURL, "core-api-url")
+			if !c.ActorIdentity {
+				req(c.CoreAPIURL, "core-api-url")
+			}
 			only(AuthVertex, map[string]string{"vertex-project": c.VertexProject})
 		default:
 			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, federation, vertex, injected, gateway", c.LLMAuth))

@@ -54,6 +54,12 @@ type Cert struct {
 	// placeholder, which the egress in front of the core replaces with the key
 	// of a Secret (Link only); the actor then holds no key.
 	EnrollKeyInjected bool
+	// GatewayBearer, when set, is sent as the Bearer token of a request to the
+	// core that has none of its own (the challenge, the join, the hello): with
+	// --actor-identity the gateway in front of the core takes only a request
+	// that carries the platform's token of the actor, which the egress puts in
+	// place of this placeholder.
+	GatewayBearer string
 }
 
 // EnrollKeyHeader is the header of a join whose enrollment key is put there by

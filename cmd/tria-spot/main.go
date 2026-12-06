@@ -255,7 +255,9 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	}
 
 	core := corecli.New(cfg.CoreMCPURL, cfg.CoreTokenFile, cfg.Tenant)
-	if cfg.CoreMCPAudience != "" {
+	if cfg.ActorIdentity {
+		core.SetToken(placeholder)
+	} else if cfg.CoreMCPAudience != "" {
 		core.SetToken(func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.CoreMCPAudience) })
 		core.OnRefused(identityTokens.Forget)
 	}
@@ -367,6 +369,11 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 		log.Info("model auth: Google Vertex AI with application default credentials", "project", cfg.VertexProject, "region", cfg.VertexRegion)
 	case config.AuthGateway:
 		o.BaseURL = cfg.LLMBaseURL
+		if cfg.ActorIdentity {
+			o.Token = placeholder
+			log.Info("model auth: the platform's token of the actor, put on by the egress; the gateway holds the model's credential", "baseURL", cfg.LLMBaseURL)
+			break
+		}
 		o.Token = func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.LLMIdentityAudience) }
 		log.Info("model auth: the spot's identity token; the gateway holds the model's credential", "baseURL", cfg.LLMBaseURL)
 	case config.AuthInjected:
@@ -380,12 +387,20 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 
 var _ supervisor.TaskCore = (*corecli.Client)(nil)
 
+// placeholder is the bearer an actor shows the gateway with --actor-identity:
+// the egress in front of the gateway replaces it with the token the platform
+// signs for the actor, and a request that carries no header is not changed.
+func placeholder(context.Context) (string, error) { return injected.Token, nil }
+
 // coreServer is the core's MCP server as the tool layer sees it: its tools
 // allowed by name and the destructive ones denied by name, or with
 // --core-tools all every tool it offers.
 func coreServer(cfg config.Config, identityTokens *idtoken.Source) tools.Server {
 	s := tools.Server{Name: tools.CoreServer, URL: cfg.CoreMCPURL, TokenFile: cfg.CoreTokenFile}
-	if cfg.CoreMCPAudience != "" {
+	if cfg.ActorIdentity {
+		// The gateway and the core know the actor by the platform's token.
+		s.TokenFile, s.Token = "", placeholder
+	} else if cfg.CoreMCPAudience != "" {
 		// Behind a gateway the spot is known by its identity token, here as at
 		// the gateway's other routes.
 		s.TokenFile = ""
@@ -407,9 +422,11 @@ func otherServers(cfg config.Config, identityTokens *idtoken.Source) []tools.Ser
 	if cfg.MCPGatewayURL != "" {
 		// The gateway lists for this spot the tools it may call, by the
 		// identity token the core signs: every tool it lists is offered.
-		out = append(out, tools.Server{Name: config.MCPGatewayServer, URL: cfg.MCPGatewayURL, AllowAll: true, Token: func(ctx context.Context) (string, error) {
-			return identityTokens.Token(ctx, cfg.MCPGatewayAudience)
-		}})
+		token := func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.MCPGatewayAudience) }
+		if cfg.ActorIdentity {
+			token = placeholder
+		}
+		out = append(out, tools.Server{Name: config.MCPGatewayServer, URL: cfg.MCPGatewayURL, AllowAll: true, Token: token})
 	}
 	if cfg.EgoMCPURL != "" {
 		out = append(out, tools.Server{Name: tools.EgoServer, URL: cfg.EgoMCPURL, TokenFile: cfg.OtelTokenFile, Allow: tools.EgoTools})
@@ -494,6 +511,9 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 	}
 	cert := triggers.Cert{
 		Name: cfg.Name, Workspace: cfg.Tenant, Version: cfg.Version, Card: cfg.Card(), TokenFile: cfg.CoreTokenFile, EnrollKeyFile: cfg.EnrollKeyFile, EnrollKeyInjected: cfg.EnrollKeyInjected,
+	}
+	if cfg.ActorIdentity {
+		cert.GatewayBearer = injected.Token
 	}
 	open := func() (*identity.Identity, error) {
 		return identity.Load(cfg.IdentityDir, cfg.Name, cfg.Tenant, cfg.CoreCAFingerprint)

@@ -433,6 +433,9 @@ func (l *Link) postH(ctx context.Context, path, bearer string, hdr map[string]st
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
+	if bearer == "" {
+		bearer = l.cert.GatewayBearer
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

@@ -2,6 +2,7 @@ package config
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -561,5 +562,33 @@ func TestCoreMCPAudienceNeedsACertificateSpot(t *testing.T) {
 		"--anthropic-key-file", "/s/key", "--core-token-file", "/s/token", "--core-mcp-audience", "https://gw.invalid/core-mcp"}
 	if _, err := Parse(tokenArgs, io.Discard); err == nil {
 		t.Error("a spot with a token file was given an identity token for the core")
+	}
+}
+
+func TestActorIdentityIsTheGatewaysOnlyToken(t *testing.T) {
+	base := []string{
+		"--tenant=example", "--name=example-spot", "--runtime=substrate", "--listen=:80", "--state-dir=" + t.TempDir(),
+		"--core-mcp-url=http://gw.invalid/core-mcp", "--core-api-url=http://gw.invalid", "--core-ca-fingerprint=SHA256:" + strings.Repeat("a", 64),
+		"--enroll-key-injected", "--llm-auth=gateway", "--llm-base-url=http://gw.invalid", "--mcp-gateway-url=http://gw.invalid/mcp",
+	}
+	c, err := Parse(append(slices.Clone(base), "--actor-identity"), io.Discard)
+	if err != nil || !c.ActorIdentity {
+		t.Fatalf("an actor known by the platform's token: %+v %v", c.ActorIdentity, err)
+	}
+	// Without it the gateway needs the audience of an identity token.
+	if _, err := Parse(base, io.Discard); err == nil {
+		t.Fatal("a gateway with neither an audience nor the platform's token was accepted")
+	}
+	// The two ways are not mixed.
+	if _, err := Parse(append(slices.Clone(base), "--actor-identity", "--mcp-gateway-audience=https://gw.invalid/mcp"), io.Discard); err == nil {
+		t.Fatal("--actor-identity with an identity token audience was accepted")
+	}
+	// Only an actor's egress puts the platform's token on a request.
+	dep := []string{
+		"--tenant=example", "--name=example-spot", "--state-dir=" + t.TempDir(), "--core-mcp-url=http://gw.invalid/core-mcp",
+		"--core-token-file=/t", "--llm-auth=gateway", "--llm-base-url=http://gw.invalid", "--actor-identity",
+	}
+	if _, err := Parse(dep, io.Discard); err == nil {
+		t.Fatal("--actor-identity outside substrate was accepted")
 	}
 }
