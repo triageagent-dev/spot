@@ -209,12 +209,16 @@ func (f *scriptTurner) Run(ctx context.Context, t agent.Turn) agent.Result {
 		_, _ = fmt.Sscan(v, &tin, &tout)
 	}
 	next, summary := f.vals["next"], f.vals["summary"]
+	said := f.vals["text"]
+	if said == "" {
+		said = "ok"
+	}
 	asked := f.vals["tasks"]
 	trace := f.vals["trace"]
 	f.mu.Unlock()
 
 	u := llm.Usage{Input: tin, Output: tout}
-	res := agent.Result{Usage: u, Steps: 2, ToolCalls: 3, Model: "fake-model", Text: "ok", Summary: summary, Duration: time.Second,
+	res := agent.Result{Usage: u, Steps: 2, ToolCalls: 3, Model: "fake-model", Text: said, Summary: summary, Duration: time.Second,
 		Trace: []agent.Step{{Kind: "model", Name: "fake-model", Ms: 12, Tokens: u.Billable()}, {Kind: "tool", Name: "core__list_open_issues", Ms: 3}}}
 	if trace == "idle" {
 		// A turn that only read its room and planned the next wake.
