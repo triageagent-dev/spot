@@ -95,8 +95,10 @@ type Client struct {
 	// tokenFrom, when set, gives the bearer token in place of tokenFile.
 	tokenFrom func(context.Context) (string, error)
 	// sent is the token the last request carried: the one a refusal is about.
-	sent   atomic.Pointer[string]
-	tenant string
+	sent atomic.Pointer[string]
+	// refused, when set, is told a token the core refused.
+	refused func(token string)
+	tenant  string
 
 	mu    sync.Mutex
 	c     *client.Client
@@ -134,6 +136,14 @@ func (c *Client) SetToken(f func(context.Context) (string, error)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.tokenFrom = f
+}
+
+// OnRefused sets what is told the token the core refused, so a source that
+// keeps tokens stops handing that one out. Call it before the first call.
+func (c *Client) OnRefused(f func(token string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refused = f
 }
 
 // token is the bearer token to show now. A token source that fails says why;
@@ -262,6 +272,15 @@ func (c *Client) failed(err error, tok string) {
 	c.failures++
 	if unauthorized(err) {
 		c.denied, c.deniedTok = true, tok
+		if c.refused != nil {
+			c.refused(tok)
+		}
+		// A source gives another token at once, where a file gives the same
+		// one until somebody changes it: the refusals of a source are spaced
+		// out as any other failure is.
+		if c.tokenFrom != nil {
+			c.retryAt = c.now().Add(min(retryMin<<min(c.failures-1, 20), retryMax))
+		}
 	} else {
 		d := retryMin << min(c.failures-1, 20)
 		if d > retryMax {

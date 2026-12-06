@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -572,5 +573,65 @@ func TestATokenThatCannotBeHadIsNotARefusal(t *testing.T) {
 	clock = clock.Add(time.Hour) // past the wait after a failure
 	if _, err := c.ListOpenIssues(ctx); err != nil {
 		t.Fatalf("with a token again: %v", err)
+	}
+}
+
+// A token the core refuses is reported to its source, and the next try, with
+// another token, waits as after any failure.
+func TestARefusedSourceTokenIsReportedAndSpacedOut(t *testing.T) {
+	f := &fakeCore{issuesOut: `{"count":0,"issues":[]}`}
+	inner := f.start(t)
+	defer inner.Close()
+	var mu sync.Mutex
+	good := "identity-2"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ok := r.Header.Get("Authorization") == "Bearer "+good
+		mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		r.URL.Path = "/"
+		proxy, _ := http.NewRequest(r.Method, inner.URL, r.Body)
+		proxy.Header = r.Header
+		resp, err := http.DefaultClient.Do(proxy)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, tokenFile(t, "unused"), "example")
+	defer c.Close()
+	clock := time.Now()
+	c.now = func() time.Time { return clock }
+	next := "identity-1"
+	c.SetToken(func(context.Context) (string, error) { return next, nil })
+	var forgotten []string
+	c.OnRefused(func(tok string) { forgotten = append(forgotten, tok); next = "identity-2" })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	if _, err := c.ListOpenIssues(ctx); err == nil {
+		t.Fatal("a refused token was accepted")
+	}
+	if len(forgotten) != 1 || forgotten[0] != "identity-1" {
+		t.Fatalf("told its source: %v", forgotten)
+	}
+	// at once, even with another token, it waits
+	if _, err := c.ListOpenIssues(ctx); err == nil || !strings.Contains(err.Error(), "next try") {
+		t.Fatalf("the next call at once: %v", err)
+	}
+	clock = clock.Add(time.Hour)
+	if _, err := c.ListOpenIssues(ctx); err != nil {
+		t.Fatalf("with the new token after the wait: %v", err)
 	}
 }
