@@ -1343,8 +1343,21 @@ func roomHarness(t *testing.T, mut func(*config.Config)) *harness {
 	h.set("next", `{"after":"2h"}`)
 	h.start()
 	h.waitIdle(1)
-	time.Sleep(80 * time.Millisecond)
+	h.waitRoomRead()
 	return h
+}
+
+// waitRoomRead waits until the supervisor has read a room once. The cursor it
+// takes is the room's length at that read, so a message posted after this
+// returns is news. A sleep here let a slow runner post before the first read,
+// which then counted the message as history and woke nothing.
+func (h *harness) waitRoomRead() {
+	h.t.Helper()
+	h.waitFor("the room to be read once", func() bool {
+		h.core.mu.Lock()
+		defer h.core.mu.Unlock()
+		return h.core.roomReads >= 1
+	})
 }
 
 func TestMessageForAnotherSpotDoesNotWake(t *testing.T) {
@@ -2249,7 +2262,7 @@ func lanes(t *testing.T) (*harness, *fakeTrigger, *gateTurner) {
 	h.start()
 	h.waitIdle(1)
 	trig.say(triggers.Pending{Rooms: []string{"bus"}})
-	time.Sleep(80 * time.Millisecond)
+	h.waitRoomRead()
 	return h, trig, g
 }
 
