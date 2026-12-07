@@ -413,6 +413,9 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 		} else if cfg.LLMAuth == config.AuthGateway {
 			o.BaseURL, o.VertexProject, o.VertexLocation = cfg.LLMBaseURL, cfg.VertexProject, cfg.VertexRegion
 			o.Token = func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.LLMIdentityAudience) }
+			if cfg.ActorIdentity {
+				o.Token = placeholder
+			}
 			log.Info("model auth: the spot's identity token; the gateway signs in to Vertex AI", "baseURL", cfg.LLMBaseURL, "project", cfg.VertexProject)
 		} else {
 			log.Info("model auth: Gemini API key from a file")
