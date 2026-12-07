@@ -715,10 +715,19 @@ func (c *Config) Validate() error {
 			}
 			req(c.VertexProject, "vertex-project")
 			req(c.VertexRegion, "vertex-region")
-		case AuthFederation, AuthInjected, AuthGateway:
-			errs = append(errs, fmt.Errorf("--llm-auth=%s is an Anthropic auth mode: use key or vertex with --llm-provider=gemini", c.LLMAuth))
+		case AuthGateway:
+			// The gateway signs in to Vertex AI: the spot only names where the
+			// model is served and shows its own identity at the gateway.
+			if c.GeminiKeyFile != "" {
+				errs = append(errs, errors.New("--gemini-key-file must not be given with --llm-auth=gateway: the gateway holds the model's credential"))
+			}
+			req(c.LLMBaseURL, "llm-base-url")
+			req(c.VertexProject, "vertex-project")
+			req(c.VertexRegion, "vertex-region")
+		case AuthFederation, AuthInjected:
+			errs = append(errs, fmt.Errorf("--llm-auth=%s is an Anthropic auth mode: use key, vertex or gateway with --llm-provider=gemini", c.LLMAuth))
 		default:
-			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, vertex", c.LLMAuth))
+			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, vertex, gateway", c.LLMAuth))
 		}
 	case ProviderNone:
 		if len(strings.Fields(c.Command)) == 0 && !c.Fleet {

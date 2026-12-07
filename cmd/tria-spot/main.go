@@ -410,6 +410,10 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 		if cfg.LLMAuth == config.AuthVertex {
 			o.VertexProject, o.VertexLocation = cfg.VertexProject, cfg.VertexRegion
 			log.Info("model auth: Gemini on Google Vertex AI with application default credentials", "project", cfg.VertexProject, "location", cfg.VertexRegion)
+		} else if cfg.LLMAuth == config.AuthGateway {
+			o.BaseURL, o.VertexProject, o.VertexLocation = cfg.LLMBaseURL, cfg.VertexProject, cfg.VertexRegion
+			o.Token = func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.LLMIdentityAudience) }
+			log.Info("model auth: the spot's identity token; the gateway signs in to Vertex AI", "baseURL", cfg.LLMBaseURL, "project", cfg.VertexProject)
 		} else {
 			log.Info("model auth: Gemini API key from a file")
 		}

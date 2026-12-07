@@ -41,8 +41,13 @@ type GeminiOptions struct {
 	VertexLocation string
 
 	// BaseURL and HTTPClient replace the API host and transport, for tests.
+	// With AuthGateway, BaseURL is the gateway's address.
 	BaseURL    string
 	HTTPClient *http.Client
+
+	// Token returns the spot's identity token (AuthGateway): it goes on every
+	// request, and the gateway puts the model's credential in its place.
+	Token func(context.Context) (string, error)
 }
 
 // Gemini is a Client over the Google GenAI SDK.
@@ -127,12 +132,54 @@ func NewGemini(ctx context.Context, o GeminiOptions) (*Gemini, error) {
 			return nil, fmt.Errorf("llm: gemini on vertex: %w", err)
 		}
 		g.vertex = c
+	case AuthGateway:
+		if o.BaseURL == "" || o.VertexProject == "" || o.Token == nil {
+			return nil, errors.New("llm: gemini through a gateway needs its URL, a project and an identity token")
+		}
+		loc := o.VertexLocation
+		if loc == "" {
+			loc = "global"
+		}
+		// An HTTP client of our own also keeps the SDK from looking for Google
+		// credentials: the spot has none.
+		base := http.DefaultTransport
+		if o.HTTPClient != nil && o.HTTPClient.Transport != nil {
+			base = o.HTTPClient.Transport
+		}
+		c, err := genai.NewClient(ctx, &genai.ClientConfig{
+			Backend: genai.BackendVertexAI, Project: o.VertexProject, Location: loc,
+			HTTPClient:  &http.Client{Transport: bearerTransport{token: o.Token, next: base}},
+			HTTPOptions: genai.HTTPOptions{BaseURL: o.BaseURL, RetryOptions: geminiRetry()},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("llm: gemini through a gateway: %w", err)
+		}
+		g.vertex = c
 	case AuthFederation:
 		return nil, errors.New("llm: federation is an Anthropic auth mode")
 	default:
-		return nil, fmt.Errorf("llm: auth %q is not one of key, vertex", o.Auth)
+		return nil, fmt.Errorf("llm: auth %q is not one of key, vertex, gateway", o.Auth)
 	}
 	return g, nil
+}
+
+// bearerTransport puts a fresh token on each request.
+type bearerTransport struct {
+	token func(context.Context) (string, error)
+	next  http.RoundTripper
+}
+
+func (t bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	tok, err := t.token(r.Context())
+	if err != nil {
+		if r.Body != nil {
+			r.Body.Close()
+		}
+		return nil, fmt.Errorf("llm: no identity token for the gateway: %w", err)
+	}
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+tok)
+	return t.next.RoundTrip(r)
 }
 
 func geminiRetry() *genai.HTTPRetryOptions {
