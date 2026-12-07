@@ -17,12 +17,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/triageagent-dev/spot/internal/agent"
+	"github.com/triageagent-dev/spot/internal/command"
 	"github.com/triageagent-dev/spot/internal/config"
 	"github.com/triageagent-dev/spot/internal/corecli"
 	"github.com/triageagent-dev/spot/internal/identity"
@@ -55,6 +57,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		case "version", "--version", "-version":
 			_, _ = fmt.Fprintf(out, "tria-spot %s (%s, %s)\n", version, gitCommit, buildDate)
 			return 0
+		case "count":
+			return count(args[1:], out, errOut)
 		case "run":
 			args = args[1:]
 		}
@@ -108,10 +112,13 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		}
 		return "", errors.New("identity token: this process has neither a link to the core nor a task")
 	})
-	model, err := newModel(ctx, cfg, log, identityTokens)
-	if err != nil {
-		log.Error("model client", "err", err)
-		return 1
+	// A spot with no model has no client: its wake runs a command.
+	var model llm.Client
+	if cfg.LLMProvider != config.ProviderNone {
+		if model, err = newModel(ctx, cfg, log, identityTokens); err != nil {
+			log.Error("model client", "err", err)
+			return 1
+		}
 	}
 
 	tel, err := telemetry.New(ctx, telemetry.Options{
@@ -209,9 +216,13 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		if task, err = ts.Wait(ctx); err != nil {
 			return 0
 		}
-		if err := identity.WriteFile(cfg.CoreTokenFile, []byte(task.Token)); err != nil {
-			log.Error("the task's token could not be saved", "err", err)
-			return 1
+		// With --actor-identity the task's token is not kept: what the actor
+		// sends carries a placeholder the egress replaces.
+		if !cfg.ActorIdentity {
+			if err := identity.WriteFile(cfg.CoreTokenFile, []byte(task.Token)); err != nil {
+				log.Error("the task's token could not be saved", "err", err)
+				return 1
+			}
 		}
 		byTask := func(ctx context.Context, audience string) (string, error) {
 			return ts.IdentityToken(ctx, task.Token, audience)
@@ -255,7 +266,9 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	}
 
 	core := corecli.New(cfg.CoreMCPURL, cfg.CoreTokenFile, cfg.Tenant)
-	if cfg.CoreMCPAudience != "" {
+	if cfg.ActorIdentity {
+		core.SetToken(placeholder)
+	} else if cfg.CoreMCPAudience != "" {
 		core.SetToken(func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.CoreMCPAudience) })
 		core.OnRefused(identityTokens.Forget)
 	}
@@ -281,7 +294,17 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		})
 	}
 
-	sup = supervisor.New(cfg, led, core, newAgent(), log)
+	if cfg.LLMProvider == config.ProviderNone {
+		turner, err := command.New(cfg.Command, log)
+		if err != nil {
+			log.Error("command", "err", err)
+			return 1
+		}
+		log.Info("no model: a wake runs the command", "program", turner.Argv[0])
+		sup = supervisor.New(cfg, led, core, turner, log)
+	} else {
+		sup = supervisor.New(cfg, led, core, newAgent(), log)
+	}
 	if cfg.MaxTasks > 0 {
 		sup.SetTaskTurner(func() supervisor.Turner { return newAgent() })
 	}
@@ -329,6 +352,36 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	return 0
 }
 
+// count is the smallest work a spot with no model can be given: it prints the
+// numbers from 1 to n, one each interval (a second when none is given), and
+// ends. "tria-spot count 1000" as a spot's --command keeps it busy for a while.
+func count(args []string, out, errOut io.Writer) int {
+	usage := func() int {
+		_, _ = fmt.Fprintln(errOut, "usage: tria-spot count <n> [interval, e.g. 500ms]")
+		return 2
+	}
+	if len(args) < 1 || len(args) > 2 {
+		return usage()
+	}
+	n, err := strconv.Atoi(args[0])
+	if err != nil || n < 1 {
+		return usage()
+	}
+	every := time.Second
+	if len(args) == 2 {
+		if every, err = time.ParseDuration(args[1]); err != nil || every < 0 {
+			return usage()
+		}
+	}
+	for i := 1; i <= n; i++ {
+		_, _ = fmt.Fprintln(out, i)
+		if i < n {
+			time.Sleep(every)
+		}
+	}
+	return 0
+}
+
 // newModel builds the model client for the configured provider and auth mode.
 // It fails at once on a key file it cannot read or a mode with missing ids.
 func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identityTokens *idtoken.Source) (llm.Client, error) {
@@ -367,6 +420,11 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 		log.Info("model auth: Google Vertex AI with application default credentials", "project", cfg.VertexProject, "region", cfg.VertexRegion)
 	case config.AuthGateway:
 		o.BaseURL = cfg.LLMBaseURL
+		if cfg.ActorIdentity {
+			o.Token = placeholder
+			log.Info("model auth: the platform's token of the actor, put on by the egress; the gateway holds the model's credential", "baseURL", cfg.LLMBaseURL)
+			break
+		}
 		o.Token = func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.LLMIdentityAudience) }
 		log.Info("model auth: the spot's identity token; the gateway holds the model's credential", "baseURL", cfg.LLMBaseURL)
 	case config.AuthInjected:
@@ -380,12 +438,20 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 
 var _ supervisor.TaskCore = (*corecli.Client)(nil)
 
+// placeholder is the bearer an actor shows the gateway with --actor-identity:
+// the egress in front of the gateway replaces it with the token the platform
+// signs for the actor, and a request that carries no header is not changed.
+func placeholder(context.Context) (string, error) { return injected.Token, nil }
+
 // coreServer is the core's MCP server as the tool layer sees it: its tools
 // allowed by name and the destructive ones denied by name, or with
 // --core-tools all every tool it offers.
 func coreServer(cfg config.Config, identityTokens *idtoken.Source) tools.Server {
 	s := tools.Server{Name: tools.CoreServer, URL: cfg.CoreMCPURL, TokenFile: cfg.CoreTokenFile}
-	if cfg.CoreMCPAudience != "" {
+	if cfg.ActorIdentity {
+		// The gateway and the core know the actor by the platform's token.
+		s.TokenFile, s.Token = "", placeholder
+	} else if cfg.CoreMCPAudience != "" {
 		// Behind a gateway the spot is known by its identity token, here as at
 		// the gateway's other routes.
 		s.TokenFile = ""
@@ -407,9 +473,11 @@ func otherServers(cfg config.Config, identityTokens *idtoken.Source) []tools.Ser
 	if cfg.MCPGatewayURL != "" {
 		// The gateway lists for this spot the tools it may call, by the
 		// identity token the core signs: every tool it lists is offered.
-		out = append(out, tools.Server{Name: config.MCPGatewayServer, URL: cfg.MCPGatewayURL, AllowAll: true, Token: func(ctx context.Context) (string, error) {
-			return identityTokens.Token(ctx, cfg.MCPGatewayAudience)
-		}})
+		token := func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.MCPGatewayAudience) }
+		if cfg.ActorIdentity {
+			token = placeholder
+		}
+		out = append(out, tools.Server{Name: config.MCPGatewayServer, URL: cfg.MCPGatewayURL, AllowAll: true, Token: token})
 	}
 	if cfg.EgoMCPURL != "" {
 		out = append(out, tools.Server{Name: tools.EgoServer, URL: cfg.EgoMCPURL, TokenFile: cfg.OtelTokenFile, Allow: tools.EgoTools})
@@ -497,6 +565,18 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 	}
 	open := func() (*identity.Identity, error) {
 		return identity.Load(cfg.IdentityDir, cfg.Name, cfg.Tenant, cfg.CoreCAFingerprint)
+	}
+	if cfg.ActorIdentity {
+		// Known by the platform's token alone: no key is made and nothing is
+		// joined; the core CA is trusted to verify the core's requests.
+		cert.GatewayBearer, cert.ActorIdentity = injected.Token, true
+		// The access token an earlier run saved is of no use either.
+		if err := os.Remove(cfg.CoreTokenFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Warn("the access token of an earlier run could not be removed", "err", err)
+		}
+		open = func() (*identity.Identity, error) {
+			return identity.LoadTrust(cfg.IdentityDir, cfg.Name, cfg.Tenant, cfg.CoreCAFingerprint)
+		}
 	}
 	if cfg.Substrate() {
 		// The key is made when the core first asks, not when the process starts: an

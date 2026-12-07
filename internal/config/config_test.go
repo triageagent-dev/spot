@@ -2,6 +2,7 @@ package config
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -561,5 +562,60 @@ func TestCoreMCPAudienceNeedsACertificateSpot(t *testing.T) {
 		"--anthropic-key-file", "/s/key", "--core-token-file", "/s/token", "--core-mcp-audience", "https://gw.invalid/core-mcp"}
 	if _, err := Parse(tokenArgs, io.Discard); err == nil {
 		t.Error("a spot with a token file was given an identity token for the core")
+	}
+}
+
+func TestActorIdentityIsTheGatewaysOnlyToken(t *testing.T) {
+	base := []string{
+		"--tenant=example", "--name=example-spot", "--runtime=substrate", "--listen=:80", "--state-dir=" + t.TempDir(),
+		"--core-mcp-url=http://gw.invalid/core-mcp", "--core-api-url=http://gw.invalid", "--core-ca-fingerprint=SHA256:" + strings.Repeat("a", 64),
+		"--llm-auth=gateway", "--llm-base-url=http://gw.invalid", "--mcp-gateway-url=http://gw.invalid/mcp",
+	}
+	// A spot the platform vouches for joins nothing.
+	if _, err := Parse(append(slices.Clone(base), "--actor-identity", "--enroll-key-injected"), io.Discard); err == nil {
+		t.Fatal("--actor-identity with an enrollment key was accepted")
+	}
+	c, err := Parse(append(slices.Clone(base), "--actor-identity"), io.Discard)
+	if err != nil || !c.ActorIdentity {
+		t.Fatalf("an actor known by the platform's token: %+v %v", c.ActorIdentity, err)
+	}
+	// Without it the gateway needs the audience of an identity token.
+	if _, err := Parse(base, io.Discard); err == nil {
+		t.Fatal("a gateway with neither an audience nor the platform's token was accepted")
+	}
+	// The two ways are not mixed.
+	if _, err := Parse(append(slices.Clone(base), "--actor-identity", "--mcp-gateway-audience=https://gw.invalid/mcp"), io.Discard); err == nil {
+		t.Fatal("--actor-identity with an identity token audience was accepted")
+	}
+	// Only an actor's egress puts the platform's token on a request.
+	dep := []string{
+		"--tenant=example", "--name=example-spot", "--state-dir=" + t.TempDir(), "--core-mcp-url=http://gw.invalid/core-mcp",
+		"--core-token-file=/t", "--llm-auth=gateway", "--llm-base-url=http://gw.invalid", "--actor-identity",
+	}
+	if _, err := Parse(dep, io.Discard); err == nil {
+		t.Fatal("--actor-identity outside substrate was accepted")
+	}
+}
+
+func TestNoModelProvider(t *testing.T) {
+	base := []string{"--tenant", "example", "--core-mcp-url", "https://core.invalid/mcp", "--core-token-file", "/s/token"}
+	none := with(base, "--llm-provider", "none", "--command", "tria-spot count 1000")
+	c, err := Parse(none, io.Discard)
+	if err != nil || c.LLMProvider != ProviderNone || c.Model != ProviderNone || c.Command != "tria-spot count 1000" || c.FastLane || c.MaxTasks != 0 {
+		t.Fatalf("no model: %+v %v", c, err)
+	}
+	// As an actor it needs no way to reach a model.
+	actor := with(base[:4], "--llm-provider", "none", "--command", "tria-spot count 5", "--runtime", "substrate",
+		"--core-api-url", "https://core.invalid", "--core-ca-fingerprint", "SHA256:"+strings.Repeat("ab", 32), "--actor-identity")
+	if _, err = Parse(actor, io.Discard); err != nil {
+		t.Fatalf("no model as an actor: %v", err)
+	}
+	for name, args := range map[string][]string{
+		"no command":               with(base, "--llm-provider", "none"),
+		"a command beside a model": with(base, "--anthropic-key-file", "/s/key", "--command", "tria-spot count 5"),
+	} {
+		if _, err := Parse(args, io.Discard); err == nil {
+			t.Errorf("%s was taken", name)
+		}
 	}
 }

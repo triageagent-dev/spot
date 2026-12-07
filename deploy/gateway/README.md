@@ -1,7 +1,19 @@
 # The gateway in front of the spots
 
 One agentgateway serves every spot its MCP tools and the model. A spot holds
-no credential of either: it shows the identity token the core signs for it.
+no credential of either.
+
+- **An actor** of Agent Substrate holds no token at all (`--actor-identity`).
+  Its egress puts the platform's token of the actor on every request to the
+  gateway; the gateway checks it and asks the core who the actor is
+  (`/v2/messenger/spot/actor`). The core's answer names the workspace, the
+  spot, the task and the MCP targets, and on the model's route it carries the
+  identity token the core signs for the spot, which the gateway exchanges. The
+  egress rule of the gateway's host needs an `Authorization` entry with
+  `actorJwt` for the audience `https://spots-gw.<spots-namespace>.svc.cluster.local`,
+  and the core's policy the same value in `spots.actorJoin.gatewayAudience`.
+- **A spot that is not an actor** shows the identity token the core signs for
+  it, which it asks for over its link.
 
 - **MCP.** All MCP servers are targets of one federated endpoint, `/mcp`. A
   server joins by a Service with the label `spots.triageagent.dev/mcp: "true"`,
@@ -23,9 +35,11 @@ no credential of either: it shows the identity token the core signs for it.
 
 The spot's side: `--mcp-gateway-url`, `--mcp-gateway-audience`,
 `--llm-auth=gateway`, `--llm-base-url`, and `--core-api-url`, `--core-mcp-url`
-pointed at the gateway, with `--core-mcp-audience`. An actor then needs to reach the gateway only.
+pointed at the gateway, with `--core-mcp-audience`; an actor takes `--actor-identity` in place
+of the three audiences. An actor then needs to reach the gateway only.
 
 `spots-gw.yaml` is a template: put your own values in place of every `<...>`
-(the core's public host and Services, the namespaces, the federation ids, ego)
+(the core's public host and Services, the namespaces, the federation ids, ego,
+the platform's issuer and its key set as in the core's `spots.actorJoin`)
 before you apply it. The gateway's traces go to ego with a sender token of its
 own, in the Secret `spots-gw-ego-token` (key `token`).

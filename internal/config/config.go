@@ -76,7 +76,10 @@ type Config struct {
 	// a projected identity token is exchanged for a short-lived access token;
 	// Anthropic only) or "vertex" (Claude or Gemini on Google Vertex AI through
 	// the pod's Workload Identity). The ids are not secrets.
-	LLMAuth           string
+	LLMAuth string
+	// Command is what a spot with no model (ProviderNone) runs on a wake: a
+	// program and its arguments, separated by spaces.
+	Command           string
 	AnthropicKeyFile  string
 	GeminiKeyFile     string
 	IdentityTokenFile string
@@ -108,6 +111,12 @@ type Config struct {
 	// spot then shows there, in place of its access token.
 	CoreMCPAudience string
 	MCPGatewayHint  string
+	// ActorIdentity makes the platform's token the spot's identity at the
+	// gateway (the core's ADR-128): every request to the gateway (the model,
+	// the MCP tools, the core's MCP) carries a placeholder bearer, and the
+	// egress of the actor replaces it with the token the platform signs for
+	// the actor. The spot asks the core for no identity token and holds none.
+	ActorIdentity bool
 	// Runtime is where the spot runs: "deployment" (a pod that holds a
 	// websocket to the core, the default) or "substrate" (an Agent Substrate
 	// actor: no stream, the core's wake arrives as a request on Listen; the
@@ -221,6 +230,9 @@ const MCPGatewayServer = "mcp"
 const (
 	ProviderAnthropic = "anthropic"
 	ProviderGemini    = "gemini"
+	// ProviderNone is a spot with no model: it joins the core, sleeps and wakes
+	// as any spot does, and a wake runs --command in place of a turn of a model.
+	ProviderNone = "none"
 )
 
 // Defaults.
@@ -260,13 +272,15 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.Description, "description", "", "what this spot is for, in a sentence or two, for its agent card (the core's ADR-114): Tria picks a spot by its card when the workspace has several; default names the workspace and the cluster work")
 	fs.StringVar(&c.SkillsFile, "skills-file", "", "JSON file listing the skills this spot declares on its agent card beside the built-in cluster skill and one per connector: [{id, name, description, tags}]; empty = none")
 	fs.StringVar(&c.SkillsJSON, "skills-json", "", "the skills as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --skills-file")
-	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini")
+	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini, or none for a spot with no model, whose wake runs --command")
+	fs.StringVar(&c.Command, "command", "", "the program a spot with no model runs on a wake, and its arguments, separated by spaces (required with --llm-provider=none, rejected otherwise)")
 	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
 	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected, gateway: the API's URL when it is not https://api.anthropic.com (an in-cluster proxy, the gateway); required with --llm-auth=gateway")
 	fs.StringVar(&c.LLMIdentityAudience, "llm-identity-audience", "", "gateway: the audience of the identity token shown to the gateway in front of the model (empty = the core's first)")
 	fs.StringVar(&c.MCPGatewayURL, "mcp-gateway-url", "", "the MCP gateway that serves this spot its tools: it knows the spot by the identity token the core signs and lists the tools the spot may call (needs --core-api-url)")
 	fs.StringVar(&c.CoreMCPAudience, "core-mcp-audience", "", "the core's MCP (--core-mcp-url) is behind a gateway that knows the spot by its identity token: the audience of the token shown there, in place of the access token (needs --core-api-url)")
 	fs.StringVar(&c.MCPGatewayAudience, "mcp-gateway-audience", "", "the audience of the identity token shown to the MCP gateway (required with --mcp-gateway-url)")
+	fs.BoolVar(&c.ActorIdentity, "actor-identity", false, "substrate: the gateway and the core know the spot by the token the platform signs for its actor. The spot sends a placeholder bearer on every request, the egress in front of the gateway replaces it, and the spot holds nothing: no key, no certificate, no access token, no identity token. --core-ca-fingerprint is still needed, to verify what the core sends. Not with an enrollment key, --mcp-gateway-audience, --core-mcp-audience or --llm-identity-audience")
 	fs.StringVar(&c.MCPGatewayHint, "mcp-gateway-hint", "", "one or two plain sentences for the prompt about the tools the MCP gateway gives")
 	fs.StringVar(&c.Runtime, "runtime", RuntimeDeployment, "where the spot runs: deployment (a pod with a websocket to the core) or substrate (an Agent Substrate actor, woken by the core over HTTP; the core's ADR-107)")
 	fs.BoolVar(&c.TaskActorMode, "task-actor", false, "substrate: makes this a task actor, an A2A agent the core made for one piece of work. It takes one message/send whose bearer is its task token, confirms the task with the core (--core-api-url), runs it and never joins the core")
@@ -393,7 +407,7 @@ func (c Config) validateRuntime() []error {
 		return nil
 	case RuntimeSubstrate:
 		var errs []error
-		if c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway && (c.LLMAuth != AuthFederation || !c.IdentityTokenFromCore) {
+		if c.LLMProvider != ProviderNone && c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway && (c.LLMAuth != AuthFederation || !c.IdentityTokenFromCore) {
 			errs = append(errs, errors.New("--runtime=substrate needs --llm-auth=gateway, --llm-auth=injected, or --llm-auth=federation with --anthropic-identity-token-from-core: an actor holds no model credential"))
 		}
 		if c.CoreCAFingerprint == "" && !c.TaskActor() {
@@ -428,7 +442,13 @@ func (c *Config) applyDefaults() {
 			c.Model = DefaultAnthropicModel
 		case ProviderGemini:
 			c.Model = DefaultGeminiModel
+		case ProviderNone:
+			c.Model = ProviderNone
 		}
+	}
+	if c.LLMProvider == ProviderNone {
+		// One command at a time: no second lane and no tasks beside it.
+		c.FastLane, c.MaxTasks = false, 0
 	}
 	if c.Name == "" && c.Tenant != "" {
 		c.Name = c.Tenant + "-spot"
@@ -501,15 +521,31 @@ func (c *Config) Validate() error {
 		}
 	case !strings.HasPrefix(c.MCPGatewayURL, "http://") && !strings.HasPrefix(c.MCPGatewayURL, "https://"):
 		errs = append(errs, errors.New("--mcp-gateway-url must be an http:// or https:// URL"))
-	case c.MCPGatewayAudience == "":
+	case c.MCPGatewayAudience == "" && !c.ActorIdentity:
 		errs = append(errs, errors.New("--mcp-gateway-url needs --mcp-gateway-audience: the gateway takes only a token made for it"))
-	case c.CoreAPIURL == "":
+	case c.CoreAPIURL == "" && !c.ActorIdentity:
 		errs = append(errs, errors.New("--mcp-gateway-url needs --core-api-url: the core signs the token the gateway knows the spot by"))
 	}
 	if c.CoreMCPAudience != "" && c.CoreAPIURL == "" {
 		errs = append(errs, errors.New("--core-mcp-audience needs --core-api-url: the core signs the token the gateway knows the spot by"))
 	}
-	if (c.MCPGatewayURL != "" || c.LLMAuth == AuthGateway || c.CoreMCPAudience != "") && !c.CertificateIdentity() && !c.TaskActor() {
+	if c.ActorIdentity {
+		// The platform signs for an actor and for nothing else, and one token
+		// is the whole of what the gateway is shown.
+		if !c.Substrate() {
+			errs = append(errs, errors.New("--actor-identity needs --runtime=substrate: only the egress of an actor puts the platform's token on a request"))
+		}
+		if c.MCPGatewayAudience != "" || c.CoreMCPAudience != "" || c.LLMIdentityAudience != "" {
+			errs = append(errs, errors.New("--actor-identity takes no --mcp-gateway-audience, --core-mcp-audience or --llm-identity-audience: the spot shows the gateway no identity token of the core"))
+		}
+		if c.EnrollKeyInjected || c.EnrollKeyFile != "" {
+			errs = append(errs, errors.New("--actor-identity takes no enrollment key: the spot joins nothing, the core knows its actor by the platform's token"))
+		}
+		if c.LLMProvider == ProviderAnthropic && c.LLMAuth != AuthGateway {
+			errs = append(errs, errors.New("--actor-identity needs --llm-auth=gateway: the gateway holds the model's credential"))
+		}
+	}
+	if (c.MCPGatewayURL != "" || c.LLMAuth == AuthGateway || c.CoreMCPAudience != "") && !c.ActorIdentity && !c.CertificateIdentity() && !c.TaskActor() {
 		errs = append(errs, errors.New("a gateway (--mcp-gateway-url, --llm-auth=gateway, --core-mcp-audience) needs a spot that joins the core by certificate: the core signs an identity token only for one it knows that way"))
 	}
 	if c.MCPGatewayURL != "" {
@@ -619,7 +655,9 @@ func (c *Config) Validate() error {
 			}
 			only(AuthFederation, federation)
 			req(c.LLMBaseURL, "llm-base-url")
-			req(c.CoreAPIURL, "core-api-url")
+			if !c.ActorIdentity {
+				req(c.CoreAPIURL, "core-api-url")
+			}
 			only(AuthVertex, map[string]string{"vertex-project": c.VertexProject})
 		default:
 			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, federation, vertex, injected, gateway", c.LLMAuth))
@@ -649,8 +687,15 @@ func (c *Config) Validate() error {
 		default:
 			errs = append(errs, fmt.Errorf("--llm-auth %q is not one of key, vertex", c.LLMAuth))
 		}
+	case ProviderNone:
+		if len(strings.Fields(c.Command)) == 0 {
+			errs = append(errs, errors.New("--llm-provider=none needs --command: what the spot runs on a wake"))
+		}
 	default:
-		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini", c.LLMProvider))
+		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini, none", c.LLMProvider))
+	}
+	if c.Command != "" && c.LLMProvider != ProviderNone {
+		errs = append(errs, errors.New("--command only applies with --llm-provider=none"))
 	}
 	if c.LLMBaseURL != "" {
 		if c.LLMAuth != AuthInjected && c.LLMAuth != AuthGateway {

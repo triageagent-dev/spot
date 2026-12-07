@@ -104,6 +104,32 @@ func Load(dir, spot, workspace, caFingerprint string) (*Identity, error) {
 	return id, nil
 }
 
+// LoadTrust is the identity of a spot that holds no key: an actor known by the
+// platform's token (the core's ADR-128). It trusts the core CA by the
+// configured fingerprint, to verify what the core sends it, and makes, signs
+// and stores nothing else; the methods that need a key are not for it.
+func LoadTrust(dir, spot, workspace, caFingerprint string) (*Identity, error) {
+	if spot == "" || workspace == "" {
+		return nil, errors.New("identity: a spot name and a workspace are required")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("identity: %w", err)
+	}
+	id := &Identity{dir: dir, spot: spot, workspace: workspace, caFingerprint: caFingerprint}
+	// A spot that joined by certificate before leaves its key and certificate
+	// behind: they are of no use now and are not kept.
+	for _, f := range []string{keyFile, certFile} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("identity: dropping the %s of an earlier join: %w", f, err)
+		}
+	}
+	var err error
+	if id.caCert, err = id.read(caFile); err != nil {
+		return nil, err
+	}
+	return id, nil
+}
+
 func (id *Identity) read(name string) ([]byte, error) {
 	b, err := os.ReadFile(filepath.Join(id.dir, name))
 	if errors.Is(err, os.ErrNotExist) {
@@ -237,7 +263,12 @@ func IsCoreToken(tok string) bool {
 func (id *Identity) VerifyCoreToken(tok string, now time.Time) (time.Time, error) {
 	id.mu.Lock()
 	caDER := id.caCert
-	pub := id.key.Public().(ed25519.PublicKey)
+	// A spot with no key (LoadTrust) is named by the token's spot and
+	// workspace alone.
+	var pub ed25519.PublicKey
+	if id.key != nil {
+		pub = id.key.Public().(ed25519.PublicKey)
+	}
 	id.mu.Unlock()
 	if len(caDER) == 0 {
 		return time.Time{}, errors.New("no core CA saved yet")
@@ -264,7 +295,7 @@ func (id *Identity) VerifyCoreToken(tok string, now time.Time) (time.Time, error
 	switch {
 	case t.Spot != id.spot || t.Workspace != id.workspace:
 		return time.Time{}, errors.New("core token is for another spot")
-	case t.Fingerprint != Fingerprint(pub):
+	case pub != nil && t.Fingerprint != Fingerprint(pub):
 		return time.Time{}, errors.New("core token is for another key")
 	case t.Exp <= now.Unix():
 		return time.Time{}, errors.New("core token expired")

@@ -2023,6 +2023,13 @@ func (s *Supervisor) turn(ctx context.Context, p *pending) {
 		s.log.Error("saving session", "err", err)
 	}
 	s.setState("running")
+	// Told now and not at the turn's end: a turn may run long, and until then the
+	// core would show what an earlier run of the spot said of itself.
+	s.reportStats(true)
+	if now, ok := s.trig.(interface{ SendStats() }); ok {
+		// A link that keeps its stats for the idle moment sends them now.
+		go now.SendStats()
+	}
 	s.log.Info("turn start", "reason", p.reason, "facts", len(p.facts))
 	s.rollDay()
 	s.wakes[string(p.reason)]++
@@ -2359,6 +2366,13 @@ func (s *Supervisor) reportStats(force bool) {
 // reportedConfig is the spot's limits and choices as the core is told them.
 func (s *Supervisor) reportedConfig() *triggers.Config {
 	c := s.cfg
+	if c.LLMProvider == config.ProviderNone {
+		// No model: nothing of a model's limits, tools or rules to tell.
+		return &triggers.Config{
+			Provider: c.LLMProvider,
+			MinWake:  c.MinWake.String(), MaxWake: c.MaxWake.String(), MaxEdgeWakesHr: c.MaxEdgeWakesHr,
+		}
+	}
 	out := &triggers.Config{
 		Provider: c.LLMProvider, Model: c.Model, Effort: c.Effort,
 		MaxSteps: c.MaxSteps, MaxToolCalls: c.MaxToolCalls, MaxTurnTokens: c.MaxTurnTokens,
