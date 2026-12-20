@@ -1,14 +1,8 @@
-# A listener of the gateway for the reports of laptops (OTLP over gRPC), handed
-# to the laptop spot's actor through the substrate's router. It replaces the
-# AgentgatewayParameters of spots-gw.yaml when laptops report to this install:
-# the gateway shows the router its pod certificate, so the router's allow list
-# (atenetRouter.ingressAllowedSPIFFEIDs in the substrate's values) must name
-# spiffe://cluster.local/ns/<spots-namespace>/sa/spots-gw.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayParameters
 metadata:
   name: spots-gw
-  namespace: <spots-namespace>
+  namespace: triage-spots
 spec:
   image:
     tag: v1.8.1
@@ -22,6 +16,9 @@ spec:
       template:
         spec:
           volumes:
+          - name: laptops-tls
+            secret:
+              secretName: spots-gw-laptops-tls
           - name: podcert
             projected:
               sources:
@@ -38,6 +35,9 @@ spec:
           containers:
           - name: agentgateway
             volumeMounts:
+            - name: laptops-tls
+              mountPath: /run/laptops-tls
+              readOnly: true
             - name: podcert
               mountPath: /run/podcert
               readOnly: true
@@ -51,8 +51,9 @@ spec:
       - name: laptops
         protocol: HTTPS
         tls:
-          cert: /run/podcert/credential-bundle.pem
-          key: /run/podcert/credential-bundle.pem
+          cert: /run/laptops-tls/tls.crt
+          key: /run/laptops-tls/tls.key
+          root: /run/laptops-tls/ca.crt
         routes:
         - name: laptops
           matches:
@@ -63,7 +64,7 @@ spec:
           policies:
             requestHeaderModifier:
               set:
-                ate-target-actor: <atespace>/<laptop-spot-actor>
+                ate-target-actor: triage/s17c59a82b538e6395b859265aed3f79103255afa
               remove:
               - authorization
           backends:
