@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,47 @@ type Events struct {
 	// replaces with the source's token.
 	Bearer string
 	Client *http.Client
+	// Group, when set, is the service these laptops are in the workspace's
+	// graph: every event has it as its source and names the laptop in its
+	// message, and State reports the group's state. Empty sends each event
+	// with the laptop as its source and reports no state.
+	Group string
+	// Reporter names this sender in the state it reports, so several spots
+	// may speak for one group.
+	Reporter string
+}
+
+// stateNames is how many laptops a group's state names; the rest are counted.
+const stateNames = 8
+
+// State reports the present state of the group to the intake's status
+// route: degraded with the laptops that need attention, or ready. It is a
+// snapshot for this group only, and declares the group as a service the
+// first time. An intake without that route is not an error worth a retry.
+func (e *Events) State(ctx context.Context, needAttention []string, of int) error {
+	if e.Group == "" || of == 0 {
+		return nil
+	}
+	u, err := url.Parse(e.URL)
+	if err != nil {
+		return err
+	}
+	u.Path, u.RawQuery = "/events/status/", ""
+	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": true, "degraded": []any{}}
+	if n := len(needAttention); n > 0 {
+		shown := needAttention
+		words := ""
+		if n > stateNames {
+			shown, words = needAttention[:stateNames], fmt.Sprintf(" and %d more", n-stateNames)
+		}
+		body["degraded"] = []any{map[string]string{"service": e.Group,
+			"status": fmt.Sprintf("%d of %d laptops need attention: %s%s", n, of, strings.Join(shown, ", "), words)}}
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return e.send(ctx, u.String(), raw)
 }
 
 // event is the body of one post.
@@ -100,6 +142,9 @@ func (e *Events) Send(ctx context.Context, p *Payload) bool {
 		if !ok {
 			continue
 		}
+		if e.Group != "" {
+			ev.Source = e.Group
+		}
 		if err := e.post(ctx, ev); err != nil {
 			return false
 		}
@@ -112,7 +157,11 @@ func (e *Events) post(ctx context.Context, ev event) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL, bytes.NewReader(body))
+	return e.send(ctx, e.URL, body)
+}
+
+func (e *Events) send(ctx context.Context, to string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -127,7 +176,7 @@ func (e *Events) post(ctx context.Context, ev event) error {
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("the event intake answered %d: %s", resp.StatusCode, cut(strings.TrimSpace(string(raw)), 200))
+		return fmt.Errorf("the intake answered %d: %s", resp.StatusCode, cut(strings.TrimSpace(string(raw)), 200))
 	}
 	return nil
 }

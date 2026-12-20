@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -105,5 +107,52 @@ func TestGate_KeepsWhatTheIntakeDidNotTake(t *testing.T) {
 	g.flushChanged()
 	if len(sent) != 2 {
 		t.Fatalf("sent %v, want both laptops once", sent)
+	}
+}
+
+// The group's state follows its laptops: degraded with their names while one
+// needs attention, ready when none does, and every event has the group as
+// its source.
+func TestEvents_AGroupReportsItsState(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		paths, bodies = append(paths, r.URL.Path), append(bodies, b)
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	e := &Events{URL: srv.URL + "/events/laptops/", Client: srv.Client(), Group: "office-laptops", Reporter: "spot-1"}
+	bad := State{Host: "lap-7", At: time.Now(), Parts: []StatePart{{Kind: "volume", Name: "disk0", Note: "1 GB free", Ready: false}}}
+	if !e.Send(context.Background(), &Payload{Changed: []State{bad}}) {
+		t.Fatal("the event was not taken")
+	}
+	if err := e.State(context.Background(), []string{"lap-7"}, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.State(context.Background(), nil, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.State(context.Background(), nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 3 || paths[0] != "/events/laptops/" || paths[1] != "/events/status/" || paths[2] != "/events/status/" {
+		t.Fatalf("paths = %v", paths)
+	}
+	if bodies[0]["source"] != "office-laptops" || !strings.HasPrefix(bodies[0]["message"].(string), "lap-7") {
+		t.Fatalf("event = %v", bodies[0])
+	}
+	deg := bodies[1]["degraded"].([]any)
+	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "1 of 3 laptops need attention: lap-7" ||
+		bodies[1]["reporter"] != "spot-1" || bodies[1]["declare"] != true {
+		t.Fatalf("state = %v", bodies[1])
+	}
+	if len(bodies[2]["degraded"].([]any)) != 0 || bodies[2]["scope"].([]any)[0] != "office-laptops" {
+		t.Fatalf("recovered state = %v", bodies[2])
 	}
 }

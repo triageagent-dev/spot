@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -45,6 +46,9 @@ type GateOptions struct {
 	Decide Decider
 	// Whole is how often an unchanged computer is told whole.
 	Whole time.Duration
+	// State, when set, is told which computers need attention now, of how
+	// many: after a turn that sent a change, and every minute.
+	State func(needAttention []string, of int)
 	// File, when set, keeps the marks across runs of the spot.
 	File string
 	Now  func() time.Time
@@ -107,6 +111,27 @@ func (g *Gate) Len() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.marks)
+}
+
+// NeedAttention is the computers whose last report had a part not ready,
+// sorted, and how many computers the instance knows.
+func (g *Gate) NeedAttention() ([]string, int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for host, m := range g.marks {
+		if m.bad {
+			out = append(out, host)
+		}
+	}
+	sort.Strings(out)
+	return out, len(g.marks)
+}
+
+func (g *Gate) tellState() {
+	if g.opts.State != nil {
+		g.opts.State(g.NeedAttention())
+	}
 }
 
 func markText(v uint64) string { return strconv.FormatUint(v, 16) }
@@ -194,12 +219,17 @@ func (g *Gate) flushChanged() {
 	out := g.changed
 	g.changed = nil
 	g.mu.Unlock()
+	sent := false
 	for len(out) > 0 {
 		n := min(len(out), gateChangedPerFrame)
 		if g.opts.Send == nil || !g.opts.Send(&Payload{Changed: out[:n]}) {
 			break
 		}
 		out = out[n:]
+		sent = true
+	}
+	if sent {
+		g.tellState()
 	}
 	if len(out) == 0 {
 		return
@@ -304,6 +334,7 @@ func (g *Gate) Start(ctx context.Context) error {
 			g.flushChanged()
 		case <-minute.C:
 			g.save()
+			g.tellState()
 			g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
 				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "lastDecideError", g.lastDecideError.Load())
 		}

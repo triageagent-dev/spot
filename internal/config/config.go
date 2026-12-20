@@ -86,8 +86,10 @@ type Config struct {
 	// FleetClientCA is the base64 of the PEM of the laptops' certificate
 	// authority and FleetCertHeader the header the load balancer hands a
 	// laptop's certificate on in.
-	Fleet               bool
-	FleetEventsURL      string
+	Fleet          bool
+	FleetEventsURL string
+	// FleetGroup is the service these laptops are in the workspace's graph.
+	FleetGroup          string
 	FleetDecisionsURL   string
 	FleetDecisionsModel string
 	FleetClientCA       string
@@ -286,6 +288,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.SkillsJSON, "skills-json", "", "the skills as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --skills-file")
 	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini, or none for a spot with no model, whose wake runs --command")
 	fs.BoolVar(&c.Fleet, "fleet", false, "substrate, with --llm-provider=none: take the reports of laptops (OTLP) on the listen port, compare each with the state the core holds, ask the decision model about a change and send an event when a laptop needs attention or is well again")
+	fs.StringVar(&c.FleetGroup, "fleet-group", "laptops", "the service the laptops of this spot are in the workspace's graph: every event has it as its source and names the laptop, and the spot reports the group's state to the intake")
 	fs.StringVar(&c.FleetEventsURL, "fleet-events-url", "", "the event intake the laptop function posts to, with the source's path, for example https://events.example.com/events/laptops/ (required with --fleet). The egress puts the source's token on the request")
 	fs.StringVar(&c.FleetDecisionsURL, "fleet-decisions-url", "", "the decision model asked about a laptop's change of state (Gemini Decisions format); empty sends a change without a verdict")
 	fs.StringVar(&c.FleetDecisionsModel, "fleet-decisions-model", "", "the decision model's name; empty takes gemini-decision-1")

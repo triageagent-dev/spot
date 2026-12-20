@@ -623,8 +623,16 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 		m.Bearer = injected.Token
 		decide = m
 	}
-	events := &fleet.Events{URL: cfg.FleetEventsURL, Bearer: injected.Token, Client: &http.Client{Timeout: 20 * time.Second}}
+	events := &fleet.Events{URL: cfg.FleetEventsURL, Bearer: injected.Token, Client: &http.Client{Timeout: 20 * time.Second},
+		Group: cfg.FleetGroup, Reporter: cfg.Name}
 	gate := fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
+		State: func(needAttention []string, of int) {
+			c, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if err := events.State(c, needAttention, of); err != nil {
+				log.Warn("laptops: the group's state was not taken", "err", err)
+			}
+		},
 		Send: func(p *fleet.Payload) bool {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
