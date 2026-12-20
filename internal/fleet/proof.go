@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -30,7 +31,7 @@ const (
 	ProofHeader     = "x-laptop-proof"
 	// proofWindow is how far a report's time of signing may be from this
 	// server's clock.
-	proofWindow = 5 * time.Minute
+	proofWindow = 2 * time.Minute
 	proofDomain = "triage-laptop-report-v1"
 )
 
@@ -67,46 +68,84 @@ type proven struct {
 	// word for it is not believed.
 	Name string
 	At   int64
+	// Once names this one request: the laptop, the time of signing and the
+	// digest of what was signed. The same request is taken once.
+	Once [sha256.Size]byte
 }
 
-// checkProof verifies the certificate against the laptops' authority and
-// the workspace, and the signature against the certificate and the report.
-func checkProof(certs, proofs []string, body []byte, roots *x509.CertPool, workspace string, now time.Time) (proven, error) {
-	if len(certs) != 1 || len(proofs) != 1 {
-		return proven{}, errors.New("a laptop reports with its certificate and a signature of the report")
+// maxLaptopName bounds a laptop's name, as a host name is bounded.
+const maxLaptopName = 253
+
+// laptopName reports whether a certificate's name can be a laptop's: letters,
+// digits, dot, dash and underscore, so it is safe wherever it is shown or kept.
+func laptopName(name string) bool {
+	if name == "" || len(name) > maxLaptopName {
+		return false
+	}
+	for _, c := range name {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// checkCert verifies the certificate a request shows: one the core signed for
+// a device (device:<name>, a P-256 key) of this workspace, valid now. It
+// reads nothing of the request's body, so it runs before the body is
+// decompressed or decoded. An agent's or a spot's certificate of the same
+// authority is not a device's and is refused.
+func checkCert(certs []string, roots *x509.CertPool, workspace string, now time.Time) (*ecdsa.PublicKey, string, error) {
+	if len(certs) != 1 {
+		return nil, "", errors.New("a laptop reports with its certificate and a signature of the report")
 	}
 	v := strings.TrimSpace(certs[0])
 	if len(v) < 3 || v[0] != ':' || v[len(v)-1] != ':' {
-		return proven{}, errors.New("the certificate does not read")
+		return nil, "", errors.New("the certificate does not read")
 	}
 	der, err := base64.StdEncoding.DecodeString(v[1 : len(v)-1])
 	if err != nil {
-		return proven{}, errors.New("the certificate does not read")
+		return nil, "", errors.New("the certificate does not read")
 	}
 	leaf, err := x509.ParseCertificate(der)
 	if err != nil {
-		return proven{}, errors.New("the certificate does not read")
+		return nil, "", errors.New("the certificate does not read")
 	}
-	// The core signs a laptop's certificate as device:<name>.
-	name := strings.TrimPrefix(leaf.Subject.CommonName, "device:")
+	name, device := strings.CutPrefix(leaf.Subject.CommonName, "device:")
+	if !device || !laptopName(name) {
+		return nil, "", errors.New("the certificate is not a device's")
+	}
+	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return nil, "", fmt.Errorf("certificate %q does not hold a device's key", name)
+	}
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return proven{}, fmt.Errorf("certificate %q: %w", name, err)
+		return nil, "", fmt.Errorf("certificate %q: %w", name, err)
 	}
 	ours := false
 	for _, u := range leaf.URIs {
-		// A certificate the core signed names the workspace as
-		// triage:tenant/<id>; one of the earlier laptops' authority as a
-		// spiffe address ending in tenant/<id>.
-		if u.Scheme == "spiffe" && strings.Trim(u.Path, "/") == "tenant/"+workspace ||
-			u.Scheme == "triage" && u.Opaque == "tenant/"+workspace {
+		// The core names the workspace as triage:tenant/<id>.
+		if u.Scheme == "triage" && u.Opaque == "tenant/"+workspace {
 			ours = true
 		}
 	}
 	if !ours {
-		return proven{}, fmt.Errorf("certificate %q is not of this workspace", name)
+		return nil, "", fmt.Errorf("certificate %q is not of this workspace", name)
 	}
-	if name == "" {
-		return proven{}, errors.New("the certificate names no laptop")
+	return pub, name, nil
+}
+
+// checkProof verifies the certificate (checkCert) and the signature against
+// the certificate and the report.
+func checkProof(certs, proofs []string, body []byte, roots *x509.CertPool, workspace string, now time.Time) (proven, error) {
+	if len(certs) != 1 || len(proofs) != 1 {
+		return proven{}, errors.New("a laptop reports with its certificate and a signature of the report")
+	}
+	pub, name, err := checkCert(certs, roots, workspace, now)
+	if err != nil {
+		return proven{}, err
 	}
 	var at int64
 	var sig []byte
@@ -129,16 +168,11 @@ func checkProof(certs, proofs []string, body []byte, roots *x509.CertPool, works
 		return proven{}, fmt.Errorf("laptop %q signed its report at another time than now", name)
 	}
 	msg := proofBytes(at, sha256.Sum256(body))
-	ok := false
-	switch pub := leaf.PublicKey.(type) {
-	case *ecdsa.PublicKey:
-		sum := sha256.Sum256(msg)
-		ok = ecdsa.VerifyASN1(pub, sum[:], sig)
-	case ed25519.PublicKey:
-		ok = ed25519.Verify(pub, msg, sig)
-	}
-	if !ok {
+	sum := sha256.Sum256(msg)
+	if !ecdsa.VerifyASN1(pub, sum[:], sig) {
 		return proven{}, fmt.Errorf("the signature is not of laptop %q's key, or not of this report", name)
 	}
-	return proven{Name: name, At: at}, nil
+	// What was signed, with the name: a signature can be written in more than
+	// one way, so the request is known by its content and not by its signature.
+	return proven{Name: name, At: at, Once: sha256.Sum256(append([]byte(name+"\n"), msg...))}, nil
 }

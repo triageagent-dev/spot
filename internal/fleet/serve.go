@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,10 +50,21 @@ type Server struct {
 
 	Refused atomic.Int64
 	grpc    *grpc.Server
+	// revoked is the laptops whose certificates no longer count. Until the
+	// first list is set nothing is taken: a server that does not know who was
+	// revoked does not guess.
+	revoked atomic.Pointer[map[string]struct{}]
 
-	mu   sync.Mutex
-	last map[string]int64 // a laptop's name -> when it signed its newest report
+	mu    sync.Mutex
+	last  map[string]int64            // a laptop's name -> when it signed its newest request
+	seen  map[[sha256.Size]byte]int64 // a request taken -> when it was signed
+	swept time.Time
 }
+
+// maxSeen bounds the requests remembered inside the time a signature holds.
+// Past it nothing more is taken until some are forgotten: the server refuses
+// rather than take a request it could not tell from a repeat.
+const maxSeen = 1 << 20
 
 // ParseRoots reads the laptops' certificate authority from the base64 of
 // its PEM, as a spot's argument carries it.
@@ -65,6 +78,30 @@ func ParseRoots(b64 string) (*x509.CertPool, error) {
 		return nil, errors.New("the laptops' certificate authority holds no certificate")
 	}
 	return pool, nil
+}
+
+// SetRevoked replaces the list of revoked laptops; an empty list is a list.
+func (s *Server) SetRevoked(names []string) {
+	m := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		m[n] = struct{}{}
+	}
+	s.revoked.Store(&m)
+}
+
+// errNoList is said while the server has no list of revoked laptops yet.
+var errNoList = errors.New("the server does not know yet which laptops were revoked, send again")
+
+// allowed reports whether a laptop of a valid certificate may report now.
+func (s *Server) allowed(name string) error {
+	m := s.revoked.Load()
+	if m == nil {
+		return errNoList
+	}
+	if _, gone := (*m)[name]; gone {
+		return fmt.Errorf("laptop %q was revoked", name)
+	}
+	return nil
 }
 
 // senderKey is where a checked request carries the name of the laptop that
@@ -101,15 +138,49 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 		"/v1/logs": func(string, []byte) error { return nil },
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
+		isGRPC := r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc")
+		take, isPost := posts[r.URL.Path]
+		isPost = isPost && r.Method == http.MethodPost
+		if !isGRPC && !isPost {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Before a byte of the body is read, decompressed or decoded: the
+		// request shows a device's certificate of this workspace and carries a
+		// signature. Whether the signature holds is checked once the body is read.
+		_, name, err := checkCert(r.Header.Values(ProofCertHeader), s.Roots, s.Workspace, time.Now())
+		if err == nil && len(r.Header.Values(ProofHeader)) != 1 {
+			err = errors.New("a laptop reports with its certificate and a signature of the report")
+		}
+		if err == nil {
+			err = s.allowed(name)
+		}
+		if err != nil {
+			s.refuse(err)
+			if !isGRPC {
+				if errors.Is(err, errNoList) {
+					w.Header().Set("Retry-After", "30")
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
+					return
+				}
+				http.Error(w, err.Error(), http.StatusUnauthorized)
+				return
+			}
+			code, said := codes.Unauthenticated, "a laptop reports with its certificate and a signature of the report"
+			if errors.Is(err, errNoList) {
+				code, said = codes.Unavailable, err.Error()
+			}
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Set("Grpc-Status", strconv.Itoa(int(code)))
+			w.Header().Set("Grpc-Message", said)
+			return
+		}
+		if isGRPC {
 			s.grpc.ServeHTTP(w, r)
 			return
 		}
-		if take, ok := posts[r.URL.Path]; ok && r.Method == http.MethodPost {
-			s.signedPost(w, r, take)
-			return
-		}
-		next.ServeHTTP(w, r)
+		s.signedPost(w, r, take)
+		return
 	})
 }
 
@@ -161,22 +232,48 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(na
 	w.Header().Set("Content-Type", "application/x-protobuf")
 }
 
-// sender checks the certificate the load balancer handed on.
-// sender is who a report is from, once its certificate and its signature
-// held and it is not older than the laptop's last one.
+// sender is who a request is from, once its certificate and its signature
+// held, it is not older than the laptop's last one and it was not taken
+// before. Both tables hold only what was signed inside the time a signature
+// holds: an older request is refused by its time alone.
 func (s *Server) sender(certs, proofs []string, body []byte) (string, error) {
-	who, err := checkProof(certs, proofs, body, s.Roots, s.Workspace, time.Now())
+	now := time.Now()
+	who, err := checkProof(certs, proofs, body, s.Roots, s.Workspace, now)
 	if err != nil {
+		return "", err
+	}
+	if err := s.allowed(who.Name); err != nil {
 		return "", err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.last == nil {
-		s.last = map[string]int64{}
+		s.last, s.seen = map[string]int64{}, map[[sha256.Size]byte]int64{}
+	}
+	if now.Sub(s.swept) > proofWindow/2 || len(s.seen) >= maxSeen {
+		s.swept = now
+		gone := now.Add(-proofWindow).Unix() - 1
+		for k, at := range s.seen {
+			if at < gone {
+				delete(s.seen, k)
+			}
+		}
+		for k, at := range s.last {
+			if at < gone {
+				delete(s.last, k)
+			}
+		}
 	}
 	if who.At < s.last[who.Name] {
 		return "", fmt.Errorf("laptop %q sent a newer report already", who.Name)
 	}
+	if _, again := s.seen[who.Once]; again {
+		return "", fmt.Errorf("laptop %q sent this report already", who.Name)
+	}
+	if len(s.seen) >= maxSeen {
+		return "", errors.New("too many reports at once")
+	}
+	s.seen[who.Once] = who.At
 	s.last[who.Name] = who.At
 	return who.Name, nil
 }

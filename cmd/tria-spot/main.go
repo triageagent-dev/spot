@@ -640,6 +640,28 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 		}})
 	go func() { _ = gate.Start(ctx) }()
 	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin}
+	// The core says which laptops were revoked. Until it has said so once the
+	// server takes no report; after that a list that cannot be read keeps the
+	// last one.
+	go func() {
+		wait := 2 * time.Second
+		for {
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			names, err := events.Revoked(c)
+			cancel()
+			if err != nil {
+				log.Warn("laptops: the revoked laptops were not read", "err", err)
+			} else {
+				srv.SetRevoked(names)
+				wait = time.Minute
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+	}()
 	return gate, srv.Handler(next), nil
 }
 

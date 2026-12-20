@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -179,4 +180,41 @@ func (e *Events) send(ctx context.Context, to string, body []byte) error {
 		return fmt.Errorf("the intake answered %d: %s", resp.StatusCode, cut(strings.TrimSpace(string(raw)), 200))
 	}
 	return nil
+}
+
+// Revoked asks the intake which laptops of this workspace were revoked: their
+// certificates still read as valid until they run out, so the server refuses
+// them by name. The intake answers for the workspace the token is of.
+func (e *Events) Revoked(ctx context.Context) ([]string, error) {
+	u, err := url.Parse(e.URL)
+	if err != nil {
+		return nil, err
+	}
+	u.Path, u.RawQuery = "/events/devices/revoked", ""
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if e.Bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+e.Bearer)
+	}
+	resp, err := e.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the revoked laptops were not given: %d", resp.StatusCode)
+	}
+	var out struct {
+		Revoked []string `json:"revoked"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Revoked == nil {
+		return nil, errors.New("the revoked laptops do not read")
+	}
+	return out.Revoked, nil
 }

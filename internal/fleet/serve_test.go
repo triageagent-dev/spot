@@ -41,9 +41,9 @@ func laptopCert(t *testing.T, workspace string) (*x509.CertPool, []byte, *ecdsa.
 	}
 	ca, _ := x509.ParseCertificate(caDER)
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	leafT := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "lap-1"}, NotBefore: time.Now().Add(-time.Hour),
+	leafT := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "device:lap-1"}, NotBefore: time.Now().Add(-time.Hour),
 		NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		URIs: []*url.URL{{Scheme: "spiffe", Host: "triage", Path: "/tenant/" + workspace}}}
+		URIs: []*url.URL{{Scheme: "triage", Opaque: "tenant/" + workspace}}}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafT, ca, &key.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +62,7 @@ func TestServer_TakesALaptopsReportOverGRPC(t *testing.T) {
 	var told []State
 	gate := NewGate(GateOptions{Send: func(p *Payload) bool { told = append(told, p.Changed...); return true }})
 	srv := &Server{Gate: gate, Workspace: "ws-1", Roots: roots}
+	srv.SetRevoked(nil)
 	other := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	hs := &http.Server{Handler: srv.Handler(other), Protocols: new(http.Protocols)}
 	hs.Protocols.SetHTTP1(true)
@@ -121,6 +122,10 @@ func TestServer_TakesALaptopsReportOverGRPC(t *testing.T) {
 	}
 	if _, err := client.Export(with(leaf, key, body, now), req); err != nil {
 		t.Fatalf("the laptop's report was refused: %v", err)
+	}
+	// The same request again is a repeat, whoever sends it.
+	if _, err := client.Export(with(leaf, key, body, now), req); err == nil {
+		t.Fatal("the same report was taken twice")
 	}
 	if _, err := client.Export(with(leaf, key, body, now.Add(-time.Minute)), req); err == nil {
 		t.Fatal("a report older than the laptop's last one was taken")

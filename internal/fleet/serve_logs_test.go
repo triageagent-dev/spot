@@ -22,6 +22,7 @@ import (
 func TestServer_TakesALaptopsWarningsOnlySigned(t *testing.T) {
 	roots, leaf, key := laptopCert(t, "ws-1")
 	srv := &Server{Gate: NewGate(GateOptions{Send: func(*Payload) bool { return true }}), Workspace: "ws-1", Roots: roots}
+	srv.SetRevoked(nil)
 	hs := &http.Server{Handler: srv.Handler(http.NotFoundHandler()), Protocols: new(http.Protocols)}
 	hs.Protocols.SetHTTP1(true)
 	hs.Protocols.SetUnencryptedHTTP2(true)
@@ -94,5 +95,16 @@ func TestServer_TakesALaptopsWarningsOnlySigned(t *testing.T) {
 	}
 	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof), req); err != nil {
 		t.Fatalf("signed warnings were refused: %v", err)
+	}
+	// A revoked laptop is refused though its certificate still reads as valid.
+	srv.SetRevoked([]string{"lap-1"})
+	_, proof2, _ := Prove(leaf, key, body, time.Now().Add(time.Second))
+	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof2), req); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("a revoked laptop: %v, want Unauthenticated", err)
+	}
+	// A server that was never told who is revoked takes nothing.
+	fresh := &Server{Workspace: "ws-1", Roots: roots}
+	if _, err := fresh.sender([]string{cert}, []string{proof2}, body); err == nil {
+		t.Fatal("a server with no list of revoked laptops took a report")
 	}
 }
