@@ -87,13 +87,18 @@ func checkProof(certs, proofs []string, body []byte, roots *x509.CertPool, works
 	if err != nil {
 		return proven{}, errors.New("the certificate does not read")
 	}
-	name := leaf.Subject.CommonName
+	// The core signs a laptop's certificate as device:<name>.
+	name := strings.TrimPrefix(leaf.Subject.CommonName, "device:")
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return proven{}, fmt.Errorf("certificate %q: %w", name, err)
 	}
 	ours := false
 	for _, u := range leaf.URIs {
-		if u.Scheme == "spiffe" && strings.Trim(u.Path, "/") == "tenant/"+workspace {
+		// A certificate the core signed names the workspace as
+		// triage:tenant/<id>; one of the earlier laptops' authority as a
+		// spiffe address ending in tenant/<id>.
+		if u.Scheme == "spiffe" && strings.Trim(u.Path, "/") == "tenant/"+workspace ||
+			u.Scheme == "triage" && u.Opaque == "tenant/"+workspace {
 			ours = true
 		}
 	}
