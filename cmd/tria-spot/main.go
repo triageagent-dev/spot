@@ -639,7 +639,7 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			return events.Send(c, p)
 		}})
 	go func() { _ = gate.Start(ctx) }()
-	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Header: cfg.FleetCertHeader, Roots: roots, Log: log, OnRequest: l.Begin}
+	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin}
 	return gate, srv.Handler(next), nil
 }
 

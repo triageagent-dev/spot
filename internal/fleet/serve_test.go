@@ -7,7 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
+	"google.golang.org/protobuf/proto"
 	"math/big"
 	"net"
 	"net/http"
@@ -29,8 +29,8 @@ func kv(k, v string) *commonpb.KeyValue {
 }
 
 // laptopCert makes a certificate authority and a laptop's certificate for
-// workspace, and returns the pool and the header a load balancer would set.
-func laptopCert(t *testing.T, workspace string) (*x509.CertPool, string) {
+// workspace, and returns the pool, the certificate and the laptop's key.
+func laptopCert(t *testing.T, workspace string) (*x509.CertPool, []byte, *ecdsa.PrivateKey) {
 	t.Helper()
 	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	caT := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "laptops"}, NotBefore: time.Now().Add(-time.Hour),
@@ -50,18 +50,18 @@ func laptopCert(t *testing.T, workspace string) (*x509.CertPool, string) {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	return pool, ":" + base64.StdEncoding.EncodeToString(leafDER) + ":"
+	return pool, leafDER, key
 }
 
 // A laptop's report is a gRPC call that arrives over HTTP/2 without TLS on
 // the port the core's requests come to. It is taken when the certificate the
 // load balancer handed on is of this workspace, and refused otherwise.
 func TestServer_TakesALaptopsReportOverGRPC(t *testing.T) {
-	roots, header := laptopCert(t, "ws-1")
-	_, foreign := laptopCert(t, "ws-1") // another authority
+	roots, leaf, key := laptopCert(t, "ws-1")
+	_, foreignLeaf, foreignKey := laptopCert(t, "ws-1") // another authority
 	var told []State
 	gate := NewGate(GateOptions{Send: func(p *Payload) bool { told = append(told, p.Changed...); return true }})
-	srv := &Server{Gate: gate, Workspace: "ws-1", Header: "x-client-cert-leaf", Roots: roots}
+	srv := &Server{Gate: gate, Workspace: "ws-1", Roots: roots}
 	other := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	hs := &http.Server{Handler: srv.Handler(other), Protocols: new(http.Protocols)}
 	hs.Protocols.SetHTTP1(true)
@@ -79,7 +79,7 @@ func TestServer_TakesALaptopsReportOverGRPC(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	req := &collectormetrics.ExportMetricsServiceRequest{ResourceMetrics: []*metricspb.ResourceMetrics{{
-		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{kv("host.name", "lap-1"), kv("k8s.namespace.name", "lap-1")}},
+		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{kv("host.name", "another-laptops-name"), kv("k8s.namespace.name", "lap-1")}},
 		ScopeMetrics: []*metricspb.ScopeMetrics{{Metrics: []*metricspb.Metric{{Name: MetricPart, Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{
 			DataPoints: []*metricspb.NumberDataPoint{{Attributes: []*commonpb.KeyValue{kv("part", "disk0"), kv("kind", "volume"), kv("report", "1766000000")},
 				Value: &metricspb.NumberDataPoint_AsInt{AsInt: 1}}}}}}}}},
@@ -87,16 +87,46 @@ func TestServer_TakesALaptopsReportOverGRPC(t *testing.T) {
 	client := collectormetrics.NewMetricsServiceClient(conn)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(leaf []byte, key *ecdsa.PrivateKey, body []byte, at time.Time) context.Context {
+		cert, proof, err := Prove(leaf, key, body, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof)
+	}
+	now := time.Now()
 	if _, err := client.Export(ctx, req); err == nil {
 		t.Fatal("a report with no certificate was taken")
 	}
-	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, "x-client-cert-leaf", foreign), req); err == nil {
+	// The certificate is public: showing it, in any header, proves nothing.
+	cert, _, _ := Prove(leaf, key, body, now)
+	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, "x-client-cert-leaf", cert), req); err == nil {
+		t.Fatal("a report with the laptop's certificate and no signature was taken")
+	}
+	if _, err := client.Export(with(leaf, foreignKey, body, now), req); err == nil {
+		t.Fatal("a report signed with another key was taken")
+	}
+	if _, err := client.Export(with(foreignLeaf, foreignKey, body, now), req); err == nil {
 		t.Fatal("a report with another authority's certificate was taken")
 	}
-	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, "x-client-cert-leaf", header), req); err != nil {
+	if _, err := client.Export(with(leaf, key, []byte("another report"), now), req); err == nil {
+		t.Fatal("a signature of another report was taken")
+	}
+	if _, err := client.Export(with(leaf, key, body, now.Add(-time.Hour)), req); err == nil {
+		t.Fatal("a report signed an hour ago was taken")
+	}
+	if _, err := client.Export(with(leaf, key, body, now), req); err != nil {
 		t.Fatalf("the laptop's report was refused: %v", err)
 	}
+	if _, err := client.Export(with(leaf, key, body, now.Add(-time.Minute)), req); err == nil {
+		t.Fatal("a report older than the laptop's last one was taken")
+	}
 	gate.flushChanged()
+	// The laptop is named by its certificate, whatever its report says.
 	if len(told) != 1 || told[0].Host != "lap-1" || len(told[0].Parts) != 1 {
 		t.Fatalf("the core was told %+v, want lap-1 whole", told)
 	}

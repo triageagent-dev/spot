@@ -84,8 +84,7 @@ type Config struct {
 	// FleetEventsURL is the event intake its events go to, FleetDecisionsURL and
 	// FleetDecisionsModel are the decision model asked about a change,
 	// FleetClientCA is the base64 of the PEM of the laptops' certificate
-	// authority and FleetCertHeader the header the load balancer hands a
-	// laptop's certificate on in.
+	// authority.
 	Fleet          bool
 	FleetEventsURL string
 	// FleetGroup is the service these laptops are in the workspace's graph.
@@ -93,7 +92,6 @@ type Config struct {
 	FleetDecisionsURL   string
 	FleetDecisionsModel string
 	FleetClientCA       string
-	FleetCertHeader     string
 	AnthropicKeyFile    string
 	GeminiKeyFile       string
 	IdentityTokenFile   string
@@ -293,7 +291,6 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.FleetDecisionsURL, "fleet-decisions-url", "", "the decision model asked about a laptop's change of state (Gemini Decisions format); empty sends a change without a verdict")
 	fs.StringVar(&c.FleetDecisionsModel, "fleet-decisions-model", "", "the decision model's name; empty takes gemini-decision-1")
 	fs.StringVar(&c.FleetClientCA, "fleet-client-ca", "", "the base64 of the PEM of the laptops' certificate authority (required with --fleet)")
-	fs.StringVar(&c.FleetCertHeader, "fleet-cert-header", "x-client-cert-leaf", "the header the load balancer hands a laptop's certificate on in")
 	fs.StringVar(&c.Command, "command", "", "the program a spot with no model runs on a wake, and its arguments, separated by spaces (required with --llm-provider=none, rejected otherwise)")
 	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
 	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected, gateway: the API's URL when it is not https://api.anthropic.com (an in-cluster proxy, the gateway); required with --llm-auth=gateway")
