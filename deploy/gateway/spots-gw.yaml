@@ -573,9 +573,19 @@ metadata:
   name: core-events
   namespace: <spots-namespace>
 spec:
+  policies:
+    tls:
+      caCertificateRefs:
+      - kind: ConfigMap
+        name: <core-tls-ca-configmap>
+      certificateSource: Inline
+      mtlsCertificateRef:
+      - name: <core-tls-caller-secret>
   static:
-    host: <core-events-service>.<core-namespace>.svc.cluster.local
-    port: 8086
+    # The intake's TLS port is a port of the API's Service, which the core's
+    # certificate is named for. Never the plain port.
+    host: <core-api-service>.<core-namespace>.svc.cluster.local
+    port: 8446
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
