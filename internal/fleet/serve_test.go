@@ -71,13 +71,13 @@ func TestServer_TakesALaptopsReportOverGRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { _ = hs.Serve(ln) }()
-	defer hs.Close()
+	defer func() { _ = hs.Close() }()
 
 	conn, err := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	req := &collectormetrics.ExportMetricsServiceRequest{ResourceMetrics: []*metricspb.ResourceMetrics{{
 		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{kv("host.name", "lap-1"), kv("k8s.namespace.name", "lap-1")}},
 		ScopeMetrics: []*metricspb.ScopeMetrics{{Metrics: []*metricspb.Metric{{Name: MetricPart, Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{

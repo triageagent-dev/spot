@@ -114,6 +114,9 @@ func (c Config) Card() *a2a.AgentCard {
 		}
 		desc = "A spot of workspace " + c.Tenant + ": " + strings.Join(names, "; ") + "."
 	}
+	if desc == "" && c.Fleet {
+		desc = "Takes the reports of the laptops of workspace " + c.Tenant + ": compares each with the state the core holds, asks the decision model about a change and tells the core. It has no model of its own."
+	}
 	if desc == "" && c.LLMProvider == ProviderNone {
 		desc = "A spot of workspace " + c.Tenant + " with no model: a wake runs " + c.Command + "."
 	}

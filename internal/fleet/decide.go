@@ -114,7 +114,7 @@ func (d *DecisionModel) Decide(ctx context.Context, prev *Report, cur Report) (V
 	if err != nil {
 		return Verdict{}, errors.New("the decision model does not answer")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return Verdict{}, fmt.Errorf("the decision model answered %d: %s", resp.StatusCode, cut(strings.TrimSpace(string(raw)), 200))

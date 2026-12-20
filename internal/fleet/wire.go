@@ -16,7 +16,6 @@ import (
 
 // What a check-in is made of.
 const (
-	scopeName = "triage.computer"
 	// MetricPart has one point per part of the computer: 1 when it is ready.
 	MetricPart = "triage.computer.part"
 

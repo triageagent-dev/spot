@@ -115,7 +115,7 @@ func (g *Gate) spread(host string, now time.Time) int64 {
 func state(r Report, m uint64, v *Verdict) State {
 	c := State{Host: r.Host, Description: r.Description, Build: r.Build, At: r.At, Mark: markText(m), Verdict: v}
 	for _, p := range r.Parts {
-		c.Parts = append(c.Parts, StatePart{Name: p.Name, Kind: p.Kind, Ready: p.Ready, Note: p.Note})
+		c.Parts = append(c.Parts, StatePart(p))
 	}
 	return c
 }
