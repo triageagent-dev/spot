@@ -67,24 +67,98 @@ func ParseRoots(b64 string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// Handler serves a laptop's report and hands every other request to next.
+// senderKey is where a checked request carries the name of the laptop that
+// signed it.
+type senderKey struct{}
+
+// signedBy is the laptop a request was signed by: empty for a request that did
+// not pass the check, which no handler is ever given.
+func signedBy(ctx context.Context) string {
+	name, _ := ctx.Value(senderKey{}).(string)
+	return name
+}
+
+// Handler serves what laptops send and hands every other request to next.
+//
+// The signature is checked in one place for each protocol, before any
+// handler: signedCall for every gRPC method the server has or is later
+// given, signedPost for every plain POST in the table below. A handler takes
+// the laptop's name from that check and has no other way to be reached, so a
+// new one cannot be added open.
 func (s *Server) Handler(next http.Handler) http.Handler {
-	s.grpc = grpc.NewServer(grpc.MaxRecvMsgSize(maxReport))
+	unsigned := status.Error(codes.Unauthenticated, "a laptop reports with its certificate and a signature of the report")
+	s.grpc = grpc.NewServer(grpc.MaxRecvMsgSize(maxReport),
+		grpc.UnaryInterceptor(s.signedCall),
+		// A signature is of one whole request: a stream has none and is refused,
+		// and so is a call of a method the server does not have.
+		grpc.StreamInterceptor(func(any, grpc.ServerStream, *grpc.StreamServerInfo, grpc.StreamHandler) error { return unsigned }),
+		grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error { return unsigned }))
 	collectormetrics.RegisterMetricsServiceServer(s.grpc, s)
-	collectorlogs.RegisterLogsServiceServer(s.grpc, logs{s: s})
+	collectorlogs.RegisterLogsServiceServer(s.grpc, logs{})
+	posts := map[string]func(name string, raw []byte) error{
+		"/v1/metrics": s.takeRaw,
+		// A laptop's own warnings are not kept: the state of its parts already says what they say.
+		"/v1/logs": func(string, []byte) error { return nil },
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc"):
+		if r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
 			s.grpc.ServeHTTP(w, r)
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/metrics":
-			s.serveHTTP(w, r)
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/logs":
-			// A laptop's own warnings are not kept: nothing is read.
-			w.Header().Set("Content-Type", "application/x-protobuf")
-		default:
-			next.ServeHTTP(w, r)
+			return
 		}
+		if take, ok := posts[r.URL.Path]; ok && r.Method == http.MethodPost {
+			s.signedPost(w, r, take)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
+}
+
+// signedCall stands before every gRPC method: the request's certificate and
+// signature hold, or the method is not called.
+func (s *Server) signedCall(ctx context.Context, req any, _ *grpc.UnaryServerInfo, call grpc.UnaryHandler) (any, error) {
+	if s.OnRequest != nil {
+		s.OnRequest()
+	}
+	msg, ok := req.(proto.Message)
+	if !ok {
+		return nil, status.Error(codes.InvalidArgument, "the request does not read")
+	}
+	// Over gRPC the signature is of the request in its deterministic form.
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "the request does not read")
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	name, err := s.sender(md.Get(ProofCertHeader), md.Get(ProofHeader), body)
+	if err != nil {
+		s.refuse(err)
+		return nil, status.Error(codes.Unauthenticated, err.Error())
+	}
+	return call(context.WithValue(ctx, senderKey{}, name), req)
+}
+
+// signedPost stands before every plain POST a laptop may send: the body's
+// certificate and signature hold, or take is not called.
+func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(name string, raw []byte) error) {
+	if s.OnRequest != nil {
+		s.OnRequest()
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxReport+1))
+	if err != nil || len(raw) > maxReport {
+		http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	name, err := s.sender(r.Header.Values(ProofCertHeader), r.Header.Values(ProofHeader), raw)
+	if err != nil {
+		s.refuse(err)
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
+	if err := take(name, raw); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-protobuf")
 }
 
 // sender checks the certificate the load balancer handed on.
@@ -124,67 +198,35 @@ func (s *Server) refuse(err error) {
 	}
 }
 
-// Export is the gRPC call of a laptop's report.
+// Export is the gRPC call of a laptop's report, reached through signedCall.
 func (s *Server) Export(ctx context.Context, req *collectormetrics.ExportMetricsServiceRequest) (*collectormetrics.ExportMetricsServiceResponse, error) {
-	if s.OnRequest != nil {
-		s.OnRequest()
-	}
-	md, _ := metadata.FromIncomingContext(ctx)
-	// Over gRPC the signature is of the request in its deterministic form.
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "the report does not read")
-	}
-	name, err := s.sender(md.Get(ProofCertHeader), md.Get(ProofHeader), body)
-	if err != nil {
-		s.refuse(err)
-		return nil, status.Error(codes.Unauthenticated, err.Error())
+	name := signedBy(ctx)
+	if name == "" {
+		return nil, status.Error(codes.Unauthenticated, "the report was not checked")
 	}
 	s.take(name, req.GetResourceMetrics())
 	return &collectormetrics.ExportMetricsServiceResponse{}, nil
 }
 
-func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	if s.OnRequest != nil {
-		s.OnRequest()
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxReport+1))
-	if err != nil || len(raw) > maxReport {
-		http.Error(w, "the report is too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-	name, err := s.sender(r.Header.Values(ProofCertHeader), r.Header.Values(ProofHeader), raw)
-	if err != nil {
-		s.refuse(err)
-		http.Error(w, err.Error(), http.StatusUnauthorized)
-		return
-	}
+// takeRaw is a laptop's report sent as a plain POST, reached through signedPost.
+func (s *Server) takeRaw(name string, raw []byte) error {
 	var req collectormetrics.ExportMetricsServiceRequest
 	if err := proto.Unmarshal(raw, &req); err != nil {
-		http.Error(w, "the report is not an OTLP export", http.StatusBadRequest)
-		return
+		return errors.New("the report is not an OTLP export")
 	}
 	s.take(name, req.GetResourceMetrics())
-	w.Header().Set("Content-Type", "application/x-protobuf")
+	return nil
 }
 
-// logs answers a laptop's own warnings. The state of its parts already says
-// what they say, so they are taken and not kept. They are signed like a report
-// and refused like one: nothing reaches this server without a laptop's key.
+// logs answers a laptop's own warnings, reached through signedCall. The state
+// of its parts already says what they say, so they are taken and not kept.
 type logs struct {
 	collectorlogs.UnimplementedLogsServiceServer
-	s *Server
 }
 
-func (l logs) Export(ctx context.Context, req *collectorlogs.ExportLogsServiceRequest) (*collectorlogs.ExportLogsServiceResponse, error) {
-	md, _ := metadata.FromIncomingContext(ctx)
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "the warnings do not read")
-	}
-	if _, err := l.s.sender(md.Get(ProofCertHeader), md.Get(ProofHeader), body); err != nil {
-		l.s.refuse(err)
-		return nil, status.Error(codes.Unauthenticated, err.Error())
+func (logs) Export(ctx context.Context, _ *collectorlogs.ExportLogsServiceRequest) (*collectorlogs.ExportLogsServiceResponse, error) {
+	if signedBy(ctx) == "" {
+		return nil, status.Error(codes.Unauthenticated, "the warnings were not checked")
 	}
 	return &collectorlogs.ExportLogsServiceResponse{}, nil
 }

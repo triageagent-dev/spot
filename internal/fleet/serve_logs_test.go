@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // A laptop's warnings are signed like its report: the server takes none
@@ -38,6 +39,43 @@ func TestServer_TakesALaptopsWarningsOnlySigned(t *testing.T) {
 	client := collectorlogs.NewLogsServiceClient(conn)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	// Every path of the server but the two it hands on is refused unsigned.
+	for _, path := range []string{"/v1/logs", "/v1/metrics"} {
+		resp, err := http.Post("http://"+ln.Addr().String()+path, "application/x-protobuf", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("an unsigned POST %s: %d, want 401", path, resp.StatusCode)
+		}
+	}
+
+	// Every gRPC method the server has, whatever is registered on it later, is
+	// refused unsigned; so is a method it does not have, and a stream.
+	methods := []string{"/no.such.Service/Call"}
+	for svc, info := range srv.grpc.GetServiceInfo() {
+		for _, m := range info.Methods {
+			methods = append(methods, "/"+svc+"/"+m.Name)
+		}
+	}
+	if len(methods) < 3 {
+		t.Fatalf("the server's methods were not listed: %v", methods)
+	}
+	for _, m := range methods {
+		if err := conn.Invoke(ctx, m, &emptypb.Empty{}, &emptypb.Empty{}); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("an unsigned call of %s: %v, want Unauthenticated", m, err)
+		}
+	}
+	st, err := conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, "/no.such.Service/Stream")
+	if err == nil {
+		_ = st.CloseSend()
+		err = st.RecvMsg(&emptypb.Empty{})
+	}
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("an unsigned stream: %v, want Unauthenticated", err)
+	}
 
 	req := &collectorlogs.ExportLogsServiceRequest{}
 	if _, err := client.Export(ctx, req); status.Code(err) != codes.Unauthenticated {
