@@ -2,8 +2,8 @@ package fleet
 
 import (
 	"context"
-	"hash/fnv"
-	"sort"
+	"encoding/json"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -17,8 +17,9 @@ const (
 	// the core the computers that changed and the ones it only heard from.
 	gateChangedEvery = 2 * time.Second
 	gateHeardEvery   = time.Minute
-	// gateChangedPerFrame bounds the whole computers of one frame.
-	gateChangedPerFrame = 200
+	// gateChangedPerFrame is one: a computer whose event the intake did not
+	// take is offered again alone, and none is sent twice.
+	gateChangedPerFrame = 1
 	// gatePending bounds what waits for the core while it is away. A
 	// computer past it is forgotten here, so its next report is told whole.
 	gatePending = 20000
@@ -29,9 +30,6 @@ const (
 	// many may wait; one past it goes to the core without a verdict.
 	gateDeciders = 8
 	gateQueue    = 2000
-	// gateSyncTurns is how many turns of gateChangedEvery pass between two
-	// questions to the core for what the other spots told it.
-	gateSyncTurns = 5
 )
 
 // Decider judges a computer's change of state: prev is nil at first sight.
@@ -47,14 +45,17 @@ type GateOptions struct {
 	Decide Decider
 	// Whole is how often an unchanged computer is told whole.
 	Whole time.Duration
-	Now   func() time.Time
-	Log   *slog.Logger
+	// File, when set, keeps the marks across runs of the spot.
+	File string
+	Now  func() time.Time
+	Log  *slog.Logger
 }
 
 // mark is all an instance keeps of a computer.
 type mark struct {
 	state uint64 // Report.Mark of the last report told whole
 	whole int64  // when it was last told whole, unix seconds
+	bad   bool   // a part was not ready in it
 }
 
 // Gate is what an instance of a gateway of many computers does with a
@@ -69,8 +70,8 @@ type Gate struct {
 	mu      sync.Mutex
 	marks   map[string]mark
 	changed []State
-	heard   map[string]Heard
 	judge   chan judged
+	dirty   bool // the marks changed since they were last written to File
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
@@ -79,9 +80,10 @@ type Gate struct {
 }
 
 type judged struct {
-	prev *Report
-	cur  Report
-	mark uint64
+	prev   *Report
+	cur    Report
+	mark   uint64
+	wasBad bool
 }
 
 // NewGate returns a Gate; Start runs it.
@@ -92,7 +94,12 @@ func NewGate(o GateOptions) *Gate {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Gate{opts: o, marks: map[string]mark{}, heard: map[string]Heard{}, judge: make(chan judged, gateQueue)}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	g := &Gate{opts: o, marks: map[string]mark{}, judge: make(chan judged, gateQueue)}
+	g.load()
+	return g
 }
 
 // Len is how many computers the instance knows.
@@ -104,16 +111,8 @@ func (g *Gate) Len() int {
 
 func markText(v uint64) string { return strconv.FormatUint(v, 16) }
 
-// spread is a moment within the last Whole that is the computer's own, so
-// the whole tellings of a fleet do not come at once.
-func (g *Gate) spread(host string, now time.Time) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(host))
-	return now.Unix() - int64(h.Sum32())%int64(g.opts.Whole/time.Second)
-}
-
-func state(r Report, m uint64, v *Verdict) State {
-	c := State{Host: r.Host, Description: r.Description, Build: r.Build, At: r.At, Mark: markText(m), Verdict: v}
+func state(r Report, m uint64, v *Verdict, wasBad bool) State {
+	c := State{Host: r.Host, Description: r.Description, Build: r.Build, At: r.At, Mark: markText(m), Verdict: v, Recovered: wasBad && healthy(r)}
 	for _, p := range r.Parts {
 		c.Parts = append(c.Parts, StatePart(p))
 	}
@@ -143,18 +142,17 @@ func (g *Gate) Observe(r Report) {
 	g.mu.Lock()
 	old, known := g.marks[r.Host]
 	if known && old.state == m && now.Unix()-old.whole < int64(g.opts.Whole/time.Second) {
-		g.heard[r.Host] = Heard{Host: r.Host, At: r.At.Unix(), Mark: markText(m)}
 		g.mu.Unlock()
 		return
 	}
-	g.marks[r.Host] = mark{state: m, whole: now.Unix()}
-	delete(g.heard, r.Host)
-	// A verdict is asked when the state changed, or at first sight of a
-	// computer with a part that is not ready. A computer told whole only for
-	// its readings is not judged again.
-	ask := g.opts.Decide != nil && ((known && old.state != m) || (!known && !healthy(r)))
+	wasBad := known && old.bad
+	g.marks[r.Host] = mark{state: m, whole: now.Unix(), bad: !healthy(r)}
+	g.dirty = true
+	// A verdict is asked when a part is not ready and that state is new. A
+	// computer whose parts are all ready again needs no judging.
+	ask := g.opts.Decide != nil && !healthy(r) && (!known || old.state != m)
 	if !ask {
-		g.changed = append(g.changed, state(r, m, nil))
+		g.changed = append(g.changed, state(r, m, nil, wasBad))
 		g.mu.Unlock()
 		g.Changes.Add(1)
 		return
@@ -162,38 +160,12 @@ func (g *Gate) Observe(r Report) {
 	g.mu.Unlock()
 	g.Changes.Add(1)
 	select {
-	case g.judge <- judged{cur: r, mark: m}:
+	case g.judge <- judged{cur: r, mark: m, wasBad: wasBad}:
 	default:
 		g.Unjudged.Add(1)
 		g.mu.Lock()
-		g.changed = append(g.changed, state(r, m, nil))
+		g.changed = append(g.changed, state(r, m, nil, wasBad))
 		g.mu.Unlock()
-	}
-}
-
-// FromCore takes the states the core holds: all of them at the hello (last
-// marks the end), and afterwards each one another instance told. An empty
-// mark means the core holds nothing of the computer.
-func (g *Gate) FromCore(computers []State) {
-	now := g.opts.Now()
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for _, c := range computers {
-		if c.Host == "" {
-			continue
-		}
-		v, err := strconv.ParseUint(c.Mark, 16, 64)
-		if c.Mark == "" || err != nil {
-			delete(g.marks, c.Host)
-			continue
-		}
-		old, known := g.marks[c.Host]
-		switch {
-		case !known:
-			g.marks[c.Host] = mark{state: v, whole: g.spread(c.Host, now)}
-		case old.state != v:
-			g.marks[c.Host] = mark{state: v, whole: now.Unix()}
-		}
 	}
 }
 
@@ -211,7 +183,7 @@ func (g *Gate) decide(ctx context.Context, j judged) {
 		verdict = &v
 	}
 	g.mu.Lock()
-	g.changed = append(g.changed, state(j.cur, j.mark, verdict))
+	g.changed = append(g.changed, state(j.cur, j.mark, verdict, j.wasBad))
 	g.mu.Unlock()
 }
 
@@ -243,23 +215,61 @@ func (g *Gate) flushChanged() {
 	g.mu.Unlock()
 }
 
-// flushHeard tells the core which computers reported unchanged.
-func (g *Gate) flushHeard() {
+// save writes the marks to File when they changed, so a spot that was
+// suspended does not take every laptop for a new one when it runs again.
+func (g *Gate) save() {
+	if g.opts.File == "" {
+		return
+	}
 	g.mu.Lock()
-	heard := make([]Heard, 0, len(g.heard))
-	for _, h := range g.heard {
-		heard = append(heard, h)
+	if !g.dirty {
+		g.mu.Unlock()
+		return
 	}
-	g.heard = map[string]Heard{}
+	out := make(map[string]savedMark, len(g.marks))
+	for h, m := range g.marks {
+		out[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad}
+	}
+	g.dirty = false
 	g.mu.Unlock()
-	sort.Slice(heard, func(i, j int) bool { return heard[i].Host < heard[j].Host })
-	for len(heard) > 0 {
-		n := min(len(heard), HeardPerFrame)
-		if g.opts.Send == nil || !g.opts.Send(&Payload{Heard: heard[:n]}) {
-			return // the next minute tells who reports then
+	raw, err := json.Marshal(out)
+	if err == nil {
+		tmp := g.opts.File + ".tmp"
+		if err = os.WriteFile(tmp, raw, 0o600); err == nil {
+			err = os.Rename(tmp, g.opts.File)
 		}
-		heard = heard[n:]
 	}
+	if err != nil {
+		g.opts.Log.Warn("laptops: the marks were not written", "err", err)
+		g.mu.Lock()
+		g.dirty = true
+		g.mu.Unlock()
+	}
+}
+
+// load reads the marks an earlier run wrote.
+func (g *Gate) load() {
+	if g.opts.File == "" {
+		return
+	}
+	raw, err := os.ReadFile(g.opts.File)
+	if err != nil {
+		return
+	}
+	var in map[string]savedMark
+	if json.Unmarshal(raw, &in) != nil {
+		return
+	}
+	for h, m := range in {
+		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad}
+	}
+}
+
+// savedMark is a mark as File holds it.
+type savedMark struct {
+	State uint64 `json:"s"`
+	Whole int64  `json:"w"`
+	Bad   bool   `json:"b,omitempty"`
 }
 
 // Start runs the gate until ctx ends.
@@ -281,23 +291,19 @@ func (g *Gate) Start(ctx context.Context) error {
 			}()
 		}
 	}
-	n := 0
-	changed, heard := time.NewTicker(gateChangedEvery), time.NewTicker(gateHeardEvery)
+	changed, minute := time.NewTicker(gateChangedEvery), time.NewTicker(gateHeardEvery)
 	defer changed.Stop()
-	defer heard.Stop()
+	defer minute.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
+			g.save()
 			return nil
 		case <-changed.C:
 			g.flushChanged()
-			if n++; n%gateSyncTurns == 0 && g.opts.Send != nil {
-				// Nothing to tell: the answer still carries what the others told.
-				g.opts.Send(&Payload{})
-			}
-		case <-heard.C:
-			g.flushHeard()
+		case <-minute.C:
+			g.save()
 			g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
 				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "lastDecideError", g.lastDecideError.Load())
 		}

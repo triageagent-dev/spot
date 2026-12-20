@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -305,7 +305,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	}
 
 	if gate != nil {
-		log.Info("no model: the spot takes the reports of laptops", "source", cfg.FleetSource)
+		log.Info("no model: the spot takes the reports of laptops", "events", cfg.FleetEventsURL)
 		sup = supervisor.New(cfg, led, core, laptopsTurn{gate}, log)
 	} else if cfg.LLMProvider == config.ProviderNone {
 		turner, err := command.New(cfg.Command, log)
@@ -606,9 +606,9 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 	return triggers.NewCert(cfg.CoreAPIURL, cert, log)
 }
 
-// laptops starts the laptop function on the spot's link: the reports of
-// laptops come to the port the core's requests come to, and what changed
-// goes to the core over the link. It returns the gate and the handler that
+// laptops starts the laptop function: the reports of laptops come to the port
+// the core's requests come to, and a laptop that needs attention or is well
+// again becomes an event at the event intake. It returns the gate and the handler that
 // takes the reports before next.
 func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http.Handler, log *slog.Logger) (*fleet.Gate, http.Handler, error) {
 	roots, err := fleet.ParseRoots(cfg.FleetClientCA)
@@ -623,23 +623,13 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 		m.Bearer = injected.Token
 		decide = m
 	}
-	var gate *fleet.Gate
-	var since atomic.Int64
-	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, Send: func(p *fleet.Payload) bool {
-		c, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		raw, now, err := l.Fleet(c, cfg.FleetSource, since.Load(), p)
-		if err != nil {
-			log.Debug("laptops: the core did not take the telling", "err", err)
-			return false
-		}
-		var marks []fleet.State
-		if len(raw) > 0 && json.Unmarshal(raw, &marks) == nil {
-			gate.FromCore(marks)
-		}
-		since.Store(now)
-		return true
-	}})
+	events := &fleet.Events{URL: cfg.FleetEventsURL, Bearer: injected.Token, Client: &http.Client{Timeout: 20 * time.Second}}
+	gate := fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
+		Send: func(p *fleet.Payload) bool {
+			c, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return events.Send(c, p)
+		}})
 	go func() { _ = gate.Start(ctx) }()
 	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Header: cfg.FleetCertHeader, Roots: roots, Log: log, OnRequest: l.Begin}
 	return gate, srv.Handler(next), nil
@@ -651,7 +641,7 @@ type laptopsTurn struct{ gate *fleet.Gate }
 
 func (t laptopsTurn) Run(_ context.Context, _ agent.Turn) agent.Result {
 	g := t.gate
-	return agent.Result{Model: "none", Summary: fmt.Sprintf("laptops: %d known, %d reports, %d changes of state told to the core, %d decisions made, %d not answered",
+	return agent.Result{Model: "none", Summary: fmt.Sprintf("laptops: %d known, %d reports, %d changes of state, %d decisions made, %d not answered",
 		g.Len(), g.Reports.Load(), g.Changes.Load(), g.Decisions.Load(), g.DecideErrors.Load())}
 }
 

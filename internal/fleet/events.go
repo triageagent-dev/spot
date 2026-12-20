@@ -1,0 +1,133 @@
+package fleet
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Events sends what the laptop function finds to an event intake: one event
+// for a laptop that needs attention and one when it is well again, in the
+// format any monitor posts (type, message, severity, source). A laptop that
+// reports the same state, or is well and was well, sends nothing. The intake
+// knows nothing of laptops; it gets events of a source named after the
+// laptop.
+type Events struct {
+	// URL is the intake for this source, for example
+	// https://events.example.com/events/laptops/.
+	URL string
+	// Bearer, when set, is sent as the bearer: the placeholder the egress
+	// replaces with the source's token.
+	Bearer string
+	Client *http.Client
+}
+
+// event is the body of one post.
+type event struct {
+	Type     string         `json:"type"`
+	Message  string         `json:"message"`
+	Severity string         `json:"severity"`
+	Source   string         `json:"source"`
+	Raw      map[string]any `json:"raw,omitempty"`
+}
+
+// eventOf is the event a changed laptop is worth, ok false when it is worth
+// none.
+func eventOf(c State) (event, bool) {
+	var wrong, words []string
+	for _, p := range c.Parts {
+		if p.Ready {
+			continue
+		}
+		wrong = append(wrong, p.Kind+" "+p.Name)
+		if p.Note != "" {
+			words = append(words, p.Kind+" "+p.Name+": "+strings.Join(strings.Fields(p.Note), " "))
+		}
+	}
+	sort.Strings(wrong)
+	sort.Strings(words)
+	attention := len(wrong) > 0 || (c.Verdict != nil && c.Verdict.Attention)
+	raw := map[string]any{"host": c.Host, "parts": c.Parts, "at": c.At.UTC().Format(time.RFC3339)}
+	if c.Description != "" {
+		raw["description"] = c.Description
+	}
+	if c.Build != "" {
+		raw["build"] = c.Build
+	}
+	if c.Verdict != nil {
+		raw["verdict"] = c.Verdict
+	}
+	switch {
+	case attention:
+		e := event{Type: "computer-state", Severity: "warning", Source: c.Host, Raw: raw}
+		if c.Verdict != nil {
+			if c.Verdict.Reason != "" {
+				e.Type = "computer-" + c.Verdict.Reason
+			}
+			if !c.Verdict.Attention {
+				// Not ready, and the model says it clears by itself.
+				e.Severity = "info"
+			}
+		}
+		e.Message = c.Host
+		if len(words) > 0 {
+			e.Message += ". " + strings.Join(words, ". ")
+		} else if len(wrong) > 0 {
+			e.Message += ". Not ready: " + strings.Join(wrong, ", ")
+		}
+		if c.Verdict != nil && c.Verdict.Summary != "" {
+			e.Message += ". Decision: " + c.Verdict.Summary
+		}
+		return e, true
+	case c.Recovered:
+		return event{Type: "computer-recovered", Severity: "info", Source: c.Host, Raw: raw,
+			Message: c.Host + ". Every part is ready again."}, true
+	}
+	return event{}, false
+}
+
+// Send posts the events of one turn and says whether the intake took them
+// all; a laptop's event that was not taken is offered again.
+func (e *Events) Send(ctx context.Context, p *Payload) bool {
+	for _, c := range p.Changed {
+		ev, ok := eventOf(c)
+		if !ok {
+			continue
+		}
+		if err := e.post(ctx, ev); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *Events) post(ctx context.Context, ev event) error {
+	body, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if e.Bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+e.Bearer)
+	}
+	resp, err := e.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("the event intake answered %d: %s", resp.StatusCode, cut(strings.TrimSpace(string(raw)), 200))
+	}
+	return nil
+}

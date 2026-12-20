@@ -2,21 +2,9 @@ package fleet
 
 import "time"
 
-// HeardPerFrame bounds the laptops named in one telling.
-const HeardPerFrame = 2000
-
-// Payload is one telling to the core: the laptops whose state changed, whole,
-// and the ones that reported the state the core already holds.
+// Payload is the laptops whose state changed since the last turn, whole.
 type Payload struct {
 	Changed []State `json:"changed,omitempty"`
-	Heard   []Heard `json:"heard,omitempty"`
-}
-
-// Heard is a laptop that reported the state the core was last told.
-type Heard struct {
-	Host string `json:"host"`
-	At   int64  `json:"at"` // unix seconds
-	Mark string `json:"mark,omitempty"`
 }
 
 // Verdict is what the decision model said of a change.
@@ -27,8 +15,7 @@ type Verdict struct {
 	Model     string `json:"model,omitempty"`
 }
 
-// State is a laptop as the core is told it. From the core a laptop carries
-// its mark and no parts.
+// State is a laptop whose state changed, whole.
 type State struct {
 	Host        string      `json:"host"`
 	Description string      `json:"description,omitempty"`
@@ -37,6 +24,8 @@ type State struct {
 	Build       string      `json:"build,omitempty"`
 	Mark        string      `json:"mark,omitempty"`
 	Verdict     *Verdict    `json:"verdict,omitempty"`
+	// Recovered is set when every part is ready again after one was not.
+	Recovered bool `json:"-"`
 }
 
 // StatePart is one part with its last words.

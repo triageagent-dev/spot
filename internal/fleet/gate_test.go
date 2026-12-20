@@ -2,128 +2,108 @@ package fleet
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
-	"runtime"
-	"sync"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
-func laptop(host string, diskReady bool, free string) Report {
-	return Report{Host: host, Description: "ThinkPad", At: time.Unix(1_800_000_000, 0), Parts: []Part{
-		{Name: "C:", Kind: "Volume", Ready: diskReady, Note: free + " free"},
-		{Name: "battery", Kind: "Battery", Ready: true, Note: "holds 90% of its design capacity"},
-		{Name: "memory", Kind: "Memory", Ready: true, Note: "61% in use"},
+func laptop(host string, diskReady bool) Report {
+	note := "212 GB free of 476 GB"
+	if !diskReady {
+		note = "1 GB free of 476 GB"
+	}
+	return Report{Host: host, At: time.Unix(1766000000, 0), Parts: []Part{
+		{Name: "battery", Kind: "battery", Ready: true, Note: "91% of design capacity"},
+		{Name: "disk0", Kind: "volume", Ready: diskReady, Note: note},
 	}}
 }
 
-type fixedDecider struct {
-	mu    sync.Mutex
-	asked []string
+type yes struct{ asked int }
+
+func (y *yes) Decide(context.Context, *Report, Report) (Verdict, error) {
+	y.asked++
+	return Verdict{Attention: true, Reason: "storage", Summary: "needs attention: 97% likely, about storage"}, nil
 }
 
-func (d *fixedDecider) Decide(_ context.Context, _ *Report, cur Report) (Verdict, error) {
-	d.mu.Lock()
-	d.asked = append(d.asked, cur.Host)
-	d.mu.Unlock()
-	return Verdict{Attention: !healthy(cur), Reason: "storage"}, nil
-}
-
-// A laptop is told whole at first sight, then only named while its state
-// stays; a reading that moves is not a change. When a part stops being ready
-// the decision model is asked once and the core told with its verdict. A mark
-// the core sends from another instance is taken as told.
-func TestGate_OnlyAChangeOfStateIsTold(t *testing.T) {
-	now := time.Unix(1_800_000_000, 0)
-	var sent []*Payload
-	dec := &fixedDecider{}
-	g := NewGate(GateOptions{Now: func() time.Time { return now }, Decide: dec, Log: slog.New(slog.DiscardHandler),
-		Send: func(p *Payload) bool { sent = append(sent, p); return true }})
-
-	g.Observe(laptop("lap-a", true, "200 GB"))
-	g.flushChanged()
-	if len(sent) != 1 || len(sent[0].Changed) != 1 || sent[0].Changed[0].Verdict != nil || len(sent[0].Changed[0].Parts) != 3 {
-		t.Fatalf("first sight: %+v", sent)
+// A laptop is worth an event when it needs attention and when it is well
+// again, and nothing in between: the same state reported again sends none,
+// and neither does a laptop that is well at first sight.
+func TestGate_OnlyAChangeThatMattersBecomesAnEvent(t *testing.T) {
+	var got []event
+	intake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer placeholder" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var e event
+		_ = json.Unmarshal(raw, &e)
+		got = append(got, e)
+	}))
+	defer intake.Close()
+	ev := &Events{URL: intake.URL + "/events/laptops/", Bearer: "placeholder", Client: intake.Client()}
+	model := &yes{}
+	file := filepath.Join(t.TempDir(), "laptops.json")
+	newGate := func() *Gate {
+		return NewGate(GateOptions{Decide: model, File: file, Send: func(p *Payload) bool { return ev.Send(context.Background(), p) }})
 	}
-	g.Observe(laptop("lap-a", true, "150 GB"))
-	g.flushChanged()
-	g.flushHeard()
-	if len(sent) != 2 || len(sent[1].Heard) != 1 || sent[1].Heard[0].Host != "lap-a" || sent[1].Heard[0].Mark != sent[0].Changed[0].Mark {
-		t.Fatalf("an unchanged laptop: %+v", sent[1:])
-	}
-	if len(dec.asked) != 0 {
-		t.Fatalf("the model was asked about a healthy laptop: %v", dec.asked)
-	}
-
-	g.Observe(laptop("lap-a", false, "2 GB"))
-	g.decide(context.Background(), <-g.judge)
-	g.flushChanged()
-	if len(sent) != 3 || sent[2].Changed[0].Verdict == nil || !sent[2].Changed[0].Verdict.Attention {
-		t.Fatalf("a change: %+v", sent[2:])
-	}
-	g.Observe(laptop("lap-a", false, "1 GB"))
-	if len(g.judge) != 0 {
-		t.Error("the model is asked again while the state stays")
-	}
-
-	// Another instance told the core lap-b; this one hears its mark and does
-	// not tell it again. An empty mark makes the next report a whole one.
-	b := laptop("lap-b", true, "300 GB")
-	g.FromCore([]State{{Host: "lap-b", Mark: markText(b.Mark())}})
-	g.Observe(b)
-	g.flushChanged()
-	if len(sent) != 3 {
-		t.Fatalf("a laptop another instance told is told again: %+v", sent[3:])
-	}
-	g.FromCore([]State{{Host: "lap-b"}})
-	g.Observe(b)
-	g.flushChanged()
-	if len(sent) != 4 || sent[3].Changed[0].Host != "lap-b" {
-		t.Fatalf("a laptop the core does not hold is not told: %+v", sent[3:])
-	}
-
-	// After DefaultWhole it is told whole once more, for its readings.
-	now = now.Add(DefaultWhole + time.Minute)
-	g.Observe(b)
-	g.flushChanged()
-	if len(sent) != 5 || sent[4].Changed[0].Verdict != nil {
-		t.Fatalf("the whole telling: %+v", sent[4:])
-	}
-}
-
-// While the core is away what changed is kept and told when it is back.
-func TestGate_KeepsWhatTheCoreDidNotTake(t *testing.T) {
-	up := false
-	var got int
-	g := NewGate(GateOptions{Log: slog.New(slog.DiscardHandler), Send: func(p *Payload) bool { got += len(p.Changed); return up }})
-	g.Observe(laptop("lap-a", true, "1"))
-	g.flushChanged()
-	up, got = true, 0
-	g.flushChanged()
-	if got != 1 {
-		t.Fatalf("told %d", got)
-	}
-}
-
-// What fifty thousand laptops cost an instance.
-func TestGate_FiftyThousandLaptops(t *testing.T) {
-	if testing.Short() {
-		t.Skip("allocates")
-	}
-	var before, after runtime.MemStats
-	g := NewGate(GateOptions{Log: slog.New(slog.DiscardHandler), Send: func(*Payload) bool { return true }})
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	for round := 0; round < 3; round++ {
-		for i := 0; i < 50000; i++ {
-			g.Observe(laptop(fmt.Sprintf("load-%05d", i), true, "200 GB"))
+	g := newGate()
+	turn := func(r Report) {
+		g.Observe(r)
+		for len(g.judge) > 0 {
+			g.decide(context.Background(), <-g.judge)
 		}
 		g.flushChanged()
-		g.flushHeard()
 	}
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	t.Logf("%d laptops, %.0f bytes each, %.1f MB in all", g.Len(), float64(after.HeapAlloc-before.HeapAlloc)/50000, float64(after.HeapAlloc-before.HeapAlloc)/1e6)
-	runtime.KeepAlive(g)
+
+	turn(laptop("lap-1", true))
+	turn(laptop("lap-1", true))
+	if len(got) != 0 || model.asked != 0 {
+		t.Fatalf("a well laptop sent %d events and asked the model %d times", len(got), model.asked)
+	}
+	turn(laptop("lap-1", false))
+	turn(laptop("lap-1", false))
+	if len(got) != 1 || got[0].Type != "computer-storage" || got[0].Severity != "warning" || got[0].Source != "lap-1" || model.asked != 1 {
+		t.Fatalf("a failed disk gave %+v (model asked %d), want one storage warning for lap-1", got, model.asked)
+	}
+
+	// The spot is suspended and runs again: it knows the laptop's state from
+	// its own file and does not send the same event twice.
+	g.save()
+	g = newGate()
+	turn(laptop("lap-1", false))
+	if len(got) != 1 {
+		t.Fatalf("after a restart the same state sent an event again: %+v", got)
+	}
+	turn(laptop("lap-1", true))
+	if len(got) != 2 || got[1].Type != "computer-recovered" || got[1].Severity != "info" {
+		t.Fatalf("a recovery gave %+v, want one recovered event", got)
+	}
+}
+
+// An event the intake did not take is offered again, alone.
+func TestGate_KeepsWhatTheIntakeDidNotTake(t *testing.T) {
+	up := false
+	var sent []string
+	g := NewGate(GateOptions{Send: func(p *Payload) bool {
+		if !up {
+			return false
+		}
+		for _, c := range p.Changed {
+			sent = append(sent, c.Host)
+		}
+		return true
+	}})
+	g.Observe(laptop("lap-a", false))
+	g.Observe(laptop("lap-b", false))
+	g.flushChanged()
+	up = true
+	g.flushChanged()
+	if len(sent) != 2 {
+		t.Fatalf("sent %v, want both laptops once", sent)
+	}
 }

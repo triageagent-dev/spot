@@ -81,13 +81,13 @@ type Config struct {
 	// program and its arguments, separated by spaces.
 	Command string
 	// Fleet makes the spot take the reports of laptops (package fleet).
-	// FleetSource names them at the core, FleetDecisionsURL and
+	// FleetEventsURL is the event intake its events go to, FleetDecisionsURL and
 	// FleetDecisionsModel are the decision model asked about a change,
 	// FleetClientCA is the base64 of the PEM of the laptops' certificate
 	// authority and FleetCertHeader the header the load balancer hands a
 	// laptop's certificate on in.
 	Fleet               bool
-	FleetSource         string
+	FleetEventsURL      string
 	FleetDecisionsURL   string
 	FleetDecisionsModel string
 	FleetClientCA       string
@@ -285,8 +285,8 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.SkillsFile, "skills-file", "", "JSON file listing the skills this spot declares on its agent card beside the built-in cluster skill and one per connector: [{id, name, description, tags}]; empty = none")
 	fs.StringVar(&c.SkillsJSON, "skills-json", "", "the skills as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --skills-file")
 	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini, or none for a spot with no model, whose wake runs --command")
-	fs.BoolVar(&c.Fleet, "fleet", false, "substrate, with --llm-provider=none: take the reports of laptops (OTLP) on the listen port, compare each with the state the core holds, ask the decision model about a change and tell the core")
-	fs.StringVar(&c.FleetSource, "fleet-source", "laptops", "the name the laptops of this spot are listed under at the core")
+	fs.BoolVar(&c.Fleet, "fleet", false, "substrate, with --llm-provider=none: take the reports of laptops (OTLP) on the listen port, compare each with the state the core holds, ask the decision model about a change and send an event when a laptop needs attention or is well again")
+	fs.StringVar(&c.FleetEventsURL, "fleet-events-url", "", "the event intake the laptop function posts to, with the source's path, for example https://events.example.com/events/laptops/ (required with --fleet). The egress puts the source's token on the request")
 	fs.StringVar(&c.FleetDecisionsURL, "fleet-decisions-url", "", "the decision model asked about a laptop's change of state (Gemini Decisions format); empty sends a change without a verdict")
 	fs.StringVar(&c.FleetDecisionsModel, "fleet-decisions-model", "", "the decision model's name; empty takes gemini-decision-1")
 	fs.StringVar(&c.FleetClientCA, "fleet-client-ca", "", "the base64 of the PEM of the laptops' certificate authority (required with --fleet)")
@@ -712,8 +712,8 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini, none", c.LLMProvider))
 	}
-	if c.Fleet && (c.LLMProvider != ProviderNone || !c.Substrate() || c.FleetClientCA == "") {
-		errs = append(errs, errors.New("--fleet goes with --llm-provider=none, --runtime=substrate and --fleet-client-ca"))
+	if c.Fleet && (c.LLMProvider != ProviderNone || !c.Substrate() || c.FleetClientCA == "" || c.FleetEventsURL == "") {
+		errs = append(errs, errors.New("--fleet goes with --llm-provider=none, --runtime=substrate, --fleet-client-ca and --fleet-events-url"))
 	}
 	if c.Command != "" && c.LLMProvider != ProviderNone {
 		errs = append(errs, errors.New("--command only applies with --llm-provider=none"))
