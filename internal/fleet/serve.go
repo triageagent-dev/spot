@@ -169,12 +169,22 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // logs answers a laptop's own warnings. The state of its parts already says
-// what they say, so they are taken and not kept.
+// what they say, so they are taken and not kept. They are signed like a report
+// and refused like one: nothing reaches this server without a laptop's key.
 type logs struct {
 	collectorlogs.UnimplementedLogsServiceServer
 	s *Server
 }
 
-func (l logs) Export(_ context.Context, _ *collectorlogs.ExportLogsServiceRequest) (*collectorlogs.ExportLogsServiceResponse, error) {
+func (l logs) Export(ctx context.Context, req *collectorlogs.ExportLogsServiceRequest) (*collectorlogs.ExportLogsServiceResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "the warnings do not read")
+	}
+	if _, err := l.s.sender(md.Get(ProofCertHeader), md.Get(ProofHeader), body); err != nil {
+		l.s.refuse(err)
+		return nil, status.Error(codes.Unauthenticated, err.Error())
+	}
 	return &collectorlogs.ExportLogsServiceResponse{}, nil
 }
