@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/command"
 	"github.com/triageagent-dev/spot/internal/config"
 	"github.com/triageagent-dev/spot/internal/corecli"
+	"github.com/triageagent-dev/spot/internal/fleet"
 	"github.com/triageagent-dev/spot/internal/identity"
 	"github.com/triageagent-dev/spot/internal/idtoken"
 	"github.com/triageagent-dev/spot/internal/injected"
@@ -141,6 +143,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		}()
 	}
 
+	var gate *fleet.Gate           // the laptop function, with --fleet
 	var sup *supervisor.Supervisor // set below; the registry asks it for the rooms's watermark
 	var link *triggers.Link        // the substrate link, once it is built; start_task waits for its hello to say the core makes task actors
 	newRegistry := func() *tools.Registry {
@@ -244,7 +247,14 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			identityFrom.Store(l)
 			// The server listens at once and the link starts with the core's first
 			// request, which the process then waits for.
-			shutdown, err := serve(cfg.Listen, l.Handler(), log)
+			handler := l.Handler()
+			if cfg.Fleet {
+				if gate, handler, err = laptops(ctx, cfg, l, handler, log); err != nil {
+					log.Error("laptops", "err", err)
+					return 1
+				}
+			}
+			shutdown, err := serve(cfg.Listen, handler, log)
 			if err != nil {
 				log.Error("listen", "addr", cfg.Listen, "err", err)
 				return 1
@@ -294,7 +304,10 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		})
 	}
 
-	if cfg.LLMProvider == config.ProviderNone {
+	if gate != nil {
+		log.Info("no model: the spot takes the reports of laptops", "source", cfg.FleetSource)
+		sup = supervisor.New(cfg, led, core, laptopsTurn{gate}, log)
+	} else if cfg.LLMProvider == config.ProviderNone {
 		turner, err := command.New(cfg.Command, log)
 		if err != nil {
 			log.Error("command", "err", err)
@@ -593,6 +606,55 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 	return triggers.NewCert(cfg.CoreAPIURL, cert, log)
 }
 
+// laptops starts the laptop function on the spot's link: the reports of
+// laptops come to the port the core's requests come to, and what changed
+// goes to the core over the link. It returns the gate and the handler that
+// takes the reports before next.
+func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http.Handler, log *slog.Logger) (*fleet.Gate, http.Handler, error) {
+	roots, err := fleet.ParseRoots(cfg.FleetClientCA)
+	if err != nil {
+		return nil, nil, err
+	}
+	var decide fleet.Decider
+	if cfg.FleetDecisionsURL != "" {
+		m := fleet.NewDecisionModel(cfg.FleetDecisionsURL, cfg.FleetDecisionsModel)
+		// The gateway in front of the model knows the actor by the platform's
+		// token, which the egress puts in place of this.
+		m.Bearer = injected.Token
+		decide = m
+	}
+	var gate *fleet.Gate
+	var since atomic.Int64
+	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, Send: func(p *fleet.Payload) bool {
+		c, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		raw, now, err := l.Fleet(c, cfg.FleetSource, since.Load(), p)
+		if err != nil {
+			log.Debug("laptops: the core did not take the telling", "err", err)
+			return false
+		}
+		var marks []fleet.State
+		if len(raw) > 0 && json.Unmarshal(raw, &marks) == nil {
+			gate.FromCore(marks)
+		}
+		since.Store(now)
+		return true
+	}})
+	go func() { _ = gate.Start(ctx) }()
+	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Header: cfg.FleetCertHeader, Roots: roots, Log: log, OnRequest: l.Begin}
+	return gate, srv.Handler(next), nil
+}
+
+// laptopsTurn is the wake of a spot that takes the reports of laptops: the
+// work is done as the reports come, so a wake only says how it stands.
+type laptopsTurn struct{ gate *fleet.Gate }
+
+func (t laptopsTurn) Run(_ context.Context, _ agent.Turn) agent.Result {
+	g := t.gate
+	return agent.Result{Model: "none", Summary: fmt.Sprintf("laptops: %d known, %d reports, %d changes of state told to the core, %d decisions made, %d not answered",
+		g.Len(), g.Reports.Load(), g.Changes.Load(), g.Decisions.Load(), g.DecideErrors.Load())}
+}
+
 // serve answers the core's requests and the wake-up probe on addr until the
 // returned function is called. It listens before it returns, so a port in use
 // fails the start instead of the probe.
@@ -605,6 +667,11 @@ func serve(addr string, h http.Handler, log *slog.Logger) (func(), error) {
 		Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
+	// A laptop's report is a gRPC call, which the router hands on over HTTP/2
+	// without TLS.
+	srv.Protocols = new(http.Protocols)
+	srv.Protocols.SetHTTP1(true)
+	srv.Protocols.SetUnencryptedHTTP2(true)
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server", "err", err)

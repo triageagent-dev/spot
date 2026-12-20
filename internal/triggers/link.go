@@ -44,10 +44,15 @@ const (
 	LinkPath       = "/v2/messenger/spot/link"
 	LinkReportPath = LinkPath + "/report"
 	LinkTasksPath  = LinkPath + "/tasks"
+	LinkFleetPath  = LinkPath + "/fleet"
 )
 
 // maxFrameBody bounds what the core may send in one request.
 const maxFrameBody = 64 << 10
+
+// maxLinkAnswer bounds what the core may answer: the states of a fleet of
+// laptops are the largest answer there is.
+const maxLinkAnswer = 16 << 20
 
 // maxLinkBuffer bounds the reports kept while the core cannot be reached.
 const maxLinkBuffer = 100
@@ -407,6 +412,43 @@ func fetchIdentityToken(ctx context.Context, hc *http.Client, base, bearer, audi
 	return out.Token, nil
 }
 
+// Fleet tells the core what the laptop function has (telling, as JSON) and
+// takes the answer: the states the core holds that changed since the moment
+// the last answer named, all of them when since is zero. It starts the link
+// when nothing of the core has yet: a laptop may report before the core's
+// first request.
+func (l *Link) Fleet(ctx context.Context, source string, since int64, telling any) (json.RawMessage, int64, error) {
+	l.begin()
+	if !l.connected.Load() {
+		return nil, 0, errors.New("the link to the core is not up")
+	}
+	l.mu.Lock()
+	tok := l.bearer
+	l.mu.Unlock()
+	var out struct {
+		Marks json.RawMessage `json:"marks"`
+		Now   int64           `json:"now"`
+	}
+	status, err := l.post(ctx, LinkFleetPath, tok, map[string]any{"source": source, "since": since, "fleet": telling}, &out)
+	switch {
+	case status == http.StatusUnauthorized:
+		l.connected.Store(false)
+		select {
+		case l.reauth <- struct{}{}:
+		default:
+		}
+		return nil, 0, errUnauthorized
+	case err != nil:
+		return nil, 0, err
+	case status/100 != 2:
+		return nil, 0, fmt.Errorf("the core answered %d", status)
+	}
+	return out.Marks, out.Now, nil
+}
+
+// Begin starts the link without waiting for the core's first request.
+func (l *Link) Begin() { l.begin() }
+
 // report posts one report with the access token and takes what the response
 // carries: the budget, and a new token when this one is half spent.
 func (l *Link) report(ctx context.Context, body map[string]any) error {
@@ -472,7 +514,7 @@ func (l *Link) postH(ctx context.Context, path, bearer string, hdr map[string]st
 		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLinkAnswer))
 	if err != nil {
 		return resp.StatusCode, err
 	}
