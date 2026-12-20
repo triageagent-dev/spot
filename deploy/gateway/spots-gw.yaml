@@ -562,3 +562,135 @@ spec:
           expression: 'toJson(mcp.tool.arguments)'
         - name: gen_ai.tool.call.result
           expression: 'toJson(mcp.tool.result)'
+---
+# The core's event intake through the gateway, for a spot that runs a function
+# for a kind of source (--fleet). The spot posts ordinary events and the state
+# of its service as itself: the intake accepts a joined spot's identity for
+# the spot's own workspace, so no key is minted or stored for it.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: core-events
+  namespace: <spots-namespace>
+spec:
+  static:
+    host: <core-events-service>.<core-namespace>.svc.cluster.local
+    port: 8086
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-core-events
+  namespace: <spots-namespace>
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
+  - backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: core-events
+      weight: 1
+    matches:
+    - path:
+        type: PathPrefix
+        value: /events
+---
+# The decision model for the spots, through the gateway in front of them.
+# The gateway holds the model's key; a spot shows the platform's token of its
+# actor, which its egress puts on the request.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: gemini-decisions
+  namespace: <spots-namespace>
+spec:
+  dataFrom:
+  - extract:
+      key: gemini-decisions
+      version: latest
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: <secret-store>
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: gemini-decisions
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: gemini-decisions
+  namespace: <spots-namespace>
+spec:
+  policies:
+    auth:
+      credentials:
+      - location:
+          header:
+            name: x-goog-api-key
+        secretRef:
+          key: x-goog-api-key
+          name: gemini-decisions
+    tls:
+      certificateSource: Inline
+      sni: generativelanguage.googleapis.com
+  static:
+    host: generativelanguage.googleapis.com
+    port: 443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-decisions
+  namespace: <spots-namespace>
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /v1beta/decisions
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        hostname: generativelanguage.googleapis.com
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        remove:
+        - Authorization
+    backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: gemini-decisions
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: spots-decisions-caller
+  namespace: <spots-namespace>
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: spots-decisions
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      - issuer: https://idp.ate-system.svc
+        audiences:
+        - https://spots-gw.<spots-namespace>.svc.cluster.local
+        jwks:
+          inline: '{"keys":[{"kty":"EC","kid":"bzJnCU97kIV8LuTFR2B0UaJNIpednTUztC8YsBT5fuM","use":"sig","alg":"ES256","crv":"P-256","x":"vJU7f5hn0xYGTcFKemtl39In4RDbsHWQFr2ur2FipT4","y":"fN6iNqifELEYWyZ6lqxxbIvnfATJp5zdLswT7yzH5cI"}]}'
+    rateLimit:
+      local:
+      - requests: 3000
+        unit: Minutes
+        burst: 300
