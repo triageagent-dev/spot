@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,6 +56,19 @@ type Server struct {
 	// first list is set nothing is taken: a server that does not know who was
 	// revoked does not guess.
 	revoked atomic.Pointer[map[string]struct{}]
+	// listed is closed when the first list is set: a request that comes
+	// before it waits for it a short while (a spot is started by the request
+	// that wakes it) and is not sent away.
+	listed     chan struct{}
+	listedOnce sync.Once
+	listedInit sync.Once
+
+	// File, when set, keeps each laptop's newest signing time across runs of
+	// the spot, so a request taken by an earlier run is not taken again by
+	// the next one.
+	File  string
+	floor map[string]int64 // from File: nothing signed at or before it is taken
+	dirty bool
 
 	mu    sync.Mutex
 	last  map[string]int64            // a laptop's name -> when it signed its newest request
@@ -87,7 +102,17 @@ func (s *Server) SetRevoked(names []string) {
 		m[n] = struct{}{}
 	}
 	s.revoked.Store(&m)
+	s.listedOnce.Do(func() { close(s.wait()) })
 }
+
+// wait is the channel closed at the first list.
+func (s *Server) wait() chan struct{} {
+	s.listedInit.Do(func() { s.listed = make(chan struct{}) })
+	return s.listed
+}
+
+// listWait is how long a request waits for the first list.
+var listWait = 10 * time.Second
 
 // errNoList is said while the server has no list of revoked laptops yet.
 var errNoList = errors.New("the server does not know yet which laptops were revoked, send again")
@@ -95,6 +120,13 @@ var errNoList = errors.New("the server does not know yet which laptops were revo
 // allowed reports whether a laptop of a valid certificate may report now.
 func (s *Server) allowed(name string) error {
 	m := s.revoked.Load()
+	if m == nil {
+		select {
+		case <-s.wait():
+			m = s.revoked.Load()
+		case <-time.After(listWait):
+		}
+	}
 	if m == nil {
 		return errNoList
 	}
@@ -263,6 +295,9 @@ func (s *Server) sender(certs, proofs []string, body []byte) (string, error) {
 			}
 		}
 	}
+	if at, ok := s.floor[who.Name]; ok && who.At <= at {
+		return "", fmt.Errorf("laptop %q sent this report already", who.Name)
+	}
 	if who.At < s.last[who.Name] {
 		return "", fmt.Errorf("laptop %q sent a newer report already", who.Name)
 	}
@@ -274,7 +309,78 @@ func (s *Server) sender(certs, proofs []string, body []byte) (string, error) {
 	}
 	s.seen[who.Once] = who.At
 	s.last[who.Name] = who.At
+	s.dirty = true
 	return who.Name, nil
+}
+
+// LoadLast reads what an earlier run kept in File.
+func (s *Server) LoadLast() {
+	if s.File == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.File)
+	if err != nil {
+		return
+	}
+	m := map[string]int64{}
+	if json.Unmarshal(raw, &m) != nil {
+		return
+	}
+	s.mu.Lock()
+	s.floor = m
+	s.mu.Unlock()
+}
+
+// SaveLast writes each laptop's newest signing time inside the time a
+// signature holds to File, when something was taken since the last write.
+func (s *Server) SaveLast() {
+	if s.File == "" {
+		return
+	}
+	s.mu.Lock()
+	if !s.dirty {
+		s.mu.Unlock()
+		return
+	}
+	s.dirty = false
+	gone := time.Now().Add(-proofWindow).Unix() - 1
+	m := make(map[string]int64, len(s.last))
+	for k, at := range s.last {
+		if at >= gone {
+			m[k] = at
+		}
+	}
+	for k, at := range s.floor {
+		if at >= gone && at > m[k] {
+			m[k] = at
+		}
+	}
+	s.mu.Unlock()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return
+	}
+	tmp := s.File + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, s.File)
+	}
+}
+
+// KeepLast loads File and writes it every second while something changed,
+// until ctx ends.
+func (s *Server) KeepLast(ctx context.Context) {
+	s.LoadLast()
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.SaveLast()
+			return
+		case <-t.C:
+			s.SaveLast()
+		}
+	}
 }
 
 // take hands the report on under the name its certificate gives the

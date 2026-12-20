@@ -639,7 +639,10 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			return events.Send(c, p)
 		}})
 	go func() { _ = gate.Start(ctx) }()
-	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin}
+	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin,
+		File: filepath.Join(cfg.StateDir, "laptops-last.json")}
+	srv.LoadLast()
+	go srv.KeepLast(ctx)
 	// The core says which laptops were revoked. Until it has said so once the
 	// server takes no report; after that a list that cannot be read keeps the
 	// last one.
