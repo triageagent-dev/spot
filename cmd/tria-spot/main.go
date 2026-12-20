@@ -649,7 +649,12 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			c, cancel := context.WithTimeout(ctx, 20*time.Second)
 			names, err := events.Revoked(c)
 			cancel()
-			if err != nil {
+			if errors.Is(err, fleet.ErrNoRevokedList) {
+				// An earlier core: there is no list to refuse by, and none is the list.
+				log.Warn("laptops: a revoked laptop reports until its certificate runs out", "err", err)
+				srv.SetRevoked(nil)
+				wait = 10 * time.Minute
+			} else if err != nil {
 				log.Warn("laptops: the revoked laptops were not read", "err", err)
 			} else {
 				srv.SetRevoked(names)

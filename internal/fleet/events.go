@@ -182,6 +182,10 @@ func (e *Events) send(ctx context.Context, to string, body []byte) error {
 	return nil
 }
 
+// ErrNoRevokedList is a core that keeps the list but does not give it to a
+// spot yet: a laptop revoked there reports until its certificate runs out.
+var ErrNoRevokedList = errors.New("this core does not give the revoked laptops")
+
 // Revoked asks the intake which laptops of this workspace were revoked: their
 // certificates still read as valid until they run out, so the server refuses
 // them by name. The intake answers for the workspace the token is of.
@@ -206,6 +210,9 @@ func (e *Events) Revoked(ctx context.Context) ([]string, error) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrNoRevokedList
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("the revoked laptops were not given: %d", resp.StatusCode)

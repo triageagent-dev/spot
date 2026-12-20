@@ -180,7 +180,6 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 			return
 		}
 		s.signedPost(w, r, take)
-		return
 	})
 }
 
