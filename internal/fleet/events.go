@@ -211,7 +211,9 @@ func (e *Events) Revoked(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusNotFound {
+	// A core from before the route answers that there is no such path, or that
+	// the path it does have takes no GET.
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return nil, ErrNoRevokedList
 	}
 	if resp.StatusCode != http.StatusOK {
