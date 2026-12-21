@@ -36,7 +36,7 @@ func kv(k, v string) *commonpb.KeyValue {
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8443", "where the gateway listens")
-	authority := flag.String("authority", "triage-otlp.preview.gfknewron.com", "the host the laptop asked for")
+	authority := flag.String("authority", "otlp.example.com", "the host the laptop asked for")
 	certFile := flag.String("cert", "", "the laptop's certificate, PEM")
 	host := flag.String("host", "ate-one-1", "the laptop's name")
 	down := flag.String("down", "", "parts that are not ready, comma-separated, of: disk0, battery, memory")

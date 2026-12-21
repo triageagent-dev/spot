@@ -147,6 +147,16 @@ func checkProof(certs, proofs []string, body []byte, roots *x509.CertPool, works
 	if err != nil {
 		return proven{}, err
 	}
+	return verifyProof(pub, name, proofs, body, now)
+}
+
+// verifyProof verifies the signature of a report against the key of a
+// certificate that checkCert has taken.
+func verifyProof(pub *ecdsa.PublicKey, name string, proofs []string, body []byte, now time.Time) (proven, error) {
+	if len(proofs) != 1 {
+		return proven{}, errors.New("a laptop reports with its certificate and a signature of the report")
+	}
+	var err error
 	var at int64
 	var sig []byte
 	for _, part := range strings.Split(strings.TrimSpace(proofs[0]), ",") {

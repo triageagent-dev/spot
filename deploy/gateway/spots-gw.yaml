@@ -205,14 +205,21 @@ spec:
         - https://spots-gw.<spots-namespace>.svc.cluster.local/mcp
         jwks:
           remote:
-            url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+            backendRef:
+              group: agentgateway.dev
+              kind: AgentgatewayBackend
+              name: core-api
+            jwksPath: /v2/messenger/spot/identity/keys
     # For an actor the core is asked who it is; the answer is kept for less
     # than the life of an identity token.
     extAuth:
       conditional:
       - condition: 'jwt.iss == "<platform-issuer>"'
         policy:
-          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          backendRef:
+            group: agentgateway.dev
+            kind: AgentgatewayBackend
+            name: core-api
           failureMode: FailClosed
           http:
             path: '"/v2/messenger/spot/actor"'
@@ -311,14 +318,21 @@ spec:
         - https://api.anthropic.com
         jwks:
           remote:
-            url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+            backendRef:
+              group: agentgateway.dev
+              kind: AgentgatewayBackend
+              name: core-api
+            jwksPath: /v2/messenger/spot/identity/keys
     # For an actor the core is asked who it is; the answer is kept for less
     # than the life of an identity token.
     extAuth:
       conditional:
       - condition: 'jwt.iss == "<platform-issuer>"'
         policy:
-          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          backendRef:
+            group: agentgateway.dev
+            kind: AgentgatewayBackend
+            name: core-api
           failureMode: FailClosed
           http:
             # use=model: the core answers 429 once the spot's daily token cap is
@@ -370,9 +384,19 @@ metadata:
   name: core-api
   namespace: <spots-namespace>
 spec:
+  policies:
+    tls:
+      caCertificateRefs:
+      - kind: ConfigMap
+        name: <core-tls-ca-configmap>
+      certificateSource: Inline
+      mtlsCertificateRef:
+      - name: <core-tls-caller-secret>
   static:
+    # The core's TLS API port; it answers the actor and key routes only to a
+    # caller with its callers' certificate. Never the plain port.
     host: <core-api-service>.<core-namespace>.svc.cluster.local
-    port: 8080
+    port: 8443
 ---
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
@@ -388,10 +412,15 @@ spec:
     - name: core
       static:
         host: <core-mcp-service>.<core-namespace>.svc.cluster.local
-        port: 8083
+        port: 8444
         path: /mcp
         protocol: StreamableHTTP
         policies:
+          tls:
+            caCertificateRefs:
+            - kind: ConfigMap
+              name: <core-tls-ca-configmap>
+            certificateSource: Inline
           auth:
             # The token the gateway checked is the one the core is shown.
             passthrough: {}
@@ -462,14 +491,21 @@ spec:
         - https://spots-gw.<spots-namespace>.svc.cluster.local/core-mcp
         jwks:
           remote:
-            url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080/v2/messenger/spot/identity/keys
+            backendRef:
+              group: agentgateway.dev
+              kind: AgentgatewayBackend
+              name: core-api
+            jwksPath: /v2/messenger/spot/identity/keys
     # For an actor the core is asked who it is; the answer is kept for less
     # than the life of an identity token.
     extAuth:
       conditional:
       - condition: 'jwt.iss == "<platform-issuer>"'
         policy:
-          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          backendRef:
+            group: agentgateway.dev
+            kind: AgentgatewayBackend
+            name: core-api
           failureMode: FailClosed
           http:
             path: '"/v2/messenger/spot/actor"'
@@ -711,7 +747,10 @@ spec:
       conditional:
       - condition: 'jwt.iss == "<platform-issuer>"'
         policy:
-          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          backendRef:
+            group: agentgateway.dev
+            kind: AgentgatewayBackend
+            name: core-api
           failureMode: FailClosed
           http:
             path: '"/v2/messenger/spot/actor?use=decisions"'

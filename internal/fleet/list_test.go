@@ -2,7 +2,9 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -73,5 +75,111 @@ func TestGate_ListShowsAWarningTheModelFoundHarmlessAsReady(t *testing.T) {
 	g.Warn("mac", Warning{Part: "link", Kind: "spot", Reason: "SpotCouldNotConnect", Message: "could not reach the core from 18:20 to 18:26"})
 	if p := g.List("", "", 0, 0); p.Rows[0].State != "ready" {
 		t.Fatalf("a repeat of a calm warning: %+v", p)
+	}
+}
+
+// flaky finds a warning harmless until it is told to fail or to find it needs
+// a person.
+type flaky struct {
+	yes
+	fail, attention bool
+}
+
+func (f *flaky) Foresee(context.Context, string, string, Warning) (Verdict, error) {
+	if f.fail {
+		return Verdict{}, errors.New("the decision model does not answer")
+	}
+	return Verdict{Attention: f.attention, Summary: "a past gap, nothing to do"}, nil
+}
+
+// TestGate_AHarmlessWarningIsReadyEverywhereAndStaysSoUntilAFreshVerdict: the
+// count of laptops that warn and the answer about one laptop agree with List;
+// a verdict that no question renewed (the model did not answer, a cap or the
+// core's hold stopped it, the queue was full) stands, and a fresh one that
+// finds the warning serious replaces it.
+func TestGate_AHarmlessWarningIsReadyEverywhereAndStaysSoUntilAFreshVerdict(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	model := &flaky{}
+	g := NewGate(GateOptions{Now: func() time.Time { return now }, Decide: model})
+	g.Observe(Report{Host: "mac", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	w := Warning{Part: "link", Kind: "spot", Reason: "SpotCouldNotConnect", Message: "could not reach the core"}
+	g.Warn("mac", w)
+	if a := g.NeedAttention(); a.Forecast != 1 {
+		t.Fatalf("before the verdict: %+v", a)
+	}
+	g.foresee(context.Background(), <-g.judge)
+	if a := g.NeedAttention(); a.Forecast != 0 {
+		t.Fatalf("a warning found harmless still counts: %+v", a)
+	}
+	if got := g.Lookup("mac"); strings.Contains(got, "it warns of") {
+		t.Fatalf("a warning found harmless is told as a warning: %s", got)
+	}
+	ready := func(why string) {
+		t.Helper()
+		if p := g.List("", "", 0, 0); p.Warning != 0 || p.Rows[0].State != "ready" {
+			t.Fatalf("%s: the verdict did not stand: %+v", why, p)
+		}
+	}
+	again := func() {
+		now = now.Add(DefaultWhole + time.Minute)
+		g.Observe(Report{Host: "mac", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+		g.Warn("mac", w)
+	}
+
+	// The model does not answer.
+	model.fail = true
+	again()
+	g.foresee(context.Background(), <-g.judge)
+	ready("the model failed")
+
+	// A cap or the core's hold stops the question.
+	g.mu.Lock()
+	g.spend.held = true
+	g.mu.Unlock()
+	again()
+	g.foresee(context.Background(), <-g.judge)
+	ready("the core holds the calls")
+	g.mu.Lock()
+	g.spend.held = false
+	g.mu.Unlock()
+
+	// The queue is full, so the warning goes to the core unjudged.
+	for len(g.judge) < cap(g.judge) {
+		g.judge <- judged{}
+	}
+	again()
+	ready("the queue was full")
+	for len(g.judge) > 0 {
+		<-g.judge
+	}
+
+	// A fresh verdict that finds it serious replaces the old one.
+	model.fail, model.attention = false, true
+	again()
+	g.foresee(context.Background(), <-g.judge)
+	if p := g.List("", "", 0, 0); p.Warning != 1 || p.Rows[0].State != "warning" {
+		t.Fatalf("a fresh verdict was not taken: %+v", p)
+	}
+	if a := g.NeedAttention(); a.Forecast != 1 {
+		t.Fatalf("after the fresh verdict: %+v", a)
+	}
+}
+
+// What a laptop gives as the reason of a warning is its own text: it takes no
+// place in the kinds the instance tells apart, which the laptops' parts need.
+func TestGate_AWarningsReasonTakesNoPlaceInTheKinds(t *testing.T) {
+	g := NewGate(GateOptions{})
+	for i := range 3 * maxKinds {
+		g.Warn(fmt.Sprintf("lap-%d", i), Warning{Part: "p", Kind: "k", Reason: fmt.Sprintf("Reason%d", i), Message: "m"})
+	}
+	if len(g.kinds) != 0 {
+		t.Fatalf("%d kinds were taken from reasons", len(g.kinds))
+	}
+	g.Observe(Report{Host: "late", At: time.Now(), Parts: []Part{{Name: "disk0", Kind: "volume", Ready: false}}})
+	if a := g.NeedAttention(); a.ByKind["volume"] != 1 || g.KindsOverflow.Load() != 0 {
+		t.Fatalf("a part's kind found no place: %v", a.ByKind)
+	}
+	if g.fores["lap-7"].reason != "Reason7" {
+		t.Fatalf("the reason was not kept: %+v", g.fores["lap-7"])
 	}
 }

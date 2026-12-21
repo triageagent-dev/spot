@@ -49,6 +49,11 @@ func (g *Gate) rollDay(now time.Time) {
 func (g *Gate) mayDecide() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.mayDecideLocked()
+}
+
+// mayDecideLocked is mayDecide for a caller that holds the lock.
+func (g *Gate) mayDecideLocked() bool {
 	g.rollDay(g.opts.Now())
 	if g.spend.held {
 		return false
@@ -102,10 +107,13 @@ func (g *Gate) tellUsage() {
 	g.mu.Lock()
 	u := g.spend.owed
 	g.spend.owed = Usage{}
+	g.dirty = g.dirty || u != (Usage{})
 	g.mu.Unlock()
 	now, err := g.opts.Usage(u)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// The hold is of a day: the day is the current one before it is set.
+	g.rollDay(g.opts.Now())
 	if err != nil {
 		// Not taken: offered again with what was spent since.
 		if g.spend.owed.Model == "" {
@@ -114,10 +122,12 @@ func (g *Gate) tellUsage() {
 		g.spend.owed.Calls += u.Calls
 		g.spend.owed.Input += u.Input
 		g.spend.owed.Output += u.Output
+		g.dirty = true
 		return
 	}
 	if now != g.spend.held {
 		g.spend.held = now
+		g.dirty = true
 		g.opts.Log.Info("laptops: the core's allowance for the decision model", "held", now)
 	}
 }

@@ -46,8 +46,10 @@ type Foreseer interface {
 // fore is all an instance keeps of a laptop's warning.
 type fore struct {
 	key uint64 // which part and reason
-	why uint8  // the reason, by its place in Gate.kinds
-	at  int64  // when it was last told, unix seconds
+	// reason is what the laptop gave as the reason, as it gave it (cut to
+	// MaxName): it is the laptop's free text and takes no place in Gate.kinds.
+	reason string
+	at     int64 // when it was last told, unix seconds
 	// calm is the decision model's word that this warning needs no person:
 	// the laptop is listed ready while it stands.
 	calm bool
@@ -79,7 +81,11 @@ func (g *Gate) Warn(host string, w Warning) {
 		return
 	}
 	old, had := g.fores[host]
-	g.fores[host] = fore{key: key, why: g.kindPlace(w.Reason), at: now.Unix(), calm: had && old.key == key && old.calm}
+	if !had && !g.roomLocked(false) {
+		g.mu.Unlock()
+		return
+	}
+	g.fores[host] = fore{key: key, reason: w.Reason, at: now.Unix(), calm: had && old.key == key && old.calm}
 	g.dirty = true
 	if had && old.key == key && now.Unix()-old.at < int64(g.opts.Whole/time.Second) {
 		g.mu.Unlock()
@@ -130,8 +136,14 @@ func (g *Gate) foresee(ctx context.Context, j judged) *Verdict {
 		verdict = &v
 	}
 	g.mu.Lock()
-	if f, ok := g.fores[j.cur.Host]; ok && verdict != nil && f.key == warningKey(*j.warn) {
-		f.calm = !verdict.Attention
+	if f, ok := g.fores[j.cur.Host]; ok && f.key == warningKey(*j.warn) {
+		// A fresh verdict replaces the last one. When none came back (the model
+		// did not answer, a cap or the core's hold stopped the question, the queue
+		// was full) the last one stands: a failure of a moment does not raise a
+		// warning the model had cleared.
+		if verdict != nil {
+			f.calm = !verdict.Attention
+		}
 		g.fores[j.cur.Host] = f
 		g.dirty = true
 	}
