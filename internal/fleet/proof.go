@@ -17,6 +17,19 @@ import (
 	"time"
 )
 
+// RouteHeader carries what a gateway in front spreads laptops over several
+// spots by: the first hexadecimal digits of the SHA-256 of the laptop's
+// name. It decides only which spot takes the report, and the spot holds it
+// against the certificate: a laptop cannot be heard under a key that is not
+// its own name's. A laptop that sends none is taken as it is.
+const RouteHeader = "x-laptop-route"
+
+// RouteKey is the routing key of the laptop called name.
+func RouteKey(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:4])
+}
+
 // A laptop proves each report is its own. A certificate alone proves
 // nothing: it is public, and whoever can reach this server could show any
 // laptop's. So a report carries the laptop's certificate and a signature,

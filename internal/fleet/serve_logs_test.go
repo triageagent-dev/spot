@@ -96,6 +96,15 @@ func TestServer_TakesALaptopsWarningsOnlySigned(t *testing.T) {
 	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof), req); err != nil {
 		t.Fatalf("signed warnings were refused: %v", err)
 	}
+	// A request routed by a key that is not of its certificate's name is refused; by its own, taken.
+	_, proofR, _ := Prove(leaf, key, body, time.Now().Add(4*time.Second))
+	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proofR, RouteHeader, RouteKey("another-laptop")), req); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("a request routed by another laptop's key: %v, want Unauthenticated", err)
+	}
+	_, proofS, _ := Prove(leaf, key, body, time.Now().Add(5*time.Second))
+	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proofS, RouteHeader, RouteKey("lap-1")), req); err != nil {
+		t.Fatalf("a request routed by its own key was refused: %v", err)
+	}
 	// A revoked laptop is refused though its certificate still reads as valid.
 	srv.SetRevoked([]string{"lap-1"})
 	_, proof2, _ := Prove(leaf, key, body, time.Now().Add(time.Second))

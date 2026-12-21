@@ -186,6 +186,10 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 		if err == nil {
 			err = s.allowed(name)
 		}
+		// A request that says which spot it is for says so by its own name.
+		if route := r.Header.Values(RouteHeader); err == nil && len(route) > 0 && (len(route) > 1 || route[0] != RouteKey(name)) {
+			err = errors.New("the request is routed by a key that is not of its certificate's name")
+		}
 		if err != nil {
 			s.refuse(err)
 			if !isGRPC {
