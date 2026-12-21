@@ -51,8 +51,13 @@ const (
 // and never one of the lines itself.
 func quoted(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	s = strings.ReplaceAll(s, quoteOpen, "")
-	return strings.ReplaceAll(s, quoteClose, "")
+	// Taking one out can join the parts around it into another: go on until
+	// neither stands.
+	for strings.Contains(s, quoteOpen) || strings.Contains(s, quoteClose) {
+		s = strings.ReplaceAll(s, quoteOpen, "")
+		s = strings.ReplaceAll(s, quoteClose, "")
+	}
+	return s
 }
 
 // NewDecisionModel returns a DecisionModel for url; model "" takes the
