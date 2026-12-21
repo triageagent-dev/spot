@@ -629,6 +629,8 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 	// also tells how many the server refused.
 	var srv *fleet.Server
 	var gate *fleet.Gate
+	const helloEvery = time.Minute
+	var lastHello time.Time // touched by the gate's one state teller only
 	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
 		State: func(a fleet.Attention) {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -640,8 +642,13 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			if srv != nil {
 				refused = srv.Refused.Load()
 			}
-			if err := events.Hello(c, cfg.FleetGroup+"-fleet", cfg.Version, time.Minute, fleet.Counts(a, gate, refused), fleet.AttentionNote(a)); err != nil {
-				log.Warn("laptops: the hello was not taken", "err", err)
+			// The hello is the spot's own, under its own name, once a minute: the
+			// state above is told after every change as well.
+			if now := time.Now(); now.Sub(lastHello) >= helloEvery-5*time.Second {
+				lastHello = now
+				if err := events.Hello(c, cfg.Name, cfg.Version, helloEvery, fleet.Counts(a, gate, refused), fleet.AttentionNote(a)); err != nil {
+					log.Warn("laptops: the hello was not taken", "err", err)
+				}
 			}
 		},
 		Send: func(p *fleet.Payload) bool {
