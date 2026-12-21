@@ -168,3 +168,13 @@ func TestThePollCarriesTriasRequestsForATurnerWithoutAModel(t *testing.T) {
 		t.Fatalf("requests: %q", asks)
 	}
 }
+
+// A fleet spot tells the core it runs no model, whatever provider it was
+// given, so the core hands it its requests and makes no task actor for them.
+func TestAFleetSpotReportsNoModel(t *testing.T) {
+	s, _ := bookSupervisor(t)
+	s.cfg.Fleet = true
+	if c := s.reportedConfig(); c.Provider != "none" || c.Model != "" {
+		t.Fatalf("config of a fleet spot: %+v", c)
+	}
+}

@@ -2376,10 +2376,12 @@ func (s *Supervisor) reportStats(force bool) {
 // reportedConfig is the spot's limits and choices as the core is told them.
 func (s *Supervisor) reportedConfig() *triggers.Config {
 	c := s.cfg
-	if c.LLMProvider == config.ProviderNone {
+	if c.LLMProvider == config.ProviderNone || c.Fleet {
+		// A fleet spot runs no model either: it answers from its own state,
+		// and the core must not hand its requests to an actor that would.
 		// No model: nothing of a model's limits, tools or rules to tell.
 		return &triggers.Config{
-			Provider: c.LLMProvider,
+			Provider: config.ProviderNone,
 			MinWake:  c.MinWake.String(), MaxWake: c.MaxWake.String(), MaxEdgeWakesHr: c.MaxEdgeWakesHr,
 		}
 	}
