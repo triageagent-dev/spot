@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,11 +35,48 @@ func TestGate_CountsReportingLaptopsAndForgetsSilentOnes(t *testing.T) {
 	}
 }
 
-// TestGate_ForgetAfterIsNeverUnderTwiceWhole: a laptop told whole only every
-// Whole is not forgotten between two of its whole reports.
-func TestGate_ForgetAfterIsNeverUnderTwiceWhole(t *testing.T) {
+// TestGate_ForgetAfterIsNeverUnderTwiceTheLiveWindow: a laptop is not
+// forgotten before it could have turned silent.
+func TestGate_ForgetAfterIsNeverUnderTwiceTheLiveWindow(t *testing.T) {
 	g := NewGate(GateOptions{ForgetAfter: time.Minute})
-	if g.opts.ForgetAfter != 2*DefaultWhole {
-		t.Fatalf("ForgetAfter = %v, want %v", g.opts.ForgetAfter, 2*DefaultWhole)
+	if g.opts.ForgetAfter != 2*liveWindow {
+		t.Fatalf("ForgetAfter = %v, want %v", g.opts.ForgetAfter, 2*liveWindow)
+	}
+}
+
+// TestGate_ForgetsBySilenceNotByTheLastWholeReport: a laptop that keeps
+// reporting the same state is not forgotten although it was last told whole
+// long ago; one that stopped is, also after a restart from File.
+func TestGate_ForgetsBySilenceNotByTheLastWholeReport(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	file := t.TempDir() + "/laptops.json"
+	opts := GateOptions{Now: func() time.Time { return now }, ForgetAfter: 30 * time.Minute, File: file}
+	g := NewGate(opts)
+	rep := func(g *Gate, host string) {
+		g.Observe(Report{Host: host, At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	}
+	rep(g, "steady")
+	rep(g, "gone")
+	for i := 0; i < 50; i++ {
+		now = now.Add(time.Minute)
+		rep(g, "steady")
+	}
+	g.save()
+	g = NewGate(opts)
+	a := g.NeedAttention()
+	if a.Of != 1 || a.Silent != 0 || g.Len() != 1 || g.Forgotten.Load() != 1 {
+		t.Fatalf("after a restart: of=%d silent=%d known=%d forgotten=%d", a.Of, a.Silent, g.Len(), g.Forgotten.Load())
+	}
+}
+
+// TestGate_LookupListsTheFewReporting: a question that names no laptop lists
+// those reporting when they are few.
+func TestGate_LookupListsTheFewReporting(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	g := NewGate(GateOptions{Now: func() time.Time { return now }})
+	g.Observe(Report{Host: "beta-win", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	g.Observe(Report{Host: "alpha-mac", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	if got := g.Lookup("which laptops report now?"); !strings.Contains(got, "Reporting now: alpha-mac, beta-win.") {
+		t.Fatalf("lookup: %s", got)
 	}
 }
