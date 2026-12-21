@@ -58,8 +58,9 @@ func (e *Events) State(ctx context.Context, a Attention) error {
 	u.Path, u.RawQuery = "/events/status/", ""
 	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": true, "degraded": []any{}}
 	if a.Need > 0 {
-		// Ready of total: the share of the group that is well.
-		body["degraded"] = []any{map[string]string{"service": e.Group, "status": fmt.Sprintf("%d/%d", a.Of-a.Need, a.Of)}}
+		// Ready of total first, which the intake reads the share of the group
+		// that is well from, then what needs attention in words.
+		body["degraded"] = []any{map[string]string{"service": e.Group, "status": fmt.Sprintf("%d/%d %s", a.Of-a.Need, a.Of, attentionLine(a))}}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

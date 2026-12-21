@@ -148,7 +148,7 @@ func TestEvents_AGroupReportsItsState(t *testing.T) {
 		t.Fatalf("event = %v", bodies[0])
 	}
 	deg := bodies[1]["degraded"].([]any)
-	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "2/3" ||
+	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "2/3 1 of 3 laptops need attention · volume 1 · 1 new in the last hour · latest: lap-7" ||
 		bodies[1]["reporter"] != "spot-1" || bodies[1]["declare"] != true {
 		t.Fatalf("state = %v", bodies[1])
 	}
