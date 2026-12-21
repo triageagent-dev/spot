@@ -494,7 +494,7 @@ func (g *Gate) save() {
 		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen}
 	}
 	for h, f := range g.fores {
-		out.Fores[h] = savedFore{Key: f.key, Reason: g.kindName(f.why), At: f.at}
+		out.Fores[h] = savedFore{Key: f.key, Reason: g.kindName(f.why), At: f.at, Calm: f.calm}
 	}
 	g.dirty = false
 	g.mu.Unlock()
@@ -534,7 +534,7 @@ func (g *Gate) load() {
 		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: max(m.Seen, m.Whole)}
 	}
 	for h, f := range in.Fores {
-		g.fores[h] = fore{key: f.Key, why: g.kindPlace(f.Reason), at: f.At}
+		g.fores[h] = fore{key: f.Key, why: g.kindPlace(f.Reason), at: f.At, calm: f.Calm}
 	}
 	g.spend.day, g.spend.tokens = in.Day, in.DecisionTokens
 }
@@ -568,6 +568,7 @@ type savedFore struct {
 	Key    uint64 `json:"k"`
 	Reason string `json:"r,omitempty"`
 	At     int64  `json:"a"`
+	Calm   bool   `json:"c,omitempty"`
 }
 
 // Start runs the gate until ctx ends.
