@@ -6,8 +6,8 @@
 # and everything else to triage-core-gclb-https.
 #
 # A template, as spots-gw.yaml is: put your own values in place of every
-# `<...>` (the namespaces, the public host the laptops report to, the balancer's
-# Cloud Armor policy and the core's namespace) before you apply it.
+# `<...>` (the namespaces, the public host the laptops report to and the balancer's
+# Cloud Armor policy) before you apply it.
 ---
 # The laptop hop main gateway -> spot gateway: both sides hold a certificate
 # of the spots' own authority (issuer mcp-ca).
@@ -44,13 +44,9 @@ spec:
     port: 80
     protocol: HTTP
     allowedRoutes:
-      namespaces: &routes
-        # Only the namespaces whose routes this gateway serves: the spots'
-        # (the laptops' route below) and the core's.
-        from: Selector
-        selector:
-          matchExpressions:
-          - {key: kubernetes.io/metadata.name, operator: In, values: [<spots-namespace>, <core-namespace>]}
+      namespaces:
+        # The gateway is shared: routes of other namespaces attach to it too.
+        from: All
   # The load balancer reaches the gateway over TLS on this listener.
   - name: https
     port: 443
@@ -62,7 +58,8 @@ spec:
         kind: Secret
         name: triage-core-gclb-tls
     allowedRoutes:
-      namespaces: *routes
+      namespaces:
+        from: All
 ---
 # Laptop reports: main gateway -> spot gateway's laptop listener, mutual TLS.
 apiVersion: agentgateway.dev/v1alpha1
