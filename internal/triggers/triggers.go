@@ -142,6 +142,10 @@ type Control struct {
 	Task string `json:"task,omitempty"`
 	// Why is the words of a person who asks for a wake (op "wake").
 	Why string `json:"why,omitempty"`
+	// Q, Offset and Limit page a list a spot keeps (op "laptops").
+	Q      string `json:"q,omitempty"`
+	Offset int    `json:"offset,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
 }
 
 // TaskLine is one wake the spot has in hand: running, or a task waiting for a
@@ -162,6 +166,8 @@ type ControlResult struct {
 	OK    bool       `json:"ok"`
 	Msg   string     `json:"msg,omitempty"`
 	Tasks []TaskLine `json:"tasks,omitempty"`
+	// Body is the answer of a list op ("laptops"), JSON.
+	Body string `json:"body,omitempty"`
 }
 
 // The longest key and title a task line or an activity line carries.

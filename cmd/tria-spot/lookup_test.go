@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/agent"
 	"github.com/triageagent-dev/spot/internal/edges"
 	"github.com/triageagent-dev/spot/internal/fleet"
+	"github.com/triageagent-dev/spot/internal/triggers"
 )
 
 type said struct {
@@ -36,5 +38,26 @@ func TestLaptopsTurn_AnswersEachRequestFromTheGate(t *testing.T) {
 	}
 	if !strings.Contains(res.Summary, "1 requests answered") || res.Model != "none" {
 		t.Fatalf("summary: %+v", res)
+	}
+}
+
+// TestWithLaptops_PagesTheGateAndPassesTheRest: the control "laptops" is
+// answered from the gate; any other goes on.
+func TestWithLaptops_PagesTheGateAndPassesTheRest(t *testing.T) {
+	now := time.Now()
+	g := fleet.NewGate(fleet.GateOptions{Now: func() time.Time { return now }})
+	g.Observe(fleet.Report{Host: "alpha-mac", At: now, Parts: []fleet.Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	passed := false
+	f := withLaptops(g, func(_ context.Context, c triggers.Control) triggers.ControlResult {
+		passed = true
+		return triggers.ControlResult{ID: c.ID, OK: true}
+	})
+	res := f(context.Background(), triggers.Control{ID: "c1", Op: "laptops", Q: "alpha"})
+	var page fleet.LaptopPage
+	if !res.OK || json.Unmarshal([]byte(res.Body), &page) != nil || page.Matched != 1 || page.Rows[0].Host != "alpha-mac" || passed {
+		t.Fatalf("laptops: %+v", res)
+	}
+	if f(context.Background(), triggers.Control{ID: "c2", Op: "list"}); !passed {
+		t.Fatal("another control did not go on")
 	}
 }

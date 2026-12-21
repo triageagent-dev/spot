@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -355,7 +356,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	}
 	if stream != nil {
 		sup.SetTrigger(stream)
-		stream.SetControl(sup.Control)
+		stream.SetControl(withLaptops(gate, sup.Control))
 	}
 	if err := sup.Run(ctx); err != nil {
 		log.Error("supervisor", "err", err)
@@ -797,4 +798,25 @@ func taskOrNone(perDay int, task func(context.Context, string, string) error) fu
 		return nil
 	}
 	return task
+}
+
+// opLaptops is the control that pages the laptops a fleet spot knows.
+const opLaptops = "laptops"
+
+// withLaptops answers the control "laptops" from the gate, with no model, and
+// hands every other control to next. Without a gate it is next.
+func withLaptops(gate *fleet.Gate, next triggers.ControlFunc) triggers.ControlFunc {
+	if gate == nil {
+		return next
+	}
+	return func(ctx context.Context, c triggers.Control) triggers.ControlResult {
+		if c.Op != opLaptops {
+			return next(ctx, c)
+		}
+		raw, err := json.Marshal(gate.List(c.Q, c.Offset, c.Limit))
+		if err != nil {
+			return triggers.ControlResult{ID: c.ID, Msg: err.Error()}
+		}
+		return triggers.ControlResult{ID: c.ID, OK: true, Body: string(raw)}
+	}
 }
