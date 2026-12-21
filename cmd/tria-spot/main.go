@@ -249,7 +249,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			// request, which the process then waits for.
 			handler := l.Handler()
 			if cfg.Fleet {
-				if gate, handler, err = laptops(ctx, cfg, l, handler, log); err != nil {
+				if gate, handler, err = laptops(ctx, cfg, l, led, handler, log); err != nil {
 					log.Error("laptops", "err", err)
 					return 1
 				}
@@ -610,7 +610,17 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 // the core's requests come to, and a laptop that needs attention or is well
 // again becomes an event at the event intake. It returns the gate and the handler that
 // takes the reports before next.
-func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http.Handler, log *slog.Logger) (*fleet.Gate, http.Handler, error) {
+func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledger.Ledger, next http.Handler, log *slog.Logger) (*fleet.Gate, http.Handler, error) {
+	mayTask := func() error {
+		b, known := l.Budget()
+		switch {
+		case known && b.Blocked:
+			return errors.New("the core holds this spot until 00:00 UTC")
+		case cfg.DailyTokenCeil > 0 && (led.CeilingReached(cfg.DailyTokenCeil) || (known && b.Own >= cfg.DailyTokenCeil)):
+			return errors.New("this spot is past its own token ceiling for the day")
+		}
+		return nil
+	}
 	roots, err := fleet.ParseRoots(cfg.FleetClientCA)
 	if err != nil {
 		return nil, nil, err
@@ -632,6 +642,17 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 	const helloEvery = time.Minute
 	var lastHello time.Time // touched by the gate's one state teller only
 	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
+		DecisionTokensPerDay: cfg.FleetDecisionsDailyTokens, TasksPerDay: cfg.FleetTasksPerDay,
+		// A task actor spends on this spot's account: none is started once the
+		// spot is past its own ceiling for the day or the core holds it.
+		MayTask: mayTask,
+		// The core counts the decision model's calls against the workspace's
+		// allowance, and says when it is used up.
+		Usage: func(u fleet.Usage) (bool, error) {
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			return l.ReportDecisions(c, triggers.Turn{Model: u.Model, Calls: u.Calls, Input: u.Input, Output: u.Output})
+		},
 		// A piece of work runs on a task actor of its own when the core makes them.
 		Task: func(c context.Context, title, goal string) error {
 			if !l.TasksOffered() {

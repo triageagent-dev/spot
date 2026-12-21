@@ -3,7 +3,6 @@ package fleet
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -42,19 +41,16 @@ func proofBytes(at int64, digest [sha256.Size]byte) []byte {
 }
 
 // Prove signs a report for sending and returns the two header values. The
-// key is the laptop's: ECDSA or Ed25519.
+// key is the laptop's: ECDSA on P-256, the only key a device's certificate
+// holds and the only one the server takes.
 func Prove(leafDER []byte, key crypto.Signer, body []byte, at time.Time) (cert, proof string, err error) {
 	msg := proofBytes(at.Unix(), sha256.Sum256(body))
-	var sig []byte
-	switch key.Public().(type) {
-	case *ecdsa.PublicKey:
-		sum := sha256.Sum256(msg)
-		sig, err = key.Sign(rand.Reader, sum[:], crypto.SHA256)
-	case ed25519.PublicKey:
-		sig, err = key.Sign(rand.Reader, msg, crypto.Hash(0))
-	default:
-		err = errors.New("the laptop's key is neither ECDSA nor Ed25519")
+	pub, ok := key.Public().(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return "", "", errors.New("the laptop's key is not ECDSA on P-256")
 	}
+	sum := sha256.Sum256(msg)
+	sig, err := key.Sign(rand.Reader, sum[:], crypto.SHA256)
 	if err != nil {
 		return "", "", err
 	}
@@ -120,6 +116,10 @@ func checkCert(certs []string, roots *x509.CertPool, workspace string, now time.
 	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
 	if !ok || pub.Curve != elliptic.P256() {
 		return nil, "", fmt.Errorf("certificate %q does not hold a device's key", name)
+	}
+	// A certificate that says what its key is for must say it signs.
+	if leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return nil, "", fmt.Errorf("certificate %q is not for signing", name)
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return nil, "", fmt.Errorf("certificate %q: %w", name, err)

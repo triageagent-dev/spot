@@ -77,6 +77,7 @@ func (g *Gate) Warn(host string, w Warning) {
 	}
 	old, had := g.fores[host]
 	g.fores[host] = fore{key: key, why: g.kindPlace(w.Reason), at: now.Unix()}
+	g.dirty = true
 	if had && old.key == key && now.Unix()-old.at < int64(g.opts.Whole/time.Second) {
 		g.mu.Unlock()
 		return
@@ -106,9 +107,17 @@ func (g *Gate) foresee(ctx context.Context, j judged) *Verdict {
 		g.mu.Unlock()
 		return nil
 	}
+	if !g.mayDecide() {
+		g.Capped.Add(1)
+		g.mu.Lock()
+		g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn})
+		g.mu.Unlock()
+		return nil
+	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	v, err := f.Foresee(c, j.cur.Host, j.cur.Description, *j.warn)
 	cancel()
+	g.metered()
 	var verdict *Verdict
 	if err != nil {
 		g.DecideErrors.Add(1)
@@ -126,12 +135,14 @@ func (g *Gate) foresee(ctx context.Context, j judged) *Verdict {
 // Foresee implements Foreseer.
 func (d *DecisionModel) Foresee(ctx context.Context, host, description string, w Warning) (Verdict, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Computer %s", host)
+	fmt.Fprintf(&b, "Computer %s.\nEvery part of it is ready now. The computer follows its own readings day by day and warns of one of them.\n", host)
+	b.WriteString(quoteRule)
+	b.WriteString(quoteOpen + "\n")
 	if description != "" {
-		fmt.Fprintf(&b, " (%s)", description)
+		fmt.Fprintf(&b, "Description: %s\n", quoted(description))
 	}
-	b.WriteString(".\nEvery part of it is ready now. The computer follows its own readings day by day and warns of one of them:\n")
-	fmt.Fprintf(&b, "- %s %s: %s\n", w.Kind, w.Part, strings.Join(strings.Fields(w.Message), " "))
+	fmt.Fprintf(&b, "- %s %s: %s\n", quoted(w.Kind), quoted(w.Part), quoted(w.Message))
+	b.WriteString(quoteClose + "\n")
 	yes, reason, err := d.ask(ctx, b.String(), decisionQuestion{Type: "noul",
 		Instructions: "If nobody acts, will this computer need a person's attention because of what it warns of?",
 		Criteria: map[string]string{
@@ -158,9 +169,9 @@ const maxTaskGoal = 3800
 func taskOf(j judged, v Verdict) (title, goal string) {
 	var b strings.Builder
 	if j.warn != nil {
-		title = "Laptops warn: " + j.warn.Kind + " " + j.warn.Reason
-		fmt.Fprintf(&b, "Laptops of this workspace began to warn of themselves while every part is still ready. The first is %s. It follows its own readings day by day and says:\n- %s %s: %s\n",
-			j.cur.Host, j.warn.Kind, j.warn.Part, strings.Join(strings.Fields(j.warn.Message), " "))
+		title = cut("Laptops warn: "+quoted(j.warn.Kind+" "+j.warn.Reason), MaxName)
+		fmt.Fprintf(&b, "Laptops of this workspace began to warn of themselves while every part is still ready. The first is %s. It follows its own readings day by day and says what stands below.\n%s%s\n- %s %s: %s\n%s\n",
+			j.cur.Host, quoteRule, quoteOpen, quoted(j.warn.Kind), quoted(j.warn.Part), quoted(j.warn.Message), quoteClose)
 	} else {
 		title = "Laptops with a part not ready, first " + j.cur.Host
 		b.WriteString("Laptops of this workspace began to report a part that is not ready. The first:\n")

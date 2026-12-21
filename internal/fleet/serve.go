@@ -62,6 +62,7 @@ type Server struct {
 	listed     chan struct{}
 	listedOnce sync.Once
 	listedInit sync.Once
+	waiting    atomic.Int64 // requests waiting for the first list
 
 	// File, when set, keeps each laptop's newest signing time across runs of
 	// the spot, so a request taken by an earlier run is not taken again by
@@ -117,15 +118,29 @@ var listWait = 10 * time.Second
 // errNoList is said while the server has no list of revoked laptops yet.
 var errNoList = errors.New("the server does not know yet which laptops were revoked, send again")
 
-// allowed reports whether a laptop of a valid certificate may report now.
-func (s *Server) allowed(name string) error {
+// maxListWaiters is how many requests may wait for the first list at once.
+// One past it is sent away with "send again" at once: while the core is slow
+// to give the list a fleet's requests would otherwise each hold a stream of
+// the connection in front for the whole wait.
+const maxListWaiters = 256
+
+// allowed reports whether a laptop of a valid certificate may report now. A
+// request that comes before the first list waits for it, as long as its
+// sender does.
+func (s *Server) allowed(ctx context.Context, name string) error {
 	m := s.revoked.Load()
-	if m == nil {
+	if m == nil && s.waiting.Add(1) <= maxListWaiters {
+		t := time.NewTimer(listWait)
 		select {
 		case <-s.wait():
 			m = s.revoked.Load()
-		case <-time.After(listWait):
+		case <-ctx.Done():
+		case <-t.C:
 		}
+		t.Stop()
+		s.waiting.Add(-1)
+	} else if m == nil {
+		s.waiting.Add(-1)
 	}
 	if m == nil {
 		return errNoList
@@ -184,7 +199,7 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 			err = errors.New("a laptop reports with its certificate and a signature of the report")
 		}
 		if err == nil {
-			err = s.allowed(name)
+			err = s.allowed(r.Context(), name)
 		}
 		if err != nil {
 			s.refuse(err)
@@ -230,7 +245,7 @@ func (s *Server) signedCall(ctx context.Context, req any, _ *grpc.UnaryServerInf
 		return nil, status.Error(codes.InvalidArgument, "the request does not read")
 	}
 	md, _ := metadata.FromIncomingContext(ctx)
-	name, err := s.sender(md.Get(ProofCertHeader), md.Get(ProofHeader), body)
+	name, err := s.sender(ctx, md.Get(ProofCertHeader), md.Get(ProofHeader), body)
 	if err != nil {
 		s.refuse(err)
 		return nil, status.Error(codes.Unauthenticated, err.Error())
@@ -249,7 +264,7 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(na
 		http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	name, err := s.sender(r.Header.Values(ProofCertHeader), r.Header.Values(ProofHeader), raw)
+	name, err := s.sender(r.Context(), r.Header.Values(ProofCertHeader), r.Header.Values(ProofHeader), raw)
 	if err != nil {
 		s.refuse(err)
 		http.Error(w, err.Error(), http.StatusUnauthorized)
@@ -266,13 +281,13 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(na
 // held, it is not older than the laptop's last one and it was not taken
 // before. Both tables hold only what was signed inside the time a signature
 // holds: an older request is refused by its time alone.
-func (s *Server) sender(certs, proofs []string, body []byte) (string, error) {
+func (s *Server) sender(ctx context.Context, certs, proofs []string, body []byte) (string, error) {
 	now := time.Now()
 	who, err := checkProof(certs, proofs, body, s.Roots, s.Workspace, now)
 	if err != nil {
 		return "", err
 	}
-	if err := s.allowed(who.Name); err != nil {
+	if err := s.allowed(ctx, who.Name); err != nil {
 		return "", err
 	}
 	s.mu.Lock()

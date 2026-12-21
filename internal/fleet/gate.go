@@ -35,6 +35,10 @@ const (
 	// many may wait; one past it goes to the core without a verdict.
 	gateDeciders = 8
 	gateQueue    = 2000
+	// gateJudgeEvery is the least time between two questions to the decision
+	// model about one laptop: a laptop whose parts come and go is told to the
+	// core at every change, and judged once in this time.
+	gateJudgeEvery = time.Hour
 )
 
 // Decider judges a computer's change of state: prev is nil at first sight.
@@ -54,6 +58,24 @@ type GateOptions struct {
 	// error (the core makes no tasks, or its cap is reached) leaves the
 	// piece to Decide.
 	Task func(ctx context.Context, title, goal string) error
+	// MayTask, when set, is asked before a task actor is started; an error
+	// (the spot is past its own token ceiling, or the core holds it) starts
+	// none. A task actor's model calls are on this spot's account.
+	MayTask func() error
+	// TasksPerDay is the most task actors started in a UTC day, 0 for
+	// DefaultTasksPerDay; TaskEvery is the least time between two looks into
+	// one kind of problem, 0 for DefaultTaskEvery.
+	TasksPerDay int
+	TaskEvery   time.Duration
+	// DecisionTokensPerDay is the most tokens the decision model is asked
+	// with in a UTC day; past it a change goes to the core without a verdict.
+	// 0 is no cap of the spot's own: the core's allowance still holds.
+	DecisionTokensPerDay int64
+	// Usage, when set, is told once a minute what the calls of the decision
+	// model cost since it was last told, and answers whether the core holds
+	// further calls (the workspace's allowance for the day is used up). What
+	// it could not take is offered again.
+	Usage func(Usage) (held bool, err error)
 	// Whole is how often an unchanged computer is told whole.
 	Whole time.Duration
 	// State, when set, is told what needs attention now: after a turn that
@@ -72,6 +94,7 @@ type mark struct {
 	bad   bool   // a part was not ready in it
 	why   uint8  // which kind of part was not ready: its place in Gate.kinds, 0 for none
 	since int64  // since when a part has not been ready, unix seconds
+	asked int64  // when the decision model was last asked about it, unix seconds
 }
 
 // Attention is what needs attention among the computers of an instance: how
@@ -109,9 +132,11 @@ type Gate struct {
 	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
 	fores   map[string]fore // the laptops that warned of themselves
-	// looked holds the kinds of problem a task actor was started for and
-	// that some laptop still has: one look for a kind, not one for a laptop.
-	looked map[string]bool
+	// looked holds when a task actor was last started for a kind of problem:
+	// one look for a kind in TaskEvery, not one for a laptop, and not one
+	// more each time the last laptop that has it is well again.
+	looked map[string]int64
+	spend  spend
 	judge  chan judged
 	dirty  bool // the marks changed since they were last written to File
 	// toldState is when the group's state was last told; only Start's own
@@ -122,6 +147,10 @@ type Gate struct {
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
 	// Tasks is how many kinds of problem were handed to a task actor.
 	Tasks atomic.Int64
+	// Capped is how many changes and warnings went to the core without a
+	// verdict because a cap held the question back: the day's tokens, the
+	// core's allowance, or one question a laptop in gateJudgeEvery.
+	Capped atomic.Int64
 	// Warnings is how many warnings laptops gave, Forecasts how many were
 	// told to the core; Foreseen is how many laptops turned not ready after
 	// a warning, Unforeseen how many with none.
@@ -150,7 +179,13 @@ func NewGate(o GateOptions) *Gate {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, looked: map[string]bool{}, judge: make(chan judged, gateQueue)}
+	if o.TasksPerDay <= 0 {
+		o.TasksPerDay = DefaultTasksPerDay
+	}
+	if o.TaskEvery <= 0 {
+		o.TaskEvery = DefaultTaskEvery
+	}
+	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, looked: map[string]int64{}, judge: make(chan judged, gateQueue)}
 	g.load()
 	return g
 }
@@ -168,7 +203,6 @@ func (g *Gate) NeedAttention() Attention {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	a := Attention{Of: len(g.marks), ByKind: map[string]int{}}
-	has := map[string]bool{} // the kinds of problem some laptop has now
 	fresh := g.opts.Now().Add(-attentionNew).Unix()
 	type one struct {
 		host  string
@@ -181,7 +215,6 @@ func (g *Gate) NeedAttention() Attention {
 		}
 		bad = append(bad, one{host, m.since})
 		a.ByKind[g.kindName(m.why)]++
-		has[problemNotReady+g.kindName(m.why)] = true
 		if m.since >= fresh {
 			a.New++
 		}
@@ -197,14 +230,16 @@ func (g *Gate) NeedAttention() Attention {
 	for host, f := range g.fores {
 		if f.at < holds {
 			delete(g.fores, host)
+			g.dirty = true
 			continue
 		}
 		a.Forecast++
-		has[problemForecast+g.kindName(f.why)] = true
 	}
-	for k := range g.looked {
-		if !has[k] {
+	old := g.opts.Now().Add(-g.opts.TaskEvery).Unix()
+	for k, at := range g.looked {
+		if at < old {
 			delete(g.looked, k)
+			g.dirty = true
 		}
 	}
 	for _, b := range bad {
@@ -298,7 +333,7 @@ func (g *Gate) Observe(r Report) {
 		return
 	}
 	wasBad := known && old.bad
-	next := mark{state: m, whole: now.Unix(), bad: !healthy(r)}
+	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked}
 	if next.bad {
 		next.why, next.since = g.kindOf(r), now.Unix()
 		if wasBad && old.since != 0 {
@@ -321,6 +356,15 @@ func (g *Gate) Observe(r Report) {
 	// A verdict is asked when a part is not ready and that state is new. A
 	// computer whose parts are all ready again needs no judging.
 	ask := (g.opts.Decide != nil || g.opts.Task != nil) && !healthy(r) && (!known || old.state != m)
+	if ask && now.Unix()-old.asked < int64(gateJudgeEvery/time.Second) {
+		// Its parts come and go: the core is told, the model was asked already.
+		ask = false
+		g.Capped.Add(1)
+	}
+	if ask {
+		next.asked = now.Unix()
+		g.marks[r.Host] = next
+	}
 	if !ask {
 		g.changed = append(g.changed, state(r, m, nil, wasBad))
 		g.mu.Unlock()
@@ -364,21 +408,39 @@ func (g *Gate) lookInto(ctx context.Context, j judged, v *Verdict) {
 	if g.opts.Task == nil || j.first || v == nil || !v.Attention {
 		return
 	}
+	now := g.opts.Now()
 	g.mu.Lock()
+	g.rollDay(now)
 	kind := g.problemOf(j)
-	if g.looked[kind] {
+	if at, ok := g.looked[kind]; ok && now.Unix()-at < int64(g.opts.TaskEvery/time.Second) {
 		g.mu.Unlock()
 		return
 	}
-	g.looked[kind] = true
+	if g.spend.tasks >= g.opts.TasksPerDay {
+		g.mu.Unlock()
+		return
+	}
+	g.looked[kind] = now.Unix()
+	g.spend.tasks++
+	g.dirty = true
 	g.mu.Unlock()
-	c, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	title, goal := taskOf(j, *v)
-	if err := g.opts.Task(c, title, goal); err != nil {
+	err := error(nil)
+	if g.opts.MayTask != nil {
+		err = g.opts.MayTask()
+	}
+	if err == nil {
+		c, cancel := context.WithTimeout(ctx, 20*time.Second)
+		title, goal := taskOf(j, *v)
+		err = g.opts.Task(c, title, goal)
+		cancel()
+	}
+	if err != nil {
 		g.lastDecideError.Store("task: " + err.Error())
+		// None was started: the kind is looked into again, not at the next
+		// laptop that has it but once taskRetry has passed.
 		g.mu.Lock()
-		delete(g.looked, kind)
+		g.looked[kind] = now.Add(taskRetry - g.opts.TaskEvery).Unix()
+		g.spend.tasks--
 		g.mu.Unlock()
 		return
 	}
@@ -392,9 +454,17 @@ func (g *Gate) decide(ctx context.Context, j judged) *Verdict {
 		g.mu.Unlock()
 		return nil
 	}
+	if !g.mayDecide() {
+		g.Capped.Add(1)
+		g.mu.Lock()
+		g.changed = append(g.changed, state(j.cur, j.mark, nil, j.wasBad))
+		g.mu.Unlock()
+		return nil
+	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	v, err := g.opts.Decide.Decide(c, j.prev, j.cur)
 	cancel()
+	g.metered()
 	var verdict *Verdict
 	if err != nil {
 		g.DecideErrors.Add(1)
@@ -443,12 +513,15 @@ func (g *Gate) flushChanged() {
 			delete(g.marks, c.Host)
 		}
 		g.changed = g.changed[over:]
+		g.dirty = true
 	}
 	g.mu.Unlock()
 }
 
-// save writes the marks to File when they changed, so a spot that was
-// suspended does not take every laptop for a new one when it runs again.
+// save writes what the gate knows to File when it changed, so a spot that
+// was suspended does not take every laptop for a new one when it runs again,
+// does not look into a kind of problem a second time, and does not start the
+// day's allowances anew.
 func (g *Gate) save() {
 	if g.opts.File == "" {
 		return
@@ -458,9 +531,16 @@ func (g *Gate) save() {
 		g.mu.Unlock()
 		return
 	}
-	out := make(map[string]savedMark, len(g.marks))
+	out := savedGate{V: savedVersion, Marks: make(map[string]savedMark, len(g.marks)), Fores: make(map[string]savedFore, len(g.fores)),
+		Looked: make(map[string]int64, len(g.looked)), Day: g.spend.day, DecisionTokens: g.spend.tokens, Tasks: g.spend.tasks}
 	for h, m := range g.marks {
-		out[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since}
+		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked}
+	}
+	for h, f := range g.fores {
+		out.Fores[h] = savedFore{Key: f.key, Reason: g.kindName(f.why), At: f.at}
+	}
+	for k, at := range g.looked {
+		out.Looked[k] = at
 	}
 	g.dirty = false
 	g.mu.Unlock()
@@ -479,7 +559,8 @@ func (g *Gate) save() {
 	}
 }
 
-// load reads the marks an earlier run wrote.
+// load reads what an earlier run wrote: the whole of it, or the marks alone
+// as a run before the allowances wrote them.
 func (g *Gate) load() {
 	if g.opts.File == "" {
 		return
@@ -488,13 +569,38 @@ func (g *Gate) load() {
 	if err != nil {
 		return
 	}
-	var in map[string]savedMark
-	if json.Unmarshal(raw, &in) != nil {
-		return
+	var in savedGate
+	if json.Unmarshal(raw, &in) != nil || in.V != savedVersion {
+		in = savedGate{}
+		if json.Unmarshal(raw, &in.Marks) != nil {
+			return
+		}
 	}
-	for h, m := range in {
-		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since}
+	for h, m := range in.Marks {
+		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked}
 	}
+	for h, f := range in.Fores {
+		g.fores[h] = fore{key: f.Key, why: g.kindPlace(f.Reason), at: f.At}
+	}
+	for k, at := range in.Looked {
+		g.looked[k] = at
+	}
+	g.spend.day, g.spend.tokens, g.spend.tasks = in.Day, in.DecisionTokens, in.Tasks
+}
+
+// savedVersion marks a File that holds more than the marks.
+const savedVersion = 2
+
+// savedGate is what File holds.
+type savedGate struct {
+	V      int                  `json:"v"`
+	Marks  map[string]savedMark `json:"marks"`
+	Fores  map[string]savedFore `json:"fores,omitempty"`
+	Looked map[string]int64     `json:"looked,omitempty"`
+	// Day is the UTC day the two counts below are of.
+	Day            string `json:"day,omitempty"`
+	DecisionTokens int64  `json:"decisionTokens,omitempty"`
+	Tasks          int    `json:"tasks,omitempty"`
 }
 
 // savedMark is a mark as File holds it.
@@ -504,6 +610,14 @@ type savedMark struct {
 	Bad   bool   `json:"b,omitempty"`
 	Kind  string `json:"k,omitempty"`
 	Since int64  `json:"n,omitempty"`
+	Asked int64  `json:"a,omitempty"`
+}
+
+// savedFore is a laptop's warning as File holds it.
+type savedFore struct {
+	Key    uint64 `json:"k"`
+	Reason string `json:"r,omitempty"`
+	At     int64  `json:"a"`
 }
 
 // Start runs the gate until ctx ends.
@@ -538,15 +652,17 @@ func (g *Gate) Start(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
+			g.tellUsage()
 			g.save()
 			return nil
 		case <-changed.C:
 			g.flushChanged()
 		case <-minute.C:
+			g.tellUsage()
 			g.save()
 			g.tellState()
 			g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
-				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "tasks", g.Tasks.Load(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
+				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "capped", g.Capped.Load(), "decisionTokens", g.DecisionTokens(), "tasks", g.Tasks.Load(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
 				"foreseen", g.Foreseen.Load(), "unforeseen", g.Unforeseen.Load(), "lastDecideError", g.lastDecideError.Load())
 		}
 	}

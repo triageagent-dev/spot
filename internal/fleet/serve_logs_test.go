@@ -106,7 +106,7 @@ func TestServer_TakesALaptopsWarningsOnlySigned(t *testing.T) {
 	late := &Server{Workspace: "ws-1", Roots: roots}
 	go func() { time.Sleep(50 * time.Millisecond); late.SetRevoked(nil) }()
 	_, proof3, _ := Prove(leaf, key, body, time.Now().Add(2*time.Second))
-	if _, err := late.sender([]string{cert}, []string{proof3}, body); err != nil {
+	if _, err := late.sender(context.Background(), []string{cert}, []string{proof3}, body); err != nil {
 		t.Fatalf("a request that came before the list was not held for it: %v", err)
 	}
 	// What one run took, the next run does not take again.
@@ -115,17 +115,17 @@ func TestServer_TakesALaptopsWarningsOnlySigned(t *testing.T) {
 	next := &Server{Workspace: "ws-1", Roots: roots, File: late.File}
 	next.SetRevoked(nil)
 	next.LoadLast()
-	if _, err := next.sender([]string{cert}, []string{proof3}, body); err == nil {
+	if _, err := next.sender(context.Background(), []string{cert}, []string{proof3}, body); err == nil {
 		t.Fatal("a request an earlier run took was taken again after a restart")
 	}
 	_, proof4, _ := Prove(leaf, key, body, time.Now().Add(3*time.Second))
-	if _, err := next.sender([]string{cert}, []string{proof4}, body); err != nil {
+	if _, err := next.sender(context.Background(), []string{cert}, []string{proof4}, body); err != nil {
 		t.Fatalf("a newer request was refused after a restart: %v", err)
 	}
 	// A server that was never told who is revoked takes nothing.
 	listWait = 100 * time.Millisecond
 	fresh := &Server{Workspace: "ws-1", Roots: roots}
-	if _, err := fresh.sender([]string{cert}, []string{proof2}, body); err == nil {
+	if _, err := fresh.sender(context.Background(), []string{cert}, []string{proof2}, body); err == nil {
 		t.Fatal("a server with no list of revoked laptops took a report")
 	}
 }

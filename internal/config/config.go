@@ -92,9 +92,13 @@ type Config struct {
 	FleetDecisionsURL   string
 	FleetDecisionsModel string
 	FleetClientCA       string
-	AnthropicKeyFile    string
-	GeminiKeyFile       string
-	IdentityTokenFile   string
+	// FleetDecisionsDailyTokens is the most tokens the decision model is asked
+	// with in a UTC day; FleetTasksPerDay the most task actors started in one.
+	FleetDecisionsDailyTokens int64
+	FleetTasksPerDay          int
+	AnthropicKeyFile          string
+	GeminiKeyFile             string
+	IdentityTokenFile         string
 	// IdentityTokenFromCore makes the identity token of federation one the
 	// core signs for this spot, asked over the link at every exchange (the
 	// core's ADR-123); only with --runtime=substrate, in place of the file.
@@ -290,6 +294,8 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.FleetEventsURL, "fleet-events-url", "", "the event intake the laptop function posts to, with the source's path, for example https://events.example.com/events/laptops/ (required with --fleet). The egress puts the source's token on the request")
 	fs.StringVar(&c.FleetDecisionsURL, "fleet-decisions-url", "", "the decision model asked about a laptop's change of state (Gemini Decisions format); empty sends a change without a verdict")
 	fs.StringVar(&c.FleetDecisionsModel, "fleet-decisions-model", "", "the decision model's name; empty takes gemini-decision-1")
+	fs.Int64Var(&c.FleetDecisionsDailyTokens, "fleet-decisions-daily-tokens", 1_000_000, "tokens per UTC day the decision model is asked with about laptops; past it a change goes to the core without a verdict. 0 leaves the core's allowance for the workspace as the only cap")
+	fs.IntVar(&c.FleetTasksPerDay, "fleet-tasks-per-day", 24, "task actors the laptop function starts per UTC day, one for a kind of problem; each is a model with tools on this spot's account")
 	fs.StringVar(&c.FleetClientCA, "fleet-client-ca", "", "the base64 of the PEM of the laptops' certificate authority (required with --fleet)")
 	fs.StringVar(&c.Command, "command", "", "the program a spot with no model runs on a wake, and its arguments, separated by spaces (required with --llm-provider=none, rejected otherwise)")
 	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
@@ -711,6 +717,9 @@ func (c *Config) Validate() error {
 		}
 	default:
 		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini, none", c.LLMProvider))
+	}
+	if c.FleetDecisionsDailyTokens < 0 || c.FleetTasksPerDay < 0 {
+		errs = append(errs, errors.New("--fleet-decisions-daily-tokens and --fleet-tasks-per-day must not be negative"))
 	}
 	if c.Fleet && (c.LLMProvider != ProviderNone || !c.Substrate() || c.FleetClientCA == "" || c.FleetEventsURL == "") {
 		errs = append(errs, errors.New("--fleet goes with --llm-provider=none, --runtime=substrate, --fleet-client-ca and --fleet-events-url"))

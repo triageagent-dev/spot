@@ -266,12 +266,16 @@ func (*sees) Foresee(context.Context, string, string, Warning) (Verdict, error) 
 }
 
 // The decision model judges every laptop. A task actor is started for a kind
-// of problem, once while laptops have it: not for each laptop.
+// of problem once in a day: not for each laptop, and not again each time the
+// kind is over and comes back.
 func TestGate_ATaskActorLooksIntoAKindOfProblemNotEachLaptop(t *testing.T) {
 	var mu sync.Mutex
 	var goals []string
 	full := false
-	g := NewGate(GateOptions{Decide: &sees{}, Send: func(*Payload) bool { return true },
+	clock := time.Unix(1766000000, 0)
+	now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	pass := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	g := NewGate(GateOptions{Decide: &sees{}, Send: func(*Payload) bool { return true }, Now: now,
 		Task: func(_ context.Context, title, goal string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -299,7 +303,7 @@ func TestGate_ATaskActorLooksIntoAKindOfProblemNotEachLaptop(t *testing.T) {
 	}
 	g.Observe(laptop("lap-0", false))
 	judged("a laptop seen for the first time is judged and starts no task", 1, 0)
-	for _, h := range []string{"lap-1", "lap-3", "lap-5"} {
+	for _, h := range []string{"lap-1", "lap-3", "lap-5", "lap-7", "lap-9"} {
 		g.Observe(laptop(h, true))
 	}
 	g.Observe(laptop("lap-1", false))
@@ -311,21 +315,30 @@ func TestGate_ATaskActorLooksIntoAKindOfProblemNotEachLaptop(t *testing.T) {
 	judged("the first warning of a reason starts a task", 4, 2)
 	g.Warn("lap-4", w)
 	judged("a second laptop warning of the same starts none", 5, 2)
-	// Every laptop is well again: the kind is over, and its next case is new.
+	// Every laptop is well again and the kind comes back the same day: it was
+	// looked into, and laptops that come and go do not start a task each time.
 	for _, h := range []string{"lap-0", "lap-1", "lap-3"} {
 		g.Observe(laptop(h, true))
 	}
 	g.NeedAttention()
+	g.Observe(laptop("lap-5", false))
+	judged("the kind came back within the day and starts none", 6, 2)
+	// A day later it is looked into again, when the core takes the task.
+	pass(25 * time.Hour)
+	g.NeedAttention()
 	mu.Lock()
 	full = true
 	mu.Unlock()
-	g.Observe(laptop("lap-5", false))
-	judged("a task the core did not take is not counted", 6, 2)
+	g.Observe(laptop("lap-7", false))
+	judged("a task the core did not take is not counted", 7, 2)
+	g.Observe(laptop("lap-9", false))
+	judged("and is not asked for again at the next laptop", 8, 2)
+	pass(taskRetry + time.Minute)
 	mu.Lock()
 	full = false
 	mu.Unlock()
 	g.Observe(laptop("lap-1", false))
-	judged("the kind came back and the core takes the task", 7, 3)
+	judged("after a while the core is asked again and takes the task", 9, 3)
 	cancel()
 	<-done
 	mu.Lock()

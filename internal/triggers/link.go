@@ -213,6 +213,52 @@ func (l *Link) StartTask(ctx context.Context, title, goal string) (string, error
 	return out.Key, nil
 }
 
+// ReportDecisions tells the core now what calls of a decision model cost, as
+// one turn of kind "decision", and returns whether the core holds further
+// calls: the workspace's allowance for the day is used up. A core from before
+// the kind counts the turn as the spot's own and holds nothing.
+func (l *Link) ReportDecisions(ctx context.Context, t Turn) (held bool, err error) {
+	if !l.connected.Load() {
+		return false, errors.New("the link to the core is not up")
+	}
+	t.Kind = "decision"
+	l.mu.Lock()
+	tok := l.bearer
+	l.mu.Unlock()
+	var out struct {
+		Budget    *Budget     `json:"budget"`
+		Token     *tokenFrame `json:"token"`
+		Decisions *struct {
+			Blocked bool `json:"blocked"`
+		} `json:"decisions"`
+	}
+	body := map[string]any{}
+	if t.Calls > 0 || t.Input > 0 || t.Output > 0 {
+		body["turn"] = t
+	}
+	status, err := l.post(ctx, LinkReportPath, tok, body, &out)
+	switch {
+	case status == http.StatusUnauthorized:
+		l.connected.Store(false)
+		select {
+		case l.reauth <- struct{}{}:
+		default:
+		}
+		return false, errUnauthorized
+	case err != nil:
+		return false, err
+	case status/100 != 2:
+		return false, fmt.Errorf("the core did not take the report (status %d)", status)
+	}
+	if out.Token != nil {
+		l.takeToken(out.Token)
+	}
+	if out.Budget != nil {
+		l.add(frame{Budget: out.Budget})
+	}
+	return out.Decisions != nil && out.Decisions.Blocked, nil
+}
+
 // ReportTurn keeps what a turn cost until the supervisor is idle.
 func (l *Link) ReportTurn(t Turn) {
 	l.mu.Lock()
