@@ -76,6 +76,12 @@ type Attention struct {
 	Names  []string
 }
 
+// gateSaveEvery is how often the marks and the counters go to File. The
+// platform snapshots the volume, not the process, whenever it suspends the
+// actor, and does not say so first: what was not written by then is what the
+// spot has forgotten when it runs again. A variable for the tests.
+var gateSaveEvery = 5 * time.Second
+
 // attentionNew is how long a computer that needs attention counts as new.
 const attentionNew = time.Hour
 
@@ -96,7 +102,8 @@ type Gate struct {
 	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
 	judge   chan judged
-	dirty   bool // the marks changed since they were last written to File
+	dirty   bool        // the marks changed since they were last written to File
+	counted savedCounts // the counters as File last held them; the save loop's own
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
@@ -340,6 +347,7 @@ func (g *Gate) save() {
 	if g.opts.File == "" {
 		return
 	}
+	g.saveCounts()
 	g.mu.Lock()
 	if !g.dirty {
 		g.mu.Unlock()
@@ -366,10 +374,53 @@ func (g *Gate) save() {
 	}
 }
 
-// load reads the marks an earlier run wrote.
+// savedCounts is the counters as File's neighbour holds them, so the numbers
+// of the spot's work go on after a suspend instead of starting at nought.
+type savedCounts struct {
+	Reports      int64 `json:"reports"`
+	Changes      int64 `json:"changes"`
+	Decisions    int64 `json:"decisions"`
+	DecideErrors int64 `json:"decideErrors"`
+	Unjudged     int64 `json:"unjudged"`
+}
+
+func (g *Gate) countsFile() string { return g.opts.File + ".counts" }
+
+// saveCounts writes the counters when they moved since the last write.
+func (g *Gate) saveCounts() {
+	now := savedCounts{g.Reports.Load(), g.Changes.Load(), g.Decisions.Load(), g.DecideErrors.Load(), g.Unjudged.Load()}
+	if now == g.counted {
+		return
+	}
+	raw, err := json.Marshal(now)
+	if err == nil {
+		tmp := g.countsFile() + ".tmp"
+		if err = os.WriteFile(tmp, raw, 0o600); err == nil {
+			err = os.Rename(tmp, g.countsFile())
+		}
+	}
+	if err != nil {
+		g.opts.Log.Warn("laptops: the counters were not written", "err", err)
+		return
+	}
+	g.counted = now
+}
+
+// load reads the marks and the counters an earlier run wrote.
 func (g *Gate) load() {
 	if g.opts.File == "" {
 		return
+	}
+	if raw, err := os.ReadFile(g.countsFile()); err == nil {
+		var c savedCounts
+		if json.Unmarshal(raw, &c) == nil {
+			g.Reports.Store(c.Reports)
+			g.Changes.Store(c.Changes)
+			g.Decisions.Store(c.Decisions)
+			g.DecideErrors.Store(c.DecideErrors)
+			g.Unjudged.Store(c.Unjudged)
+			g.counted = c
+		}
 	}
 	raw, err := os.ReadFile(g.opts.File)
 	if err != nil {
@@ -412,9 +463,10 @@ func (g *Gate) Start(ctx context.Context) error {
 			}()
 		}
 	}
-	changed, minute := time.NewTicker(gateChangedEvery), time.NewTicker(gateHeardEvery)
+	changed, minute, keep := time.NewTicker(gateChangedEvery), time.NewTicker(gateHeardEvery), time.NewTicker(gateSaveEvery)
 	defer changed.Stop()
 	defer minute.Stop()
+	defer keep.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -423,6 +475,8 @@ func (g *Gate) Start(ctx context.Context) error {
 			return nil
 		case <-changed.C:
 			g.flushChanged()
+		case <-keep.C:
+			g.save()
 		case <-minute.C:
 			g.save()
 			g.tellState()
