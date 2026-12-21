@@ -632,6 +632,14 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 	const helloEvery = time.Minute
 	var lastHello time.Time // touched by the gate's one state teller only
 	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
+		// A piece of work runs on a task actor of its own when the core makes them.
+		Task: func(c context.Context, title, goal string) error {
+			if !l.TasksOffered() {
+				return errors.New("the core makes no task actors")
+			}
+			_, err := l.StartTask(c, title, goal)
+			return err
+		},
 		State: func(a fleet.Attention) {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()

@@ -83,7 +83,7 @@ func (g *Gate) Warn(host string, w Warning) {
 	g.mu.Unlock()
 	g.Forecasts.Add(1)
 	j := judged{cur: Report{Host: host, At: now}, warn: &w}
-	if _, ok := g.opts.Decide.(Foreseer); ok {
+	if _, ok := g.opts.Decide.(Foreseer); ok || g.opts.Task != nil {
 		select {
 		case g.judge <- j:
 			return
@@ -98,8 +98,15 @@ func (g *Gate) Warn(host string, w Warning) {
 
 // foresee asks the decision model about a warning and queues it for the core.
 func (g *Gate) foresee(ctx context.Context, j judged) {
+	f, ok := g.opts.Decide.(Foreseer)
+	if !ok {
+		g.mu.Lock()
+		g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn})
+		g.mu.Unlock()
+		return
+	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
-	v, err := g.opts.Decide.(Foreseer).Foresee(c, j.cur.Host, j.cur.Description, *j.warn)
+	v, err := f.Foresee(c, j.cur.Host, j.cur.Description, *j.warn)
 	cancel()
 	var verdict *Verdict
 	if err != nil {
@@ -138,4 +145,27 @@ func (d *DecisionModel) Foresee(ctx context.Context, host, description string, w
 		v.Summary += ", about " + reason
 	}
 	return v, nil
+}
+
+// maxTaskGoal is the longest goal the core takes for a task.
+const maxTaskGoal = 3800
+
+// taskOf is the piece as a task: a title and the whole instruction, since the
+// actor that runs it starts with nothing but the goal.
+func taskOf(j judged) (title, goal string) {
+	var b strings.Builder
+	if j.warn != nil {
+		title = "Forecast for laptop " + j.cur.Host
+		fmt.Fprintf(&b, "Laptop %s warns of itself while every part of it is still ready. It follows its own readings day by day and says:\n- %s %s: %s\n",
+			j.cur.Host, j.warn.Kind, j.warn.Part, strings.Join(strings.Fields(j.warn.Message), " "))
+		b.WriteString("Judge whether a person will have to act if nothing is done, and by when. ")
+	} else {
+		title = "Laptop " + j.cur.Host + " needs a look"
+		b.WriteString(reportText(j.prev, j.cur))
+		b.WriteString("Judge whether this laptop needs a person's attention because of the state it is in now, or whether it clears by itself. ")
+	}
+	b.WriteString("Look in the workspace's memory for what is known about this laptop and about laptops with the same sign. " +
+		"Leave your result as the note of this task: the laptop, what is wrong or will be, by when, what a person should do, and how sure you are. " +
+		"Change nothing and message nobody.")
+	return title, cut(b.String(), maxTaskGoal)
 }

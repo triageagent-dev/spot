@@ -257,3 +257,51 @@ func TestGate_AWarningIsAForecastAndIsCheckedAgainstWhatHappens(t *testing.T) {
 		t.Fatalf("attention after = %+v", a)
 	}
 }
+
+// A piece of work goes to a task actor when the core takes it, and is judged
+// here when the core does not (no tasks, or its cap is reached).
+func TestGate_APieceRunsOnATaskActorOrIsJudgedHere(t *testing.T) {
+	var mu sync.Mutex
+	var goals []string
+	full := false
+	model := &yes{}
+	g := NewGate(GateOptions{Decide: model, Send: func(*Payload) bool { return true },
+		Task: func(_ context.Context, title, goal string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if full {
+				return context.DeadlineExceeded
+			}
+			goals = append(goals, title+"\n"+goal)
+			return nil
+		}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = g.Start(ctx); close(done) }()
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for range 200 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s: tasks=%d decisions=%d", what, g.Tasks.Load(), g.Decisions.Load())
+	}
+	g.Observe(laptop("lap-1", false))
+	wait("the piece was not handed over", func() bool { return g.Tasks.Load() == 1 })
+	g.Warn("lap-2", Warning{Part: "C:", Kind: "Volume", Reason: "VolumeFillingUp", Message: "loses 14 GB a week: under 5 GB in about 13 days"})
+	wait("the warning was not handed over", func() bool { return g.Tasks.Load() == 2 })
+	mu.Lock()
+	full = true
+	mu.Unlock()
+	g.Observe(laptop("lap-3", false))
+	wait("the piece the core did not take was not judged here", func() bool { return g.Decisions.Load() == 1 })
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if model.asked != 1 || len(goals) != 2 || !strings.Contains(goals[0], "lap-1") || !strings.Contains(goals[1], "under 5 GB in about 13 days") {
+		t.Fatalf("asked=%d goals=%q", model.asked, goals)
+	}
+}

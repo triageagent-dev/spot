@@ -48,6 +48,12 @@ type GateOptions struct {
 	Send func(*Payload) bool
 	// Decide judges a change; nil sends changes without a verdict.
 	Decide Decider
+	// Task, when set, hands a piece of work (a laptop that changed or warns)
+	// to the core, which makes a task actor of its own for it: pieces run
+	// side by side on the platform and not as a list in this process. An
+	// error (the core makes no tasks, or its cap is reached) leaves the
+	// piece to Decide.
+	Task func(ctx context.Context, title, goal string) error
 	// Whole is how often an unchanged computer is told whole.
 	Whole time.Duration
 	// State, when set, is told what needs attention now: after a turn that
@@ -111,6 +117,8 @@ type Gate struct {
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
+	// Tasks is how many pieces were handed to a task actor.
+	Tasks atomic.Int64
 	// Warnings is how many warnings laptops gave, Forecasts how many were
 	// told to the core; Foreseen is how many laptops turned not ready after
 	// a warning, Unforeseen how many with none.
@@ -300,7 +308,7 @@ func (g *Gate) Observe(r Report) {
 	}
 	// A verdict is asked when a part is not ready and that state is new. A
 	// computer whose parts are all ready again needs no judging.
-	ask := g.opts.Decide != nil && !healthy(r) && (!known || old.state != m)
+	ask := (g.opts.Decide != nil || g.opts.Task != nil) && !healthy(r) && (!known || old.state != m)
 	if !ask {
 		g.changed = append(g.changed, state(r, m, nil, wasBad))
 		g.mu.Unlock()
@@ -319,7 +327,36 @@ func (g *Gate) Observe(r Report) {
 	}
 }
 
+// handOver gives the piece to a task actor and says whether the core took it.
+func (g *Gate) handOver(ctx context.Context, j judged) bool {
+	if g.opts.Task == nil {
+		return false
+	}
+	c, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	title, goal := taskOf(j)
+	if err := g.opts.Task(c, title, goal); err != nil {
+		g.lastDecideError.Store("task: " + err.Error())
+		return false
+	}
+	g.Tasks.Add(1)
+	g.mu.Lock()
+	if j.warn != nil {
+		g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn})
+	} else {
+		g.changed = append(g.changed, state(j.cur, j.mark, nil, j.wasBad))
+	}
+	g.mu.Unlock()
+	return true
+}
+
 func (g *Gate) decide(ctx context.Context, j judged) {
+	if g.opts.Decide == nil {
+		g.mu.Lock()
+		g.changed = append(g.changed, state(j.cur, j.mark, nil, j.wasBad))
+		g.mu.Unlock()
+		return
+	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	v, err := g.opts.Decide.Decide(c, j.prev, j.cur)
 	cancel()
@@ -436,7 +473,7 @@ type savedMark struct {
 // Start runs the gate until ctx ends.
 func (g *Gate) Start(ctx context.Context) error {
 	var wg sync.WaitGroup
-	if g.opts.Decide != nil {
+	if g.opts.Decide != nil || g.opts.Task != nil {
 		for range gateDeciders {
 			wg.Add(1)
 			go func() {
@@ -446,6 +483,9 @@ func (g *Gate) Start(ctx context.Context) error {
 					case <-ctx.Done():
 						return
 					case j := <-g.judge:
+						if g.handOver(ctx, j) {
+							continue
+						}
 						if j.warn != nil {
 							g.foresee(ctx, j)
 							continue
@@ -471,7 +511,7 @@ func (g *Gate) Start(ctx context.Context) error {
 			g.save()
 			g.tellState()
 			g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
-				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
+				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "tasks", g.Tasks.Load(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
 				"foreseen", g.Foreseen.Load(), "unforeseen", g.Unforeseen.Load(), "lastDecideError", g.lastDecideError.Load())
 		}
 	}
