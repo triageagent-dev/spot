@@ -130,13 +130,13 @@ func TestEvents_AGroupReportsItsState(t *testing.T) {
 	if !e.Send(context.Background(), &Payload{Changed: []State{bad}}) {
 		t.Fatal("the event was not taken")
 	}
-	if err := e.State(context.Background(), []string{"lap-7"}, 3); err != nil {
+	if err := e.State(context.Background(), Attention{Of: 3, Need: 1, ByKind: map[string]int{"volume": 1}, New: 1, Names: []string{"lap-7"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.State(context.Background(), nil, 3); err != nil {
+	if err := e.State(context.Background(), Attention{Of: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.State(context.Background(), nil, 0); err != nil {
+	if err := e.State(context.Background(), Attention{}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -148,11 +148,68 @@ func TestEvents_AGroupReportsItsState(t *testing.T) {
 		t.Fatalf("event = %v", bodies[0])
 	}
 	deg := bodies[1]["degraded"].([]any)
-	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "1 of 3 laptops need attention: lap-7" ||
+	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "1 of 3 laptops need attention · volume 1 · 1 new in the last hour · latest: lap-7" ||
 		bodies[1]["reporter"] != "spot-1" || bodies[1]["declare"] != true {
 		t.Fatalf("state = %v", bodies[1])
 	}
 	if len(bodies[2]["degraded"].([]any)) != 0 || bodies[2]["scope"].([]any)[0] != "office-laptops" {
 		t.Fatalf("recovered state = %v", bodies[2])
+	}
+}
+
+// What needs attention is told with its kinds, how much of it is new and
+// which turned last; the numbers of the hello come from the same.
+func TestGate_AttentionSaysWhatKindHowNewAndWhichTurnedLast(t *testing.T) {
+	now := time.Unix(1766000000, 0)
+	g := NewGate(GateOptions{Now: func() time.Time { return now }})
+	bad := func(host, kind string) Report {
+		return Report{Host: host, At: now, Parts: []Part{{Name: "p", Kind: kind, Ready: false}, {Name: "cpu", Kind: "CPU", Ready: true}}}
+	}
+	g.Observe(bad("lap-old", "Volume"))
+	now = now.Add(3 * time.Hour)
+	g.Observe(bad("lap-b", "Volume"))
+	now = now.Add(time.Minute)
+	g.Observe(bad("lap-a", "Battery"))
+	g.Observe(Report{Host: "lap-well", At: now, Parts: []Part{{Name: "cpu", Kind: "CPU", Ready: true}}})
+	// The same fault told again is not new again.
+	now = now.Add(time.Minute)
+	r := bad("lap-old", "Volume")
+	r.Parts[0].Note = "less free"
+	g.Observe(r)
+
+	a := g.NeedAttention()
+	if a.Of != 4 || a.Need != 3 || a.ByKind["Volume"] != 2 || a.ByKind["Battery"] != 1 || a.New != 2 {
+		t.Fatalf("attention = %+v", a)
+	}
+	if len(a.Names) != 3 || a.Names[0] != "lap-a" || a.Names[1] != "lap-b" || a.Names[2] != "lap-old" {
+		t.Fatalf("names, the one that turned last first: %v", a.Names)
+	}
+	if got := attentionLine(a); got != "3 of 4 laptops need attention · Volume 2, Battery 1 · 2 new in the last hour · latest: lap-a, lap-b, lap-old" {
+		t.Fatalf("line = %q", got)
+	}
+	c := Counts(a, g, 7)
+	if c["laptops"] != 4 || c["need-attention"] != 3 || c["new-last-hour"] != 2 || c["attention.volume"] != 2 || c["attention.battery"] != 1 || c["refused"] != 7 || c["reports"] != 5 {
+		t.Fatalf("counts = %v", c)
+	}
+	if len(c) > helloCounts {
+		t.Fatalf("%d numbers, a hello takes %d", len(c), helloCounts)
+	}
+}
+
+func TestEvents_HelloTellsTheNumbers(t *testing.T) {
+	var path string
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}))
+	defer srv.Close()
+	e := &Events{URL: srv.URL + "/events/laptops/", Client: srv.Client(), Group: "office-laptops", Reporter: "spot-1"}
+	if err := e.Hello(context.Background(), "office-laptops-fleet", "v1", time.Minute, map[string]int64{"laptops": 4}, "4 laptops"); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/events/hello" || body["name"] != "office-laptops-fleet" || body["kind"] != "push" || body["intervalSeconds"] != float64(60) ||
+		body["counts"].(map[string]any)["laptops"] != float64(4) || body["note"] != "4 laptops" {
+		t.Fatalf("hello to %s = %v", path, body)
 	}
 }

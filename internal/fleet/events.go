@@ -42,11 +42,13 @@ type Events struct {
 const stateNames = 8
 
 // State reports the present state of the group to the intake's status
-// route: degraded with the laptops that need attention, or ready. It is a
-// snapshot for this group only, and declares the group as a service the
-// first time. An intake without that route is not an error worth a retry.
-func (e *Events) State(ctx context.Context, needAttention []string, of int) error {
-	if e.Group == "" || of == 0 {
+// route: degraded with what needs attention, or ready. The line says how
+// many of how many, which kind of part on how many of them, how many turned
+// so within the last hour and which turned last. It is a snapshot for this
+// group only, and declares the group as a service the first time. An intake
+// without that route is not an error worth a retry.
+func (e *Events) State(ctx context.Context, a Attention) error {
+	if e.Group == "" || a.Of == 0 {
 		return nil
 	}
 	u, err := url.Parse(e.URL)
@@ -55,16 +57,62 @@ func (e *Events) State(ctx context.Context, needAttention []string, of int) erro
 	}
 	u.Path, u.RawQuery = "/events/status/", ""
 	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": true, "degraded": []any{}}
-	if n := len(needAttention); n > 0 {
-		shown := needAttention
-		words := ""
-		if n > stateNames {
-			shown, words = needAttention[:stateNames], fmt.Sprintf(" and %d more", n-stateNames)
-		}
-		body["degraded"] = []any{map[string]string{"service": e.Group,
-			"status": fmt.Sprintf("%d of %d laptops need attention: %s%s", n, of, strings.Join(shown, ", "), words)}}
+	if a.Need > 0 {
+		body["degraded"] = []any{map[string]string{"service": e.Group, "status": attentionLine(a)}}
 	}
 	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return e.send(ctx, u.String(), raw)
+}
+
+// attentionLine is a in one line.
+func attentionLine(a Attention) string {
+	parts := []string{fmt.Sprintf("%d of %d laptops need attention", a.Need, a.Of)}
+	kinds := make([]string, 0, len(a.ByKind))
+	for k := range a.ByKind {
+		kinds = append(kinds, k)
+	}
+	sort.Slice(kinds, func(i, j int) bool {
+		if a.ByKind[kinds[i]] != a.ByKind[kinds[j]] {
+			return a.ByKind[kinds[i]] > a.ByKind[kinds[j]]
+		}
+		return kinds[i] < kinds[j]
+	})
+	var by []string
+	for _, k := range kinds {
+		name := k
+		if name == "" {
+			name = "other"
+		}
+		by = append(by, fmt.Sprintf("%s %d", name, a.ByKind[k]))
+	}
+	if len(by) > 0 {
+		parts = append(parts, strings.Join(by, ", "))
+	}
+	parts = append(parts, fmt.Sprintf("%d new in the last hour", a.New))
+	if len(a.Names) > 0 {
+		shown, words := a.Names, ""
+		if len(shown) > stateNames {
+			shown, words = shown[:stateNames], fmt.Sprintf(" and %d more", len(a.Names)-stateNames)
+		}
+		parts = append(parts, "latest: "+strings.Join(shown, ", ")+words)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// Hello tells the intake that this source is alive, with the numbers of its
+// work: the route every event source announces itself on. An intake without
+// it is not an error worth a retry.
+func (e *Events) Hello(ctx context.Context, name, version string, every time.Duration, counts map[string]int64, note string) error {
+	u, err := url.Parse(e.URL)
+	if err != nil {
+		return err
+	}
+	u.Path, u.RawQuery = "/events/hello", ""
+	raw, err := json.Marshal(map[string]any{"name": name, "kind": "push", "runtime": "spot", "version": version,
+		"intervalSeconds": int64(every / time.Second), "counts": counts, "note": note})
 	if err != nil {
 		return err
 	}
@@ -226,4 +274,68 @@ func (e *Events) Revoked(ctx context.Context) ([]string, error) {
 		return nil, errors.New("the revoked laptops do not read")
 	}
 	return out.Revoked, nil
+}
+
+// Counts is the numbers of an instance's work for its hello: the laptops it
+// knows, how many need attention and of which kinds, and what it did since
+// it started.
+func Counts(a Attention, g *Gate, refused int64) map[string]int64 {
+	out := map[string]int64{"laptops": int64(a.Of), "need-attention": int64(a.Need), "new-last-hour": int64(a.New),
+		"reports": g.Reports.Load(), "changes": g.Changes.Load(), "decisions": g.Decisions.Load(),
+		"decisions-failed": g.DecideErrors.Load(), "not-judged": g.Unjudged.Load(), "refused": refused}
+	kinds := make([]string, 0, len(a.ByKind))
+	for k := range a.ByKind {
+		if k != "" {
+			kinds = append(kinds, k)
+		}
+	}
+	sort.Slice(kinds, func(i, j int) bool {
+		if a.ByKind[kinds[i]] != a.ByKind[kinds[j]] {
+			return a.ByKind[kinds[i]] > a.ByKind[kinds[j]]
+		}
+		return kinds[i] < kinds[j]
+	})
+	for _, k := range kinds {
+		if len(out) >= helloCounts {
+			break
+		}
+		if key := countKey(k); key != "" {
+			out["attention."+key] = int64(a.ByKind[k])
+		}
+	}
+	return out
+}
+
+// helloCounts is the most numbers a hello carries; helloKey the longest name
+// of one.
+const (
+	helloCounts = 16
+	helloKey    = 40
+)
+
+// countKey is k as the name of a number: letters, digits, dot, dash and
+// underscore, lower case, empty when nothing of it is left.
+func countKey(k string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(k) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case b.Len() > 0 && (r == '-' || r == '_' || r == '.' || r == ' '):
+			b.WriteByte('-')
+		}
+	}
+	out := strings.TrimRight(b.String(), "-")
+	if len(out) > helloKey-len("attention.") {
+		out = out[:helloKey-len("attention.")]
+	}
+	return out
+}
+
+// AttentionNote is a's line for the hello's note.
+func AttentionNote(a Attention) string {
+	if a.Need == 0 {
+		return fmt.Sprintf("%d laptops, none needs attention", a.Of)
+	}
+	return attentionLine(Attention{Of: a.Of, Need: a.Need, ByKind: a.ByKind, New: a.New})
 }

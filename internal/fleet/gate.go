@@ -46,9 +46,9 @@ type GateOptions struct {
 	Decide Decider
 	// Whole is how often an unchanged computer is told whole.
 	Whole time.Duration
-	// State, when set, is told which computers need attention now, of how
-	// many: after a turn that sent a change, and every minute.
-	State func(needAttention []string, of int)
+	// State, when set, is told what needs attention now: after a turn that
+	// sent a change, and every minute.
+	State func(Attention)
 	// File, when set, keeps the marks across runs of the spot.
 	File string
 	Now  func() time.Time
@@ -60,7 +60,27 @@ type mark struct {
 	state uint64 // Report.Mark of the last report told whole
 	whole int64  // when it was last told whole, unix seconds
 	bad   bool   // a part was not ready in it
+	why   uint8  // which kind of part was not ready: its place in Gate.kinds, 0 for none
+	since int64  // since when a part has not been ready, unix seconds
 }
+
+// Attention is what needs attention among the computers of an instance: how
+// many of how many, what kind of part is not ready on how many of them, how
+// many turned so within the last hour, and the computers themselves, the one
+// that turned last first.
+type Attention struct {
+	Of     int
+	Need   int
+	ByKind map[string]int
+	New    int
+	Names  []string
+}
+
+// attentionNew is how long a computer that needs attention counts as new.
+const attentionNew = time.Hour
+
+// maxKinds bounds the kinds of part an instance tells apart.
+const maxKinds = 64
 
 // Gate is what an instance of a gateway of many computers does with a
 // report: compare its state with the last one, tell the core when it differs
@@ -73,6 +93,7 @@ type Gate struct {
 
 	mu      sync.Mutex
 	marks   map[string]mark
+	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
 	judge   chan judged
 	dirty   bool // the marks changed since they were last written to File
@@ -113,19 +134,80 @@ func (g *Gate) Len() int {
 	return len(g.marks)
 }
 
-// NeedAttention is the computers whose last report had a part not ready,
-// sorted, and how many computers the instance knows.
-func (g *Gate) NeedAttention() ([]string, int) {
+// NeedAttention is what needs attention among the computers the instance
+// knows.
+func (g *Gate) NeedAttention() Attention {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var out []string
+	a := Attention{Of: len(g.marks), ByKind: map[string]int{}}
+	fresh := g.opts.Now().Add(-attentionNew).Unix()
+	type one struct {
+		host  string
+		since int64
+	}
+	var bad []one
 	for host, m := range g.marks {
-		if m.bad {
-			out = append(out, host)
+		if !m.bad {
+			continue
+		}
+		bad = append(bad, one{host, m.since})
+		a.ByKind[g.kindName(m.why)]++
+		if m.since >= fresh {
+			a.New++
 		}
 	}
-	sort.Strings(out)
-	return out, len(g.marks)
+	sort.Slice(bad, func(i, j int) bool {
+		if bad[i].since != bad[j].since {
+			return bad[i].since > bad[j].since
+		}
+		return bad[i].host < bad[j].host
+	})
+	a.Need = len(bad)
+	for _, b := range bad {
+		a.Names = append(a.Names, b.host)
+	}
+	return a
+}
+
+// kindOf is the place in kinds of the kind of r's first part that is not
+// ready, 0 when every part is ready. A part with no kind counts by its name.
+// The caller holds the lock.
+func (g *Gate) kindOf(r Report) uint8 {
+	for _, p := range r.Parts {
+		if p.Ready {
+			continue
+		}
+		k := p.Kind
+		if k == "" {
+			k = p.Name
+		}
+		return g.kindPlace(k)
+	}
+	return 0
+}
+
+// kindPlace is k's place in kinds, added when it is new; past maxKinds a new
+// kind shares the last place. The caller holds the lock.
+func (g *Gate) kindPlace(k string) uint8 {
+	if k == "" {
+		return 0
+	}
+	for i, have := range g.kinds {
+		if have == k {
+			return uint8(i + 1)
+		}
+	}
+	if len(g.kinds) < maxKinds {
+		g.kinds = append(g.kinds, k)
+	}
+	return uint8(len(g.kinds))
+}
+
+func (g *Gate) kindName(why uint8) string {
+	if why == 0 || int(why) > len(g.kinds) {
+		return ""
+	}
+	return g.kinds[why-1]
 }
 
 func (g *Gate) tellState() {
@@ -171,7 +253,14 @@ func (g *Gate) Observe(r Report) {
 		return
 	}
 	wasBad := known && old.bad
-	g.marks[r.Host] = mark{state: m, whole: now.Unix(), bad: !healthy(r)}
+	next := mark{state: m, whole: now.Unix(), bad: !healthy(r)}
+	if next.bad {
+		next.why, next.since = g.kindOf(r), now.Unix()
+		if wasBad && old.since != 0 {
+			next.since = old.since
+		}
+	}
+	g.marks[r.Host] = next
 	g.dirty = true
 	// A verdict is asked when a part is not ready and that state is new. A
 	// computer whose parts are all ready again needs no judging.
@@ -258,7 +347,7 @@ func (g *Gate) save() {
 	}
 	out := make(map[string]savedMark, len(g.marks))
 	for h, m := range g.marks {
-		out[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad}
+		out[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since}
 	}
 	g.dirty = false
 	g.mu.Unlock()
@@ -291,7 +380,7 @@ func (g *Gate) load() {
 		return
 	}
 	for h, m := range in {
-		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad}
+		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since}
 	}
 }
 
@@ -300,6 +389,8 @@ type savedMark struct {
 	State uint64 `json:"s"`
 	Whole int64  `json:"w"`
 	Bad   bool   `json:"b,omitempty"`
+	Kind  string `json:"k,omitempty"`
+	Since int64  `json:"n,omitempty"`
 }
 
 // Start runs the gate until ctx ends.

@@ -625,12 +625,23 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 	}
 	events := &fleet.Events{URL: cfg.FleetEventsURL, Bearer: injected.Token, Client: &http.Client{Timeout: 20 * time.Second},
 		Group: cfg.FleetGroup, Reporter: cfg.Name}
-	gate := fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
-		State: func(needAttention []string, of int) {
+	// The server is made after the gate it hands reports to; the gate's state
+	// also tells how many the server refused.
+	var srv *fleet.Server
+	var gate *fleet.Gate
+	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
+		State: func(a fleet.Attention) {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			if err := events.State(c, needAttention, of); err != nil {
+			if err := events.State(c, a); err != nil {
 				log.Warn("laptops: the group's state was not taken", "err", err)
+			}
+			var refused int64
+			if srv != nil {
+				refused = srv.Refused.Load()
+			}
+			if err := events.Hello(c, cfg.FleetGroup+"-fleet", cfg.Version, time.Minute, fleet.Counts(a, gate, refused), fleet.AttentionNote(a)); err != nil {
+				log.Warn("laptops: the hello was not taken", "err", err)
 			}
 		},
 		Send: func(p *fleet.Payload) bool {
@@ -639,7 +650,7 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			return events.Send(c, p)
 		}})
 	go func() { _ = gate.Start(ctx) }()
-	srv := &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin,
+	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin,
 		File: filepath.Join(cfg.StateDir, "laptops-last.json")}
 	srv.LoadLast()
 	go srv.KeepLast(ctx)
