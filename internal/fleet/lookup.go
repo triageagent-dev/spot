@@ -11,6 +11,10 @@ import (
 // lookupMax bounds the laptops one answer names.
 const lookupMax = 8
 
+// lookupList is how many laptops may report at most for an answer that names
+// none to list them all.
+const lookupList = 20
+
 // Lookup answers a question about laptops by name from what the gate keeps,
 // with no model: every word of text that names a laptop it knows (whole, or
 // the start of a name, case aside) gets one line, its state, since when, when
@@ -38,6 +42,9 @@ func (g *Gate) Lookup(text string) string {
 		line := head + " No laptop I know is named in the question."
 		if near := g.nearLocked(words); len(near) > 0 {
 			line += " Names that come closest: " + strings.Join(near, ", ") + "."
+		}
+		if live := g.reportingLocked(now); len(live) > 0 && len(live) <= lookupList {
+			line += " Reporting now: " + strings.Join(live, ", ") + "."
 		}
 		return line
 	}
@@ -172,4 +179,18 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%d h", int(d/time.Hour))
 	}
 	return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
+}
+
+// reportingLocked is the laptops heard of within liveWindow, sorted. The
+// caller holds the lock.
+func (g *Gate) reportingLocked(now time.Time) []string {
+	live := now.Add(-liveWindow).Unix()
+	var out []string
+	for h, m := range g.marks {
+		if max(m.seen, m.whole) >= live {
+			out = append(out, h)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

@@ -88,8 +88,8 @@ type GateOptions struct {
 	Whole time.Duration
 	// ForgetAfter is how long a computer may stay silent before it is
 	// forgotten: no longer counted, its state dropped. 0 for
-	// DefaultForgetAfter; never less than twice Whole, since a computer that
-	// does not change is heard of only every Whole.
+	// DefaultForgetAfter; never less than twice liveWindow. A laptop that
+	// reports again after it was forgotten is counted again at once.
 	ForgetAfter time.Duration
 	// State, when set, is told what needs attention now: after a turn that
 	// sent a change, and every minute.
@@ -108,7 +108,7 @@ type mark struct {
 	why   uint8  // which kind of part was not ready: its place in Gate.kinds, 0 for none
 	since int64  // since when a part has not been ready, unix seconds
 	asked int64  // when the decision model was last asked about it, unix seconds
-	seen  int64  // when it last reported, unix seconds; not kept across runs
+	seen  int64  // when it last reported, unix seconds
 }
 
 // Attention is what needs attention among the computers of an instance: how
@@ -202,8 +202,8 @@ func NewGate(o GateOptions) *Gate {
 	if o.ForgetAfter <= 0 {
 		o.ForgetAfter = DefaultForgetAfter
 	}
-	if o.ForgetAfter < 2*o.Whole {
-		o.ForgetAfter = 2 * o.Whole
+	if o.ForgetAfter < 2*liveWindow {
+		o.ForgetAfter = 2 * liveWindow
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -237,7 +237,7 @@ func (g *Gate) Len() int {
 func (g *Gate) forgetSilentLocked() {
 	gone := g.opts.Now().Add(-g.opts.ForgetAfter).Unix()
 	for host, m := range g.marks {
-		if m.whole < gone {
+		if max(m.seen, m.whole) < gone {
 			delete(g.marks, host)
 			delete(g.fores, host)
 			g.Forgotten.Add(1)
@@ -388,6 +388,11 @@ func (g *Gate) Observe(r Report) {
 	g.mu.Lock()
 	old, known := g.marks[r.Host]
 	if known && old.state == m && now.Unix()-old.whole < int64(g.opts.Whole/time.Second) {
+		if now.Unix()-old.seen >= int64(liveWindow/time.Second)/2 {
+			// Kept in File now and then, so a run after this one knows who
+			// reported lately and forgets the silent ones in time.
+			g.dirty = true
+		}
 		old.seen = now.Unix()
 		g.marks[r.Host] = old
 		g.mu.Unlock()
@@ -546,7 +551,7 @@ func (g *Gate) save() {
 	out := savedGate{V: savedVersion, Marks: make(map[string]savedMark, len(g.marks)), Fores: make(map[string]savedFore, len(g.fores)),
 		Looked: make(map[string]int64, len(g.looked)), Day: g.spend.day, DecisionTokens: g.spend.tokens, Tasks: g.spend.tasks}
 	for h, m := range g.marks {
-		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked}
+		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen}
 	}
 	for h, f := range g.fores {
 		out.Fores[h] = savedFore{Key: f.key, Reason: g.kindName(f.why), At: f.at}
@@ -589,7 +594,7 @@ func (g *Gate) load() {
 		}
 	}
 	for h, m := range in.Marks {
-		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: m.Whole}
+		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: max(m.Seen, m.Whole)}
 	}
 	for h, f := range in.Fores {
 		g.fores[h] = fore{key: f.Key, why: g.kindPlace(f.Reason), at: f.At}
@@ -623,6 +628,7 @@ type savedMark struct {
 	Kind  string `json:"k,omitempty"`
 	Since int64  `json:"n,omitempty"`
 	Asked int64  `json:"a,omitempty"`
+	Seen  int64  `json:"e,omitempty"`
 }
 
 // savedFore is a laptop's warning as File holds it.
