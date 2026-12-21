@@ -258,14 +258,20 @@ func TestGate_AWarningIsAForecastAndIsCheckedAgainstWhatHappens(t *testing.T) {
 	}
 }
 
-// A piece of work goes to a task actor when the core takes it, and is judged
-// here when the core does not (no tasks, or its cap is reached).
-func TestGate_APieceRunsOnATaskActorOrIsJudgedHere(t *testing.T) {
+// sees is a decision model that also judges a warning.
+type sees struct{ yes }
+
+func (*sees) Foresee(context.Context, string, string, Warning) (Verdict, error) {
+	return Verdict{Attention: true, Reason: "storage", Summary: "will need attention: 90% likely, about storage"}, nil
+}
+
+// The decision model judges every laptop. A task actor is started for a kind
+// of problem, once while laptops have it: not for each laptop.
+func TestGate_ATaskActorLooksIntoAKindOfProblemNotEachLaptop(t *testing.T) {
 	var mu sync.Mutex
 	var goals []string
 	full := false
-	model := &yes{}
-	g := NewGate(GateOptions{Decide: model, Send: func(*Payload) bool { return true },
+	g := NewGate(GateOptions{Decide: &sees{}, Send: func(*Payload) bool { return true },
 		Task: func(_ context.Context, title, goal string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -278,34 +284,53 @@ func TestGate_APieceRunsOnATaskActorOrIsJudgedHere(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = g.Start(ctx); close(done) }()
-	wait := func(what string, ok func() bool) {
+	judged := func(what string, decisions, tasks int64) {
 		t.Helper()
 		for range 200 {
-			if ok() {
-				return
+			if g.Decisions.Load() == decisions {
+				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		t.Fatalf("%s: tasks=%d decisions=%d", what, g.Tasks.Load(), g.Decisions.Load())
+		time.Sleep(30 * time.Millisecond)
+		if g.Decisions.Load() != decisions || g.Tasks.Load() != tasks {
+			t.Fatalf("%s: decisions=%d tasks=%d, want %d and %d", what, g.Decisions.Load(), g.Tasks.Load(), decisions, tasks)
+		}
 	}
-	g.Observe(laptop("lap-0", false)) // not known before: judged here
-	wait("a laptop seen for the first time was not judged here", func() bool { return g.Decisions.Load() == 1 })
-	g.Observe(laptop("lap-1", true))
-	g.Observe(laptop("lap-3", true))
+	g.Observe(laptop("lap-0", false))
+	judged("a laptop seen for the first time is judged and starts no task", 1, 0)
+	for _, h := range []string{"lap-1", "lap-3", "lap-5"} {
+		g.Observe(laptop(h, true))
+	}
 	g.Observe(laptop("lap-1", false))
-	wait("the piece was not handed over", func() bool { return g.Tasks.Load() == 1 })
-	g.Warn("lap-2", Warning{Part: "C:", Kind: "Volume", Reason: "VolumeFillingUp", Message: "loses 14 GB a week: under 5 GB in about 13 days"})
-	wait("the warning was not handed over", func() bool { return g.Tasks.Load() == 2 })
+	judged("the first laptop of a kind of problem starts a task", 2, 1)
+	g.Observe(laptop("lap-3", false))
+	judged("a second laptop with the same kind is judged and starts none", 3, 1)
+	w := Warning{Part: "C:", Kind: "Volume", Reason: "VolumeFillingUp", Message: "loses 14 GB a week: under 5 GB in about 13 days"}
+	g.Warn("lap-2", w)
+	judged("the first warning of a reason starts a task", 4, 2)
+	g.Warn("lap-4", w)
+	judged("a second laptop warning of the same starts none", 5, 2)
+	// Every laptop is well again: the kind is over, and its next case is new.
+	for _, h := range []string{"lap-0", "lap-1", "lap-3"} {
+		g.Observe(laptop(h, true))
+	}
+	g.NeedAttention()
 	mu.Lock()
 	full = true
 	mu.Unlock()
-	g.Observe(laptop("lap-3", false))
-	wait("the piece the core did not take was not judged here", func() bool { return g.Decisions.Load() == 2 })
+	g.Observe(laptop("lap-5", false))
+	judged("a task the core did not take is not counted", 6, 2)
+	mu.Lock()
+	full = false
+	mu.Unlock()
+	g.Observe(laptop("lap-1", false))
+	judged("the kind came back and the core takes the task", 7, 3)
 	cancel()
 	<-done
 	mu.Lock()
 	defer mu.Unlock()
-	if model.asked != 2 || len(goals) != 2 || !strings.Contains(goals[0], "lap-1") || !strings.Contains(goals[1], "under 5 GB in about 13 days") {
-		t.Fatalf("asked=%d goals=%q", model.asked, goals)
+	if len(goals) != 3 || !strings.Contains(goals[0], "lap-1") || !strings.Contains(goals[0], "needs attention: 97% likely") || !strings.Contains(goals[1], "under 5 GB in about 13 days") {
+		t.Fatalf("goals=%q", goals)
 	}
 }

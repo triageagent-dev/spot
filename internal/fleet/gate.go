@@ -109,15 +109,18 @@ type Gate struct {
 	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
 	fores   map[string]fore // the laptops that warned of themselves
-	judge   chan judged
-	dirty   bool // the marks changed since they were last written to File
+	// looked holds the kinds of problem a task actor was started for and
+	// that some laptop still has: one look for a kind, not one for a laptop.
+	looked map[string]bool
+	judge  chan judged
+	dirty  bool // the marks changed since they were last written to File
 	// toldState is when the group's state was last told; only Start's own
 	// goroutine reads and writes it.
 	toldState time.Time
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
-	// Tasks is how many pieces were handed to a task actor.
+	// Tasks is how many kinds of problem were handed to a task actor.
 	Tasks atomic.Int64
 	// Warnings is how many warnings laptops gave, Forecasts how many were
 	// told to the core; Foreseen is how many laptops turned not ready after
@@ -147,7 +150,7 @@ func NewGate(o GateOptions) *Gate {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, judge: make(chan judged, gateQueue)}
+	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, looked: map[string]bool{}, judge: make(chan judged, gateQueue)}
 	g.load()
 	return g
 }
@@ -165,6 +168,7 @@ func (g *Gate) NeedAttention() Attention {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	a := Attention{Of: len(g.marks), ByKind: map[string]int{}}
+	has := map[string]bool{} // the kinds of problem some laptop has now
 	fresh := g.opts.Now().Add(-attentionNew).Unix()
 	type one struct {
 		host  string
@@ -177,6 +181,7 @@ func (g *Gate) NeedAttention() Attention {
 		}
 		bad = append(bad, one{host, m.since})
 		a.ByKind[g.kindName(m.why)]++
+		has[problemNotReady+g.kindName(m.why)] = true
 		if m.since >= fresh {
 			a.New++
 		}
@@ -195,6 +200,12 @@ func (g *Gate) NeedAttention() Attention {
 			continue
 		}
 		a.Forecast++
+		has[problemForecast+g.kindName(f.why)] = true
+	}
+	for k := range g.looked {
+		if !has[k] {
+			delete(g.looked, k)
+		}
 	}
 	for _, b := range bad {
 		a.Names = append(a.Names, b.host)
@@ -328,37 +339,58 @@ func (g *Gate) Observe(r Report) {
 	}
 }
 
-// handOver gives the piece to a task actor and says whether the core took it.
-func (g *Gate) handOver(ctx context.Context, j judged) bool {
-	// A laptop seen for the first time by this spot is no news of the laptop:
-	// after a restart every laptop is, and each is judged here.
-	if g.opts.Task == nil || j.first {
-		return false
-	}
-	c, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	title, goal := taskOf(j)
-	if err := g.opts.Task(c, title, goal); err != nil {
-		g.lastDecideError.Store("task: " + err.Error())
-		return false
-	}
-	g.Tasks.Add(1)
-	g.mu.Lock()
+// The kinds of problem a task actor looks into: a kind of part that is not
+// ready, or a reason laptops warn of themselves for.
+const (
+	problemNotReady = "not-ready/"
+	problemForecast = "forecast/"
+)
+
+// problemOf is the kind of problem j is a case of. The caller holds the lock.
+func (g *Gate) problemOf(j judged) string {
 	if j.warn != nil {
-		g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn})
-	} else {
-		g.changed = append(g.changed, state(j.cur, j.mark, nil, j.wasBad))
+		return problemForecast + g.kindName(g.kindPlace(j.warn.Reason))
 	}
-	g.mu.Unlock()
-	return true
+	return problemNotReady + g.kindName(g.kindOf(j.cur))
 }
 
-func (g *Gate) decide(ctx context.Context, j judged) {
+// lookInto starts a task actor for the kind of problem j is a case of, when
+// the verdict says a person is needed and no task actor was started for that
+// kind while laptops have it. Each laptop is judged by the decision model;
+// a task actor looks at the kind with what the workspace knows.
+func (g *Gate) lookInto(ctx context.Context, j judged, v *Verdict) {
+	// A laptop seen for the first time by this spot is no news of the laptop:
+	// after a restart every laptop is.
+	if g.opts.Task == nil || j.first || v == nil || !v.Attention {
+		return
+	}
+	g.mu.Lock()
+	kind := g.problemOf(j)
+	if g.looked[kind] {
+		g.mu.Unlock()
+		return
+	}
+	g.looked[kind] = true
+	g.mu.Unlock()
+	c, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	title, goal := taskOf(j, *v)
+	if err := g.opts.Task(c, title, goal); err != nil {
+		g.lastDecideError.Store("task: " + err.Error())
+		g.mu.Lock()
+		delete(g.looked, kind)
+		g.mu.Unlock()
+		return
+	}
+	g.Tasks.Add(1)
+}
+
+func (g *Gate) decide(ctx context.Context, j judged) *Verdict {
 	if g.opts.Decide == nil {
 		g.mu.Lock()
 		g.changed = append(g.changed, state(j.cur, j.mark, nil, j.wasBad))
 		g.mu.Unlock()
-		return
+		return nil
 	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	v, err := g.opts.Decide.Decide(c, j.prev, j.cur)
@@ -375,6 +407,7 @@ func (g *Gate) decide(ctx context.Context, j judged) {
 	g.mu.Lock()
 	g.changed = append(g.changed, state(j.cur, j.mark, verdict, j.wasBad))
 	g.mu.Unlock()
+	return verdict
 }
 
 // flushChanged tells the core the computers that changed. What the core does
@@ -486,14 +519,13 @@ func (g *Gate) Start(ctx context.Context) error {
 					case <-ctx.Done():
 						return
 					case j := <-g.judge:
-						if g.handOver(ctx, j) {
-							continue
-						}
+						var v *Verdict
 						if j.warn != nil {
-							g.foresee(ctx, j)
-							continue
+							v = g.foresee(ctx, j)
+						} else {
+							v = g.decide(ctx, j)
 						}
-						g.decide(ctx, j)
+						g.lookInto(ctx, j, v)
 					}
 				}
 			}()

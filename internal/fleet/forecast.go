@@ -46,6 +46,7 @@ type Foreseer interface {
 // fore is all an instance keeps of a laptop's warning.
 type fore struct {
 	key uint64 // which part and reason
+	why uint8  // the reason, by its place in Gate.kinds
 	at  int64  // when it was last told, unix seconds
 }
 
@@ -75,7 +76,7 @@ func (g *Gate) Warn(host string, w Warning) {
 		return
 	}
 	old, had := g.fores[host]
-	g.fores[host] = fore{key: key, at: now.Unix()}
+	g.fores[host] = fore{key: key, why: g.kindPlace(w.Reason), at: now.Unix()}
 	if had && old.key == key && now.Unix()-old.at < int64(g.opts.Whole/time.Second) {
 		g.mu.Unlock()
 		return
@@ -97,13 +98,13 @@ func (g *Gate) Warn(host string, w Warning) {
 }
 
 // foresee asks the decision model about a warning and queues it for the core.
-func (g *Gate) foresee(ctx context.Context, j judged) {
+func (g *Gate) foresee(ctx context.Context, j judged) *Verdict {
 	f, ok := g.opts.Decide.(Foreseer)
 	if !ok {
 		g.mu.Lock()
 		g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn})
 		g.mu.Unlock()
-		return
+		return nil
 	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	v, err := f.Foresee(c, j.cur.Host, j.cur.Description, *j.warn)
@@ -119,6 +120,7 @@ func (g *Gate) foresee(ctx context.Context, j judged) {
 	g.mu.Lock()
 	g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn, Verdict: verdict})
 	g.mu.Unlock()
+	return verdict
 }
 
 // Foresee implements Foreseer.
@@ -150,22 +152,25 @@ func (d *DecisionModel) Foresee(ctx context.Context, host, description string, w
 // maxTaskGoal is the longest goal the core takes for a task.
 const maxTaskGoal = 3800
 
-// taskOf is the piece as a task: a title and the whole instruction, since the
-// actor that runs it starts with nothing but the goal.
-func taskOf(j judged) (title, goal string) {
+// taskOf is a kind of problem as a task: a title and the whole instruction,
+// since the actor that runs it starts with nothing but the goal. j is the
+// first laptop that has it and v the decision model's verdict on that laptop.
+func taskOf(j judged, v Verdict) (title, goal string) {
 	var b strings.Builder
 	if j.warn != nil {
-		title = "Forecast for laptop " + j.cur.Host
-		fmt.Fprintf(&b, "Laptop %s warns of itself while every part of it is still ready. It follows its own readings day by day and says:\n- %s %s: %s\n",
+		title = "Laptops warn: " + j.warn.Kind + " " + j.warn.Reason
+		fmt.Fprintf(&b, "Laptops of this workspace began to warn of themselves while every part is still ready. The first is %s. It follows its own readings day by day and says:\n- %s %s: %s\n",
 			j.cur.Host, j.warn.Kind, j.warn.Part, strings.Join(strings.Fields(j.warn.Message), " "))
-		b.WriteString("Judge whether a person will have to act if nothing is done, and by when. ")
 	} else {
-		title = "Laptop " + j.cur.Host + " needs a look"
+		title = "Laptops with a part not ready, first " + j.cur.Host
+		b.WriteString("Laptops of this workspace began to report a part that is not ready. The first:\n")
 		b.WriteString(reportText(j.prev, j.cur))
-		b.WriteString("Judge whether this laptop needs a person's attention because of the state it is in now, or whether it clears by itself. ")
 	}
-	b.WriteString("Look in the workspace's memory for what is known about this laptop and about laptops with the same sign. " +
-		"Leave your result as the note of this task: the laptop, what is wrong or will be, by when, what a person should do, and how sure you are. " +
+	if v.Summary != "" {
+		fmt.Fprintf(&b, "The decision model judged this laptop: %s.\n", v.Summary)
+	}
+	b.WriteString("Each laptop is judged as it reports; your work is the kind of problem. Look in the workspace's memory for the laptops with the same sign and for what is known about it: how many have it, what they have in common, whether it happened before and what ended it. " +
+		"Leave your result as the note of this task: the problem, which laptops, by when it matters, what a person should do, and how sure you are. " +
 		"Change nothing and message nobody.")
 	return title, cut(b.String(), maxTaskGoal)
 }
