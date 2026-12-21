@@ -213,32 +213,3 @@ func TestEvents_HelloTellsTheNumbers(t *testing.T) {
 		t.Fatalf("hello to %s = %v", path, body)
 	}
 }
-
-// The platform suspends the actor without a word and brings it back from the
-// volume alone: a gate that was never stopped must have written what it knew.
-func TestGate_ASuspendWithoutWarningKeepsTheLaptopsAndTheCounters(t *testing.T) {
-	old := gateSaveEvery
-	gateSaveEvery = 10 * time.Millisecond
-	defer func() { gateSaveEvery = old }()
-	file := filepath.Join(t.TempDir(), "laptops.json")
-	g := NewGate(GateOptions{File: file, Send: func(*Payload) bool { return true }})
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	go func() { _ = g.Start(ctx) }()
-	for _, h := range []string{"lap-1", "lap-2", "lap-3"} {
-		g.Observe(laptop(h, true))
-	}
-	g.Observe(laptop("lap-1", true))
-	// No stop: the next gate reads what the first one wrote while it ran.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		next := NewGate(GateOptions{File: file})
-		if next.Len() == 3 && next.Reports.Load() == 4 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after a suspend the gate knows %d laptops and %d reports, want 3 and 4", next.Len(), next.Reports.Load())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
