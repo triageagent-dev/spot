@@ -377,6 +377,14 @@ func countKey(k string) string {
 
 // AttentionNote is a's line for the hello's note.
 func AttentionNote(a Attention) string {
+	note := attentionNote(a)
+	if len(a.Reporting) > 0 {
+		note += ". Reporting: " + strings.Join(a.Reporting, ", ")
+	}
+	return note
+}
+
+func attentionNote(a Attention) string {
 	if a.Need == 0 {
 		if a.Forecast > 0 {
 			return fmt.Sprintf("%d laptops reporting, none needs attention, %d warn of a part that will fail", a.Of, a.Forecast) + silentWords(a)

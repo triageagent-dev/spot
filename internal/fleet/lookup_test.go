@@ -44,3 +44,18 @@ func TestGate_LookupOfAnUnknownNameSaysSoAndOffersTheClosest(t *testing.T) {
 		t.Fatalf("unknown name:\n%s", got)
 	}
 }
+
+// TestAttentionNote_NamesTheFewReporting: with few laptops reporting, the
+// note names each with its state; the silent ones are only counted.
+func TestAttentionNote_NamesTheFewReporting(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	g := NewGate(GateOptions{Now: func() time.Time { return now }})
+	g.Observe(Report{Host: "gone", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	now = now.Add(time.Hour)
+	g.Observe(Report{Host: "beta-win", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: false}}})
+	g.Observe(Report{Host: "alpha-mac", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	got := AttentionNote(g.NeedAttention())
+	if !strings.HasSuffix(got, ". Reporting: alpha-mac (ready), beta-win (volume not ready)") || strings.Contains(got, "gone (") {
+		t.Fatalf("note: %s", got)
+	}
+}

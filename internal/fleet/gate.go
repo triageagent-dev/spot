@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -128,7 +129,15 @@ type Attention struct {
 	ByKind   map[string]int
 	New      int
 	Names    []string
+	// Reporting names each laptop reporting now with its state ("ready", or
+	// the kind of part not ready), sorted, while they are no more than
+	// reportingNamed; nil past that.
+	Reporting []string
 }
+
+// reportingNamed is how many laptops may report at most for the note to name
+// each one.
+const reportingNamed = 8
 
 // attentionNew is how long a computer that needs attention counts as new.
 const attentionNew = time.Hour
@@ -303,6 +312,19 @@ func (g *Gate) NeedAttention() Attention {
 	}
 	for _, b := range bad {
 		a.Names = append(a.Names, b.host)
+	}
+	if a.Of <= reportingNamed {
+		for host, m := range g.marks {
+			if max(m.seen, m.whole) < live {
+				continue
+			}
+			st := "ready"
+			if m.bad {
+				st = cmp.Or(g.kindName(m.why), "a part") + " not ready"
+			}
+			a.Reporting = append(a.Reporting, host+" ("+st+")")
+		}
+		sort.Strings(a.Reporting)
 	}
 	return a
 }
