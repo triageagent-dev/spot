@@ -625,7 +625,8 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledg
 	if err != nil {
 		return nil, nil, err
 	}
-	var decide fleet.Decider
+	// Without a decision model a laptop is judged by its parts: no tokens.
+	var decide fleet.Decider = fleet.Rules{}
 	if cfg.FleetDecisionsURL != "" {
 		m := fleet.NewDecisionModel(cfg.FleetDecisionsURL, cfg.FleetDecisionsModel)
 		// The gateway in front of the model knows the actor by the platform's
