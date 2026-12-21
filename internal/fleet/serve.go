@@ -163,11 +163,10 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 		grpc.StreamInterceptor(func(any, grpc.ServerStream, *grpc.StreamServerInfo, grpc.StreamHandler) error { return unsigned }),
 		grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error { return unsigned }))
 	collectormetrics.RegisterMetricsServiceServer(s.grpc, s)
-	collectorlogs.RegisterLogsServiceServer(s.grpc, logs{})
+	collectorlogs.RegisterLogsServiceServer(s.grpc, logs{s: s})
 	posts := map[string]func(name string, raw []byte) error{
 		"/v1/metrics": s.takeRaw,
-		// A laptop's own warnings are not kept: the state of its parts already says what they say.
-		"/v1/logs": func(string, []byte) error { return nil },
+		"/v1/logs":    s.takeRawLogs,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		isGRPC := r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc")
@@ -420,15 +419,36 @@ func (s *Server) takeRaw(name string, raw []byte) error {
 	return nil
 }
 
-// logs answers a laptop's own warnings, reached through signedCall. The state
-// of its parts already says what they say, so they are taken and not kept.
+// logs takes a laptop's own warnings, reached through signedCall: what it
+// says ahead of a part failing, which the state of its parts does not show.
 type logs struct {
 	collectorlogs.UnimplementedLogsServiceServer
+	s *Server
 }
 
-func (logs) Export(ctx context.Context, _ *collectorlogs.ExportLogsServiceRequest) (*collectorlogs.ExportLogsServiceResponse, error) {
-	if signedBy(ctx) == "" {
+func (l logs) Export(ctx context.Context, req *collectorlogs.ExportLogsServiceRequest) (*collectorlogs.ExportLogsServiceResponse, error) {
+	name := signedBy(ctx)
+	if name == "" {
 		return nil, status.Error(codes.Unauthenticated, "the warnings were not checked")
 	}
+	l.s.warn(name, req)
 	return &collectorlogs.ExportLogsServiceResponse{}, nil
+}
+
+// warn hands the warnings on under the name the laptop's certificate gives it.
+func (s *Server) warn(name string, req *collectorlogs.ExportLogsServiceRequest) {
+	for _, rl := range req.GetResourceLogs() {
+		for _, w := range WarningsOf(rl) {
+			s.Gate.Warn(name, w)
+		}
+	}
+}
+
+func (s *Server) takeRawLogs(name string, raw []byte) error {
+	var req collectorlogs.ExportLogsServiceRequest
+	if err := proto.Unmarshal(raw, &req); err != nil {
+		return errors.New("the warnings are not an OTLP export")
+	}
+	s.warn(name, &req)
+	return nil
 }

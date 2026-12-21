@@ -69,11 +69,14 @@ type mark struct {
 // many turned so within the last hour, and the computers themselves, the one
 // that turned last first.
 type Attention struct {
-	Of     int
-	Need   int
-	ByKind map[string]int
-	New    int
-	Names  []string
+	Of   int
+	Need int
+	// Forecast is how many laptops warn of themselves while every part is
+	// still ready.
+	Forecast int
+	ByKind   map[string]int
+	New      int
+	Names    []string
 }
 
 // attentionNew is how long a computer that needs attention counts as new.
@@ -95,11 +98,16 @@ type Gate struct {
 	marks   map[string]mark
 	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
+	fores   map[string]fore // the laptops that warned of themselves
 	judge   chan judged
 	dirty   bool // the marks changed since they were last written to File
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
+	// Warnings is how many warnings laptops gave, Forecasts how many were
+	// told to the core; Foreseen is how many laptops turned not ready after
+	// a warning, Unforeseen how many with none.
+	Warnings, Forecasts, Foreseen, Unforeseen atomic.Int64
 	// lastDecideError is why the decision model last did not answer.
 	lastDecideError atomic.Value
 }
@@ -109,6 +117,7 @@ type judged struct {
 	cur    Report
 	mark   uint64
 	wasBad bool
+	warn   *Warning // set when a warning is judged and not a change
 }
 
 // NewGate returns a Gate; Start runs it.
@@ -122,7 +131,7 @@ func NewGate(o GateOptions) *Gate {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	g := &Gate{opts: o, marks: map[string]mark{}, judge: make(chan judged, gateQueue)}
+	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, judge: make(chan judged, gateQueue)}
 	g.load()
 	return g
 }
@@ -163,6 +172,14 @@ func (g *Gate) NeedAttention() Attention {
 		return bad[i].host < bad[j].host
 	})
 	a.Need = len(bad)
+	holds := g.opts.Now().Add(-forecastHolds).Unix()
+	for host, f := range g.fores {
+		if f.at < holds {
+			delete(g.fores, host)
+			continue
+		}
+		a.Forecast++
+	}
 	for _, b := range bad {
 		a.Names = append(a.Names, b.host)
 	}
@@ -262,6 +279,17 @@ func (g *Gate) Observe(r Report) {
 	}
 	g.marks[r.Host] = next
 	g.dirty = true
+	if next.bad && known && !old.bad {
+		// It turned not ready: was it warned of?
+		if _, warned := g.fores[r.Host]; warned {
+			g.Foreseen.Add(1)
+		} else {
+			g.Unforeseen.Add(1)
+		}
+	}
+	if next.bad {
+		delete(g.fores, r.Host)
+	}
 	// A verdict is asked when a part is not ready and that state is new. A
 	// computer whose parts are all ready again needs no judging.
 	ask := g.opts.Decide != nil && !healthy(r) && (!known || old.state != m)
@@ -327,6 +355,10 @@ func (g *Gate) flushChanged() {
 	g.changed = append(out, g.changed...)
 	if over := len(g.changed) - gatePending; over > 0 {
 		for _, c := range g.changed[:over] {
+			if c.Forecast != nil {
+				delete(g.fores, c.Host)
+				continue
+			}
 			delete(g.marks, c.Host)
 		}
 		g.changed = g.changed[over:]
@@ -406,6 +438,10 @@ func (g *Gate) Start(ctx context.Context) error {
 					case <-ctx.Done():
 						return
 					case j := <-g.judge:
+						if j.warn != nil {
+							g.foresee(ctx, j)
+							continue
+						}
 						g.decide(ctx, j)
 					}
 				}
@@ -427,7 +463,8 @@ func (g *Gate) Start(ctx context.Context) error {
 			g.save()
 			g.tellState()
 			g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
-				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "lastDecideError", g.lastDecideError.Load())
+				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
+				"foreseen", g.Foreseen.Load(), "unforeseen", g.Unforeseen.Load(), "lastDecideError", g.lastDecideError.Load())
 		}
 	}
 }

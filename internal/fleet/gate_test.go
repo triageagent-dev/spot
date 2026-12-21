@@ -148,7 +148,7 @@ func TestEvents_AGroupReportsItsState(t *testing.T) {
 		t.Fatalf("event = %v", bodies[0])
 	}
 	deg := bodies[1]["degraded"].([]any)
-	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "1 of 3 laptops need attention · volume 1 · 1 new in the last hour · latest: lap-7" ||
+	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "2/3" ||
 		bodies[1]["reporter"] != "spot-1" || bodies[1]["declare"] != true {
 		t.Fatalf("state = %v", bodies[1])
 	}
@@ -211,5 +211,49 @@ func TestEvents_HelloTellsTheNumbers(t *testing.T) {
 	if path != "/events/hello" || body["name"] != "office-laptops-fleet" || body["kind"] != "push" || body["intervalSeconds"] != float64(60) ||
 		body["counts"].(map[string]any)["laptops"] != float64(4) || body["note"] != "4 laptops" {
 		t.Fatalf("hello to %s = %v", path, body)
+	}
+}
+
+// A laptop that warns of itself while every part is ready is a forecast:
+// told once, counted, and counted as foreseen when the part then fails. One
+// that fails with no warning is counted as unforeseen.
+func TestGate_AWarningIsAForecastAndIsCheckedAgainstWhatHappens(t *testing.T) {
+	now := time.Unix(1766000000, 0)
+	var sent []State
+	g := NewGate(GateOptions{Now: func() time.Time { return now }, Send: func(p *Payload) bool {
+		sent = append(sent, p.Changed...)
+		return true
+	}})
+	for _, h := range []string{"lap-1", "lap-2", "lap-3"} {
+		g.Observe(laptop(h, true))
+	}
+	w := Warning{Part: "C:", Kind: "Volume", Reason: "VolumeFillingUp", Message: "volume C: has 31.0 GB free and loses 14.0 GB a week: under 5 GB in about 13 days"}
+	g.Warn("lap-1", w)
+	g.Warn("lap-1", w) // the same again is not told twice
+	g.flushChanged()
+	var fc []State
+	for _, s := range sent {
+		if s.Forecast != nil {
+			fc = append(fc, s)
+		}
+	}
+	if len(fc) != 1 || fc[0].Host != "lap-1" {
+		t.Fatalf("forecasts told = %+v", fc)
+	}
+	ev, ok := eventOf(fc[0])
+	if !ok || ev.Type != "computer-forecast" || !strings.Contains(ev.Message, "under 5 GB in about 13 days") {
+		t.Fatalf("event = %+v", ev)
+	}
+	if a := g.NeedAttention(); a.Forecast != 1 || a.Need != 0 {
+		t.Fatalf("attention = %+v", a)
+	}
+	now = now.Add(time.Hour)
+	g.Observe(laptop("lap-1", false)) // what was warned of happened
+	g.Observe(laptop("lap-2", false)) // no warning came before this one
+	if g.Foreseen.Load() != 1 || g.Unforeseen.Load() != 1 {
+		t.Fatalf("foreseen = %d, unforeseen = %d", g.Foreseen.Load(), g.Unforeseen.Load())
+	}
+	if a := g.NeedAttention(); a.Forecast != 0 || a.Need != 2 {
+		t.Fatalf("attention after = %+v", a)
 	}
 }

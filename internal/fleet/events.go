@@ -58,7 +58,8 @@ func (e *Events) State(ctx context.Context, a Attention) error {
 	u.Path, u.RawQuery = "/events/status/", ""
 	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": true, "degraded": []any{}}
 	if a.Need > 0 {
-		body["degraded"] = []any{map[string]string{"service": e.Group, "status": attentionLine(a)}}
+		// Ready of total: the share of the group that is well.
+		body["degraded"] = []any{map[string]string{"service": e.Group, "status": fmt.Sprintf("%d/%d", a.Of-a.Need, a.Of)}}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -92,6 +93,9 @@ func attentionLine(a Attention) string {
 		parts = append(parts, strings.Join(by, ", "))
 	}
 	parts = append(parts, fmt.Sprintf("%d new in the last hour", a.New))
+	if a.Forecast > 0 {
+		parts = append(parts, fmt.Sprintf("%d more warn of a part that will fail", a.Forecast))
+	}
 	if len(a.Names) > 0 {
 		shown, words := a.Names, ""
 		if len(shown) > stateNames {
@@ -131,6 +135,24 @@ type event struct {
 // eventOf is the event a changed laptop is worth, ok false when it is worth
 // none.
 func eventOf(c State) (event, bool) {
+	if f := c.Forecast; f != nil {
+		raw := map[string]any{"host": c.Host, "forecast": f, "at": c.At.UTC().Format(time.RFC3339)}
+		e := event{Type: "computer-forecast", Severity: "warning", Source: c.Host, Raw: raw}
+		if c.Verdict != nil {
+			raw["verdict"] = c.Verdict
+			if c.Verdict.Reason != "" {
+				e.Type = "computer-forecast-" + c.Verdict.Reason
+			}
+			if !c.Verdict.Attention {
+				e.Severity = "info"
+			}
+		}
+		e.Message = c.Host + ". Forecast: every part is ready now. " + strings.TrimSpace(f.Kind+" "+f.Part) + ": " + strings.Join(strings.Fields(f.Message), " ")
+		if c.Verdict != nil && c.Verdict.Summary != "" {
+			e.Message += ". Decision: " + c.Verdict.Summary
+		}
+		return e, true
+	}
 	var wrong, words []string
 	for _, p := range c.Parts {
 		if p.Ready {
@@ -282,7 +304,8 @@ func (e *Events) Revoked(ctx context.Context) ([]string, error) {
 func Counts(a Attention, g *Gate, refused int64) map[string]int64 {
 	out := map[string]int64{"laptops": int64(a.Of), "need-attention": int64(a.Need), "new-last-hour": int64(a.New),
 		"reports": g.Reports.Load(), "changes": g.Changes.Load(), "decisions": g.Decisions.Load(),
-		"decisions-failed": g.DecideErrors.Load(), "not-judged": g.Unjudged.Load(), "refused": refused}
+		"decisions-failed": g.DecideErrors.Load(), "not-judged": g.Unjudged.Load(), "refused": refused,
+		"forecast": int64(a.Forecast), "forecasts-told": g.Forecasts.Load(), "turned-bad-foreseen": g.Foreseen.Load(), "turned-bad-unforeseen": g.Unforeseen.Load()}
 	kinds := make([]string, 0, len(a.ByKind))
 	for k := range a.ByKind {
 		if k != "" {
@@ -335,7 +358,10 @@ func countKey(k string) string {
 // AttentionNote is a's line for the hello's note.
 func AttentionNote(a Attention) string {
 	if a.Need == 0 {
+		if a.Forecast > 0 {
+			return fmt.Sprintf("%d laptops, none needs attention, %d warn of a part that will fail", a.Of, a.Forecast)
+		}
 		return fmt.Sprintf("%d laptops, none needs attention", a.Of)
 	}
-	return attentionLine(Attention{Of: a.Of, Need: a.Need, ByKind: a.ByKind, New: a.New})
+	return attentionLine(Attention{Of: a.Of, Need: a.Need, ByKind: a.ByKind, New: a.New, Forecast: a.Forecast})
 }
