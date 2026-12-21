@@ -193,10 +193,10 @@ func TestGate_TaskActorsAreCappedAndRememberedAcrossRuns(t *testing.T) {
 // A file of marks alone, as a run before the allowances wrote it, is read.
 func TestGate_ReadsTheMarksOfAnEarlierRun(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "laptops.json")
-	if err := os.WriteFile(file, []byte(`{"lap-1":{"s":7,"w":1766000000,"b":true,"k":"Volume","n":1766000000},"v":{"s":1,"w":1}}`), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(`{"lap-1":{"s":7,"w":1766000000,"b":true,"k":"Volume","n":1766000000},"v":{"s":1,"w":1766000000}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g := NewGate(GateOptions{File: file})
+	g := NewGate(GateOptions{File: file, Now: func() time.Time { return time.Unix(1766000000, 0) }})
 	if a := g.NeedAttention(); a.Of != 2 || a.Need != 1 || a.ByKind["Volume"] != 1 {
 		t.Fatalf("attention=%+v", a)
 	}
