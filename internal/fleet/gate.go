@@ -184,6 +184,9 @@ type judged struct {
 	mark   uint64
 	wasBad bool
 	warn   *Warning // set when a warning is judged and not a change
+	// asked is when the model was asked about the laptop before this change
+	// stamped it, given back when a cap or the core's hold keeps the question.
+	asked int64
 }
 
 // NewGate returns a Gate; Start runs it.
@@ -452,6 +455,13 @@ func (g *Gate) Observe(r Report) {
 		ask = false
 		g.Capped.Add(1)
 	}
+	if ask && !g.mayDecideLocked() {
+		// A cap or the core's hold keeps the question: the change goes to the core
+		// without a verdict, and the laptop is not marked as asked, so the next
+		// change after the hold is judged.
+		ask = false
+		g.Capped.Add(1)
+	}
 	if ask {
 		next.asked = now.Unix()
 		g.marks[r.Host] = next
@@ -465,7 +475,7 @@ func (g *Gate) Observe(r Report) {
 	g.mu.Unlock()
 	g.Changes.Add(1)
 	select {
-	case g.judge <- judged{cur: r, mark: m, wasBad: wasBad}:
+	case g.judge <- judged{cur: r, mark: m, wasBad: wasBad, asked: old.asked}:
 	default:
 		g.Unjudged.Add(1)
 		g.mu.Lock()
@@ -484,6 +494,12 @@ func (g *Gate) decide(ctx context.Context, j judged) *Verdict {
 	if !g.mayDecide() {
 		g.Capped.Add(1)
 		g.mu.Lock()
+		// The question was not asked: it is not marked as asked.
+		if m, ok := g.marks[j.cur.Host]; ok && m.state == j.mark {
+			m.asked = j.asked
+			g.marks[j.cur.Host] = m
+			g.dirty = true
+		}
 		g.changed = append(g.changed, state(j.cur, j.mark, nil, j.wasBad))
 		g.mu.Unlock()
 		return nil
@@ -665,6 +681,9 @@ type savedFore struct {
 
 // Start runs the gate until ctx ends.
 func (g *Gate) Start(ctx context.Context) error {
+	// What the core holds back is asked first: a hold kept from an earlier run
+	// stands until the core says whether it still does.
+	g.tellUsage()
 	var wg sync.WaitGroup
 	if g.opts.Decide != nil {
 		for range gateDeciders {

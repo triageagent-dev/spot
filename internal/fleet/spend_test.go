@@ -282,3 +282,69 @@ func TestGate_WhatTheCoreWasNotToldOfTheSpendIsRememberedAcrossRuns(t *testing.T
 		t.Fatal("the hold stayed after the core lifted it")
 	}
 }
+
+// A laptop whose change went to the core without a verdict because the core
+// held the calls is not marked as asked: its next change, once the hold is
+// lifted, is judged.
+func TestGate_AChangeKeptFromTheModelByTheHoldIsNotMarkedAsAsked(t *testing.T) {
+	clock := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	model := &costs{each: 100}
+	holds := true
+	g := NewGate(GateOptions{Decide: model, Now: func() time.Time { return clock },
+		Usage: func(Usage) (bool, error) { return holds, nil }})
+	g.tellUsage()
+	g.Observe(laptop("lap-a", false))
+	drain(g)
+	if model.calls != 0 || len(g.changed) != 1 || g.changed[0].Verdict != nil {
+		t.Fatalf("held: asked %d times, told %d", model.calls, len(g.changed))
+	}
+	holds = false
+	g.tellUsage()
+	clock = clock.Add(time.Minute)
+	g.Observe(laptop("lap-a", true))
+	g.Observe(laptop("lap-a", false))
+	drain(g)
+	if model.calls != 1 {
+		t.Fatalf("after the hold was lifted the laptop was asked %d times, want 1", model.calls)
+	}
+}
+
+// A hold kept from an earlier run is asked of the core when the gate starts,
+// not a minute later.
+func TestGate_StartAsksTheCoreWhetherItStillHoldsTheCalls(t *testing.T) {
+	clock := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	file := filepath.Join(t.TempDir(), "laptops.json")
+	asked := make(chan struct{}, 4)
+	newGate := func(holds bool) *Gate {
+		return NewGate(GateOptions{Decide: &costs{each: 100}, File: file, Now: func() time.Time { return clock },
+			Usage: func(Usage) (bool, error) {
+				asked <- struct{}{}
+				return holds, nil
+			}})
+	}
+	g := newGate(true)
+	g.tellUsage()
+	g.save()
+	<-asked
+
+	g = newGate(false)
+	if !g.DecisionsHeld() {
+		t.Fatal("the hold was not kept across the restart")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = g.Start(ctx); close(done) }()
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the core was not asked when the gate started")
+	}
+	for i := 0; i < 100 && g.DecisionsHeld(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if g.DecisionsHeld() {
+		t.Fatal("the hold stood after the core lifted it")
+	}
+	cancel()
+	<-done
+}

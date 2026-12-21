@@ -49,6 +49,11 @@ func (g *Gate) rollDay(now time.Time) {
 func (g *Gate) mayDecide() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.mayDecideLocked()
+}
+
+// mayDecideLocked is mayDecide for a caller that holds the lock.
+func (g *Gate) mayDecideLocked() bool {
 	g.rollDay(g.opts.Now())
 	if g.spend.held {
 		return false
@@ -107,6 +112,8 @@ func (g *Gate) tellUsage() {
 	now, err := g.opts.Usage(u)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// The hold is of a day: the day is the current one before it is set.
+	g.rollDay(g.opts.Now())
 	if err != nil {
 		// Not taken: offered again with what was spent since.
 		if g.spend.owed.Model == "" {
