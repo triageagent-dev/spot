@@ -4,26 +4,30 @@
 # certificates of the spots' authority (issuer mcp-ca). The balancer's Ingress
 # sends the two OTLP Export paths of the public host to triage-core-gclb-tls
 # and everything else to triage-core-gclb-https.
+#
+# A template, as spots-gw.yaml is: put your own values in place of every
+# `<...>` (the namespaces, the public host the laptops report to, the balancer's
+# Cloud Armor policy and the core's namespace) before you apply it.
 ---
 # The laptop hop main gateway -> spot gateway: both sides hold a certificate
 # of the spots' own authority (issuer mcp-ca).
 apiVersion: cert-manager.io/v1
 kind: Certificate
-metadata: {name: spots-gw-laptops, namespace: triage-spots}
+metadata: {name: spots-gw-laptops, namespace: <spots-namespace>}
 spec:
   secretName: spots-gw-laptops-tls
-  dnsNames: [spots-gw-laptops.triage-spots.svc.cluster.local]
+  dnsNames: [spots-gw-laptops.<spots-namespace>.svc.cluster.local]
   usages: [server auth]
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {kind: Issuer, name: mcp-ca}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
-metadata: {name: laptops-front, namespace: triage-spots}
+metadata: {name: laptops-front, namespace: <spots-namespace>}
 spec:
   secretName: laptops-front-tls
   commonName: laptops-front
-  dnsNames: [agentgateway-external.agentgateway-system.svc.cluster.local]
+  dnsNames: [agentgateway-external.<gateway-namespace>.svc.cluster.local]
   usages: [client auth]
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {kind: Issuer, name: mcp-ca}
@@ -32,7 +36,7 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
   name: agentgateway-external
-  namespace: agentgateway-system
+  namespace: <gateway-namespace>
 spec:
   gatewayClassName: agentgateway
   listeners:
@@ -40,8 +44,13 @@ spec:
     port: 80
     protocol: HTTP
     allowedRoutes:
-      namespaces:
-        from: All
+      namespaces: &routes
+        # Only the namespaces whose routes this gateway serves: the spots'
+        # (the laptops' route below) and the core's.
+        from: Selector
+        selector:
+          matchExpressions:
+          - {key: kubernetes.io/metadata.name, operator: In, values: [<spots-namespace>, <core-namespace>]}
   # The load balancer reaches the gateway over TLS on this listener.
   - name: https
     port: 443
@@ -53,15 +62,14 @@ spec:
         kind: Secret
         name: triage-core-gclb-tls
     allowedRoutes:
-      namespaces:
-        from: All
+      namespaces: *routes
 ---
 # Laptop reports: main gateway -> spot gateway's laptop listener, mutual TLS.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayBackend
 metadata:
   name: laptops
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   policies:
     http:
@@ -74,23 +82,23 @@ spec:
       mtlsCertificateRef:
       - name: laptops-front-tls
   static:
-    host: spots-gw-laptops.triage-spots.svc.cluster.local
+    host: spots-gw-laptops.<spots-namespace>.svc.cluster.local
     port: 4317
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: laptops
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   parentRefs:
   - group: gateway.networking.k8s.io
     kind: Gateway
     name: agentgateway-external
-    namespace: agentgateway-system
+    namespace: <gateway-namespace>
     sectionName: https
   hostnames:
-  - triage.preview.gfknewron.com
+  - <laptops-host>
   rules:
   - matches:
     - path: {type: Exact, value: /opentelemetry.proto.collector.metrics.v1.MetricsService/Export}
@@ -104,11 +112,11 @@ apiVersion: cloud.google.com/v1
 kind: BackendConfig
 metadata:
   name: triage-core-gclb-tls
-  namespace: agentgateway-system
+  namespace: <gateway-namespace>
 spec:
   connectionDraining: {drainingTimeoutSec: 60}
   healthCheck: {checkIntervalSec: 15, port: 15021, requestPath: /healthz/ready, timeoutSec: 5, type: HTTP}
-  securityPolicy: {name: whale-cloudarmor}
+  securityPolicy: {name: <cloud-armor-policy>}
   timeoutSec: 60
 ---
 # The balancer's TLS way into the main gateway (HTTP/2 over TLS, so gRPC passes).
@@ -116,7 +124,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: triage-core-gclb-tls
-  namespace: agentgateway-system
+  namespace: <gateway-namespace>
   annotations:
     cloud.google.com/app-protocols: '{"https": "HTTP2"}'
     cloud.google.com/backend-config: '{"default": "triage-core-gclb-tls"}'
@@ -132,11 +140,11 @@ spec:
 ---
 apiVersion: cloud.google.com/v1
 kind: BackendConfig
-metadata: {name: triage-core-gclb-https, namespace: agentgateway-system}
+metadata: {name: triage-core-gclb-https, namespace: <gateway-namespace>}
 spec:
   connectionDraining: {drainingTimeoutSec: 60}
   healthCheck: {checkIntervalSec: 15, port: 15021, requestPath: /healthz/ready, timeoutSec: 5, type: HTTP}
-  securityPolicy: {name: whale-cloudarmor}
+  securityPolicy: {name: <cloud-armor-policy>}
   sessionAffinity: {affinityType: CLIENT_IP}
   timeoutSec: 86400
 ---
@@ -145,7 +153,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: triage-core-gclb-https
-  namespace: agentgateway-system
+  namespace: <gateway-namespace>
   annotations:
     cloud.google.com/app-protocols: '{"https": "HTTPS"}'
     cloud.google.com/backend-config: '{"default": "triage-core-gclb-https"}'
@@ -163,7 +171,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: spots-gw-laptops-from-main-gateway
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   podSelector:
     matchLabels:
@@ -173,7 +181,7 @@ spec:
   - from:
     - namespaceSelector:
         matchLabels:
-          kubernetes.io/metadata.name: agentgateway-system
+          kubernetes.io/metadata.name: <gateway-namespace>
       podSelector:
         matchLabels:
           gateway.networking.k8s.io/gateway-name: agentgateway-external
