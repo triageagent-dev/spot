@@ -67,6 +67,10 @@ type GateOptions struct {
 	// one kind of problem, 0 for DefaultTaskEvery.
 	TasksPerDay int
 	TaskEvery   time.Duration
+	// LookAfter is how long a kind of problem waits from its first laptop
+	// until a task actor looks into it, so that the look is at the laptops
+	// that have it and not at the first one; 0 for DefaultLookAfter.
+	LookAfter time.Duration
 	// DecisionTokensPerDay is the most tokens the decision model is asked
 	// with in a UTC day; past it a change goes to the core without a verdict.
 	// 0 is no cap of the spot's own: the core's allowance still holds.
@@ -136,9 +140,11 @@ type Gate struct {
 	// one look for a kind in TaskEvery, not one for a laptop, and not one
 	// more each time the last laptop that has it is well again.
 	looked map[string]int64
-	spend  spend
-	judge  chan judged
-	dirty  bool // the marks changed since they were last written to File
+	// open holds the kinds of problem laptops have that wait to be looked into.
+	open  map[string]*openKind
+	spend spend
+	judge chan judged
+	dirty bool // the marks changed since they were last written to File
 	// toldState is when the group's state was last told; only Start's own
 	// goroutine reads and writes it.
 	toldState time.Time
@@ -185,7 +191,10 @@ func NewGate(o GateOptions) *Gate {
 	if o.TaskEvery <= 0 {
 		o.TaskEvery = DefaultTaskEvery
 	}
-	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, looked: map[string]int64{}, judge: make(chan judged, gateQueue)}
+	if o.LookAfter <= 0 {
+		o.LookAfter = DefaultLookAfter
+	}
+	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, looked: map[string]int64{}, open: map[string]*openKind{}, judge: make(chan judged, gateQueue)}
 	g.load()
 	return g
 }
@@ -398,55 +407,6 @@ func (g *Gate) problemOf(j judged) string {
 	return problemNotReady + g.kindName(g.kindOf(j.cur))
 }
 
-// lookInto starts a task actor for the kind of problem j is a case of, when
-// the verdict says a person is needed and no task actor was started for that
-// kind while laptops have it. Each laptop is judged by the decision model;
-// a task actor looks at the kind with what the workspace knows.
-func (g *Gate) lookInto(ctx context.Context, j judged, v *Verdict) {
-	// A laptop seen for the first time by this spot is no news of the laptop:
-	// after a restart every laptop is.
-	if g.opts.Task == nil || j.first || v == nil || !v.Attention {
-		return
-	}
-	now := g.opts.Now()
-	g.mu.Lock()
-	g.rollDay(now)
-	kind := g.problemOf(j)
-	if at, ok := g.looked[kind]; ok && now.Unix()-at < int64(g.opts.TaskEvery/time.Second) {
-		g.mu.Unlock()
-		return
-	}
-	if g.spend.tasks >= g.opts.TasksPerDay {
-		g.mu.Unlock()
-		return
-	}
-	g.looked[kind] = now.Unix()
-	g.spend.tasks++
-	g.dirty = true
-	g.mu.Unlock()
-	err := error(nil)
-	if g.opts.MayTask != nil {
-		err = g.opts.MayTask()
-	}
-	if err == nil {
-		c, cancel := context.WithTimeout(ctx, 20*time.Second)
-		title, goal := taskOf(j, *v)
-		err = g.opts.Task(c, title, goal)
-		cancel()
-	}
-	if err != nil {
-		g.lastDecideError.Store("task: " + err.Error())
-		// None was started: the kind is looked into again, not at the next
-		// laptop that has it but once taskRetry has passed.
-		g.mu.Lock()
-		g.looked[kind] = now.Add(taskRetry - g.opts.TaskEvery).Unix()
-		g.spend.tasks--
-		g.mu.Unlock()
-		return
-	}
-	g.Tasks.Add(1)
-}
-
 func (g *Gate) decide(ctx context.Context, j judged) *Verdict {
 	if g.opts.Decide == nil {
 		g.mu.Lock()
@@ -639,7 +599,7 @@ func (g *Gate) Start(ctx context.Context) error {
 						} else {
 							v = g.decide(ctx, j)
 						}
-						g.lookInto(ctx, j, v)
+						g.lookInto(j, v)
 					}
 				}
 			}()
@@ -657,6 +617,7 @@ func (g *Gate) Start(ctx context.Context) error {
 			return nil
 		case <-changed.C:
 			g.flushChanged()
+			g.startLooks(ctx)
 		case <-minute.C:
 			g.tellUsage()
 			g.save()

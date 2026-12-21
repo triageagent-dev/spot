@@ -215,5 +215,11 @@ func (d *DecisionModel) ask(ctx context.Context, input string, q decisionQuestio
 	if yes == nil {
 		return 0, "", errors.New("the decision model's answer has no yes or no")
 	}
-	return *yes, out.Answers["q1"].Choice, nil
+	// What it is about names the event's type at the intake, which reads a
+	// type for words of its own: only a kind that was offered is taken.
+	about := out.Answers["q1"].Choice
+	if _, offered := decisionKinds[about]; !offered {
+		about = ""
+	}
+	return *yes, about, nil
 }

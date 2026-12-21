@@ -41,7 +41,7 @@ func drain(g *Gate) {
 		} else {
 			v = g.decide(context.Background(), j)
 		}
-		g.lookInto(context.Background(), j, v)
+		g.lookInto(j, v)
 	}
 }
 
@@ -143,6 +143,8 @@ func TestGate_TaskActorsAreCappedAndRememberedAcrossRuns(t *testing.T) {
 	warn := func(g *Gate, host, reason string) {
 		g.Warn(host, Warning{Part: "p", Kind: "Volume", Reason: reason, Message: "it fills"})
 		drain(g)
+		clock = clock.Add(DefaultLookAfter)
+		g.startLooks(context.Background())
 	}
 	may = errors.New("past the ceiling")
 	warn(g, "a", "One")
@@ -172,6 +174,8 @@ func TestGate_TaskActorsAreCappedAndRememberedAcrossRuns(t *testing.T) {
 	g.Observe(laptop("b", true))
 	g.Observe(laptop("b", false))
 	drain(g)
+	clock = clock.Add(DefaultLookAfter)
+	g.startLooks(context.Background())
 	if len(tasks) != 2 {
 		t.Fatalf("the day's number did not outlive the restart: %v", tasks)
 	}

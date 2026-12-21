@@ -82,7 +82,7 @@ func TestGate_OnlyAChangeThatMattersBecomesAnEvent(t *testing.T) {
 		t.Fatalf("after a restart the same state sent an event again: %+v", got)
 	}
 	turn(laptop("lap-1", true))
-	if len(got) != 2 || got[1].Type != "computer-recovered" || got[1].Severity != "info" {
+	if len(got) != 2 || got[1].Type != "computer-well-again" || got[1].Severity != "info" {
 		t.Fatalf("a recovery gave %+v, want one recovered event", got)
 	}
 }
@@ -266,84 +266,92 @@ func (*sees) Foresee(context.Context, string, string, Warning) (Verdict, error) 
 }
 
 // The decision model judges every laptop. A task actor is started for a kind
-// of problem once in a day: not for each laptop, and not again each time the
-// kind is over and comes back.
+// of problem once in a day, after the kind had time to show how many laptops
+// have it, and is told of them all: not one for each laptop, and not again
+// each time the kind is over and comes back.
 func TestGate_ATaskActorLooksIntoAKindOfProblemNotEachLaptop(t *testing.T) {
-	var mu sync.Mutex
 	var goals []string
 	full := false
 	clock := time.Unix(1766000000, 0)
-	now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
-	pass := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
-	g := NewGate(GateOptions{Decide: &sees{}, Send: func(*Payload) bool { return true }, Now: now,
+	g := NewGate(GateOptions{Decide: &sees{}, Send: func(*Payload) bool { return true }, Now: func() time.Time { return clock },
 		Task: func(_ context.Context, title, goal string) error {
-			mu.Lock()
-			defer mu.Unlock()
 			if full {
 				return context.DeadlineExceeded
 			}
 			goals = append(goals, title+"\n"+goal)
 			return nil
 		}})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { _ = g.Start(ctx); close(done) }()
+	look := func() {
+		clock = clock.Add(DefaultLookAfter)
+		g.startLooks(context.Background())
+	}
 	judged := func(what string, decisions, tasks int64) {
 		t.Helper()
-		for range 200 {
-			if g.Decisions.Load() == decisions {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		time.Sleep(30 * time.Millisecond)
 		if g.Decisions.Load() != decisions || g.Tasks.Load() != tasks {
 			t.Fatalf("%s: decisions=%d tasks=%d, want %d and %d", what, g.Decisions.Load(), g.Tasks.Load(), decisions, tasks)
 		}
 	}
-	g.Observe(laptop("lap-0", false))
+	bad := func(h string) {
+		g.Observe(laptop(h, false))
+		drain(g)
+	}
+	bad("lap-0")
+	look()
 	judged("a laptop seen for the first time is judged and starts no task", 1, 0)
 	for _, h := range []string{"lap-1", "lap-3", "lap-5", "lap-7", "lap-9"} {
 		g.Observe(laptop(h, true))
 	}
-	g.Observe(laptop("lap-1", false))
-	judged("the first laptop of a kind of problem starts a task", 2, 1)
-	g.Observe(laptop("lap-3", false))
-	judged("a second laptop with the same kind is judged and starts none", 3, 1)
+	bad("lap-1")
+	g.startLooks(context.Background())
+	judged("a kind of problem waits before it is looked into", 2, 0)
+	bad("lap-3")
+	look()
+	judged("one task for the kind, with the laptops that have it", 3, 1)
 	w := Warning{Part: "C:", Kind: "Volume", Reason: "VolumeFillingUp", Message: "loses 14 GB a week: under 5 GB in about 13 days"}
-	g.Warn("lap-2", w)
-	judged("the first warning of a reason starts a task", 4, 2)
-	g.Warn("lap-4", w)
-	judged("a second laptop warning of the same starts none", 5, 2)
+	for _, h := range []string{"lap-2", "lap-4"} {
+		g.Warn(h, w)
+		drain(g)
+	}
+	look()
+	judged("one task for the reason laptops warn for", 5, 2)
 	// Every laptop is well again and the kind comes back the same day: it was
 	// looked into, and laptops that come and go do not start a task each time.
 	for _, h := range []string{"lap-0", "lap-1", "lap-3"} {
 		g.Observe(laptop(h, true))
 	}
 	g.NeedAttention()
-	g.Observe(laptop("lap-5", false))
+	bad("lap-5")
+	look()
 	judged("the kind came back within the day and starts none", 6, 2)
 	// A day later it is looked into again, when the core takes the task.
-	pass(25 * time.Hour)
+	clock = clock.Add(25 * time.Hour)
 	g.NeedAttention()
-	mu.Lock()
 	full = true
-	mu.Unlock()
-	g.Observe(laptop("lap-7", false))
+	bad("lap-7")
+	look()
 	judged("a task the core did not take is not counted", 7, 2)
-	g.Observe(laptop("lap-9", false))
-	judged("and is not asked for again at the next laptop", 8, 2)
-	pass(taskRetry + time.Minute)
-	mu.Lock()
+	bad("lap-9")
+	look()
+	judged("and is not asked for again at once", 8, 2)
+	clock = clock.Add(taskRetry)
 	full = false
-	mu.Unlock()
-	g.Observe(laptop("lap-1", false))
-	judged("after a while the core is asked again and takes the task", 9, 3)
-	cancel()
-	<-done
-	mu.Lock()
-	defer mu.Unlock()
-	if len(goals) != 3 || !strings.Contains(goals[0], "lap-1") || !strings.Contains(goals[0], "needs attention: 97% likely") || !strings.Contains(goals[1], "under 5 GB in about 13 days") {
+	g.startLooks(context.Background())
+	judged("after a while the core is asked again and takes the task", 8, 3)
+	if len(goals) != 3 {
 		t.Fatalf("goals=%q", goals)
+	}
+	for i, want := range [][]string{
+		{"3 of the 6 laptops", "lap-1. volume disk0: 1 GB free of 476 GB", "lap-3.", "2 did since"},
+		{"2 of the 6 laptops", "VolumeFillingUp", "lap-2. Volume C:: loses 14 GB a week: under 5 GB in about 13 days", "lap-4."},
+		{"lap-7.", "lap-9."},
+	} {
+		for _, w := range want {
+			if !strings.Contains(goals[i], w) {
+				t.Fatalf("goal %d lacks %q:\n%s", i, w, goals[i])
+			}
+		}
+	}
+	if strings.Contains(goals[0], "lap-0.") {
+		t.Fatalf("a laptop seen for the first time is no case: %s", goals[0])
 	}
 }

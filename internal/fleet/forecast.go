@@ -159,29 +159,3 @@ func (d *DecisionModel) Foresee(ctx context.Context, host, description string, w
 	}
 	return v, nil
 }
-
-// maxTaskGoal is the longest goal the core takes for a task.
-const maxTaskGoal = 3800
-
-// taskOf is a kind of problem as a task: a title and the whole instruction,
-// since the actor that runs it starts with nothing but the goal. j is the
-// first laptop that has it and v the decision model's verdict on that laptop.
-func taskOf(j judged, v Verdict) (title, goal string) {
-	var b strings.Builder
-	if j.warn != nil {
-		title = cut("Laptops warn: "+quoted(j.warn.Kind+" "+j.warn.Reason), MaxName)
-		fmt.Fprintf(&b, "Laptops of this workspace began to warn of themselves while every part is still ready. The first is %s. It follows its own readings day by day and says what stands below.\n%s%s\n- %s %s: %s\n%s\n",
-			j.cur.Host, quoteRule, quoteOpen, quoted(j.warn.Kind), quoted(j.warn.Part), quoted(j.warn.Message), quoteClose)
-	} else {
-		title = "Laptops with a part not ready, first " + j.cur.Host
-		b.WriteString("Laptops of this workspace began to report a part that is not ready. The first:\n")
-		b.WriteString(reportText(j.prev, j.cur))
-	}
-	if v.Summary != "" {
-		fmt.Fprintf(&b, "The decision model judged this laptop: %s.\n", v.Summary)
-	}
-	b.WriteString("Each laptop is judged as it reports; your work is the kind of problem. Look in the workspace's memory for the laptops with the same sign and for what is known about it: how many have it, what they have in common, whether it happened before and what ended it. " +
-		"Leave your result as the note of this task: the problem, which laptops, by when it matters, what a person should do, and how sure you are. " +
-		"Change nothing and message nobody.")
-	return title, cut(b.String(), maxTaskGoal)
-}

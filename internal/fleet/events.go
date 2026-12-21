@@ -124,6 +124,10 @@ func (e *Events) Hello(ctx context.Context, name, version string, every time.Dur
 	return e.send(ctx, u.String(), raw)
 }
 
+// eventWellAgain is the type of the event for a laptop whose parts are all
+// ready again.
+const eventWellAgain = "computer-well-again"
+
 // event is the body of one post.
 type event struct {
 	Type     string         `json:"type"`
@@ -200,7 +204,11 @@ func eventOf(c State) (event, bool) {
 		}
 		return e, true
 	case c.Recovered:
-		return event{Type: "computer-recovered", Severity: "info", Source: c.Host, Raw: raw,
+		// One laptop is well again, which is not the group recovered: the type
+		// must not say "recovered" or "ready", words the intake reads as the
+		// source's own recovery and closes the group's issue for. The group's
+		// state is told by State.
+		return event{Type: eventWellAgain, Severity: "info", Source: c.Host, Raw: raw,
 			Message: c.Host + ". Every part is ready again."}, true
 	}
 	return event{}, false
