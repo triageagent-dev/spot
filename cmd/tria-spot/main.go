@@ -306,7 +306,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 
 	if gate != nil {
 		log.Info("no model: the spot takes the reports of laptops", "events", cfg.FleetEventsURL)
-		sup = supervisor.New(cfg, led, core, laptopsTurn{gate}, log)
+		sup = supervisor.New(cfg, led, core, laptopsTurn{gate: gate, bus: core, log: log}, log)
 	} else if cfg.LLMProvider == config.ProviderNone {
 		turner, err := command.New(cfg.Command, log)
 		if err != nil {
@@ -635,7 +635,7 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledg
 		decide = m
 	}
 	events := &fleet.Events{URL: cfg.FleetEventsURL, Bearer: injected.Token, Client: &http.Client{Timeout: 20 * time.Second},
-		Group: cfg.FleetGroup, Reporter: cfg.Name}
+		Group: cfg.FleetGroup, Reporter: cfg.Name, DegradedShare: cfg.FleetDegradedShare}
 	// The server is made after the gate it hands reports to; the gate's state
 	// also tells how many the server refused.
 	var srv *fleet.Server
@@ -723,13 +723,41 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledg
 }
 
 // laptopsTurn is the wake of a spot that takes the reports of laptops: the
-// work is done as the reports come, so a wake only says how it stands.
-type laptopsTurn struct{ gate *fleet.Gate }
+// work is done as the reports come, so a wake says how it stands and answers
+// each request in its bus from what the gate keeps (fleet.Gate.Lookup), with
+// no model.
+type laptopsTurn struct {
+	gate *fleet.Gate
+	bus  busSayer
+	log  *slog.Logger
+}
 
-func (t laptopsTurn) Run(_ context.Context, _ agent.Turn) agent.Result {
+// busSayer posts in the spot's bus; *corecli.Client is one.
+type busSayer interface {
+	SayInBus(ctx context.Context, text, replyTo, memory string, hop int) error
+}
+
+func (t laptopsTurn) Run(ctx context.Context, turn agent.Turn) agent.Result {
 	g := t.gate
-	return agent.Result{Model: "none", Summary: fmt.Sprintf("laptops: %d known, %d reports, %d changes of state, %d decisions made, %d not answered",
-		g.Len(), g.Reports.Load(), g.Changes.Load(), g.Decisions.Load(), g.DecideErrors.Load())}
+	answered := 0
+	for _, r := range turn.Requests {
+		if t.bus == nil {
+			break
+		}
+		if err := t.bus.SayInBus(ctx, g.Lookup(r.Text), r.ID, "", r.Hop+1); err != nil {
+			if t.log != nil {
+				t.log.Warn("laptops: a request was not answered", "request", r.ID, "err", err)
+			}
+			continue
+		}
+		answered++
+	}
+	sum := fmt.Sprintf("laptops: %d known, %d reports, %d changes of state, %d decisions made, %d not answered",
+		g.Len(), g.Reports.Load(), g.Changes.Load(), g.Decisions.Load(), g.DecideErrors.Load())
+	if answered > 0 {
+		sum += fmt.Sprintf("; %d requests answered", answered)
+	}
+	return agent.Result{Model: "none", Summary: sum}
 }
 
 // serve answers the core's requests and the wake-up probe on addr until the

@@ -355,3 +355,32 @@ func TestGate_ATaskActorLooksIntoAKindOfProblemNotEachLaptop(t *testing.T) {
 		t.Fatalf("a laptop seen for the first time is no case: %s", goals[0])
 	}
 }
+
+// A few laptops that need attention among many leave the group ready; each is
+// still its own event. At DegradedShare the group is degraded.
+func TestEvents_AGroupIsDegradedOnlyFromItsShare(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		bodies = append(bodies, b)
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	e := &Events{URL: srv.URL + "/events/laptops/", Client: srv.Client(), Group: "office-laptops", Reporter: "spot-1", DegradedShare: 0.1}
+	for _, need := range []int{400, 1000} {
+		if err := e.State(context.Background(), Attention{Of: 10000, Need: need, ByKind: map[string]int{"volume": need}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if n := len(bodies[0]["degraded"].([]any)); n != 0 {
+		t.Fatalf("4%% need attention: the group must be ready, got %v", bodies[0])
+	}
+	if n := len(bodies[1]["degraded"].([]any)); n != 1 {
+		t.Fatalf("10%% need attention: the group must be degraded, got %v", bodies[1])
+	}
+}

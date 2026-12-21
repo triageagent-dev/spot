@@ -146,3 +146,25 @@ func TestTheBookReadsThePollsAndTheModelsReads(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// A request of Tria's that the poll reads carries its id, text and hop for a
+// turner that answers without a model; the spot's own reply carries none.
+func TestThePollCarriesTriasRequestsForATurnerWithoutAModel(t *testing.T) {
+	s, h := bookSupervisor(t)
+	now := s.now().UnixMilli()
+	s.pollRoom(context.Background(), BusRoom) // what is there at the start is history
+	h.core.roomMsgs["bus"] = []corecli.RoomMessage{
+		triaAsks("$ask", "how is alpha-mac?", now-60_000, 1),
+		spotReplies("$a1", "$ask", now-50_000),
+	}
+	got, _ := s.pollRoom(context.Background(), BusRoom)
+	var asks []string
+	for _, e := range got {
+		if e.Request != nil {
+			asks = append(asks, e.Request.ID+" "+e.Request.Text+" "+strconv.Itoa(e.Request.Hop))
+		}
+	}
+	if len(asks) != 1 || asks[0] != "$ask how is alpha-mac? 1" {
+		t.Fatalf("requests: %q", asks)
+	}
+}

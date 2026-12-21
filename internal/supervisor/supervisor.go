@@ -1610,7 +1610,11 @@ func (s *Supervisor) pollRoom(ctx context.Context, room string) ([]edges.Edge, b
 			s.refreshIdentity(ctx, false, identityGap)
 			mentioned = s.mentioned(m.Text)
 		}
-		out = append(out, edges.Edge{Kind: edges.Message, Human: human && !aside, Room: room, Mentioned: mentioned, Fact: fact})
+		e := edges.Edge{Kind: edges.Message, Human: human && !aside, Room: room, Mentioned: mentioned, Fact: fact}
+		if room == BusRoom && m.ID != "" && !aside && m.ReplyTo == "" {
+			e.Request = &edges.Request{ID: m.ID, Text: m.Text, Hop: m.Hop}
+		}
+		out = append(out, e)
 	}
 	return out, moved
 }
@@ -2037,7 +2041,13 @@ func (s *Supervisor) turn(ctx context.Context, p *pending) {
 	pre := s.tracker.Snapshot()
 	stopTyping := s.showWorking(ctx, p.room)
 	wk, wctx := s.begin(ctx, LaneLong, string(p.reason), tools.TaskRequest{})
-	res := s.run(wctx, agent.Turn{Reason: string(p.reason), Prompt: text, Room: p.room, Limited: limited, NotesRead: rerr == nil})
+	var asks []edges.Request
+	for _, e := range p.edges {
+		if e.Request != nil {
+			asks = append(asks, *e.Request)
+		}
+	}
+	res := s.run(wctx, agent.Turn{Reason: string(p.reason), Prompt: text, Room: p.room, Limited: limited, NotesRead: rerr == nil, Requests: asks})
 	stopTyping()
 	if stopped, _ := s.end(wk); stopped && ctx.Err() == nil {
 		res.Canceled = false // an operator ended it; the supervisor is not stopping

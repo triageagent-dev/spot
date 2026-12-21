@@ -36,13 +36,19 @@ type Events struct {
 	// Reporter names this sender in the state it reports, so several spots
 	// may speak for one group.
 	Reporter string
+	// DegradedShare is the share of the laptops reporting that must need
+	// attention before State reports the group degraded; under it the group
+	// is ready, and each laptop that needs attention is still its own event.
+	// 0 or less degrades the group for one laptop.
+	DegradedShare float64
 }
 
 // stateNames is how many laptops a group's state names; the rest are counted.
 const stateNames = 8
 
 // State reports the present state of the group to the intake's status
-// route: degraded with what needs attention, or ready. The line says how
+// route: degraded with what needs attention once DegradedShare of the
+// laptops reporting need it, else ready. The line says how
 // many of how many, which kind of part on how many of them, how many turned
 // so within the last hour and which turned last. It is a snapshot for this
 // group only, and declares the group as a service the first time. An intake
@@ -57,7 +63,7 @@ func (e *Events) State(ctx context.Context, a Attention) error {
 	}
 	u.Path, u.RawQuery = "/events/status/", ""
 	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": true, "degraded": []any{}}
-	if a.Need > 0 {
+	if a.Need > 0 && float64(a.Need) >= e.DegradedShare*float64(a.Of) {
 		// Ready of total first, which the intake reads the share of the group
 		// that is well from, then what needs attention in words.
 		body["degraded"] = []any{map[string]string{"service": e.Group, "status": fmt.Sprintf("%d/%d %s", a.Of-a.Need, a.Of, attentionLine(a))}}

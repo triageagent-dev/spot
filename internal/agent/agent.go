@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/triageagent-dev/spot/internal/edges"
 	"github.com/triageagent-dev/spot/internal/llm"
 	"github.com/triageagent-dev/spot/internal/telemetry"
 	"github.com/triageagent-dev/spot/internal/tools"
@@ -57,6 +58,9 @@ type Turn struct {
 	// and put them in the prompt, so the toolbox need not hold the model's first
 	// call back until it searches them again.
 	NotesRead bool
+	// Requests are the requests of Tria's in the bus this wake carries, for a
+	// turner that answers them without a model; the agent reads them in Prompt.
+	Requests []edges.Request
 }
 
 // Result is what a turn did.
