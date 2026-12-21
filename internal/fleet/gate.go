@@ -135,7 +135,7 @@ const attentionNew = time.Hour
 
 // liveWindow is how long a computer counts as reporting now after its last
 // report: a laptop reports every minute or so while it is on.
-const liveWindow = 15 * time.Minute
+const liveWindow = 5 * time.Minute
 
 // maxKinds bounds the kinds of part an instance tells apart.
 const maxKinds = 64

@@ -16,9 +16,9 @@ func TestGate_LookupNamesALaptopsStateWithoutAModel(t *testing.T) {
 	g.Observe(Report{Host: "beta-win", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
 	g.Observe(Report{Host: "load-1", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
 
-	now = now.Add(5 * time.Minute)
+	now = now.Add(3 * time.Minute)
 	got := g.Lookup("how is Alpha-Mac doing? and beta")
-	for _, want := range []string{"3 laptops reporting now, 1 of them need attention", "alpha-mac: reporting, last report 5 min ago; volume not ready since 2026-01-02 10:00 UTC; no warning.", "beta-win: reporting, last report 5 min ago; every part ready; no warning."} {
+	for _, want := range []string{"3 laptops reporting now, 1 of them need attention", "alpha-mac: reporting, last report 3 min ago; volume not ready since 2026-01-02 10:00 UTC; no warning.", "beta-win: reporting, last report 3 min ago; every part ready; no warning."} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("lookup lacks %q:\n%s", want, got)
 		}
