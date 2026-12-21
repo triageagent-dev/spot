@@ -133,6 +133,7 @@ type judged struct {
 	mark   uint64
 	wasBad bool
 	warn   *Warning // set when a warning is judged and not a change
+	first  bool     // the laptop was not known before this report
 }
 
 // NewGate returns a Gate; Start runs it.
@@ -318,7 +319,7 @@ func (g *Gate) Observe(r Report) {
 	g.mu.Unlock()
 	g.Changes.Add(1)
 	select {
-	case g.judge <- judged{cur: r, mark: m, wasBad: wasBad}:
+	case g.judge <- judged{cur: r, mark: m, wasBad: wasBad, first: !known}:
 	default:
 		g.Unjudged.Add(1)
 		g.mu.Lock()
@@ -329,7 +330,9 @@ func (g *Gate) Observe(r Report) {
 
 // handOver gives the piece to a task actor and says whether the core took it.
 func (g *Gate) handOver(ctx context.Context, j judged) bool {
-	if g.opts.Task == nil {
+	// A laptop seen for the first time by this spot is no news of the laptop:
+	// after a restart every laptop is, and each is judged here.
+	if g.opts.Task == nil || j.first {
 		return false
 	}
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)

@@ -288,6 +288,10 @@ func TestGate_APieceRunsOnATaskActorOrIsJudgedHere(t *testing.T) {
 		}
 		t.Fatalf("%s: tasks=%d decisions=%d", what, g.Tasks.Load(), g.Decisions.Load())
 	}
+	g.Observe(laptop("lap-0", false)) // not known before: judged here
+	wait("a laptop seen for the first time was not judged here", func() bool { return g.Decisions.Load() == 1 })
+	g.Observe(laptop("lap-1", true))
+	g.Observe(laptop("lap-3", true))
 	g.Observe(laptop("lap-1", false))
 	wait("the piece was not handed over", func() bool { return g.Tasks.Load() == 1 })
 	g.Warn("lap-2", Warning{Part: "C:", Kind: "Volume", Reason: "VolumeFillingUp", Message: "loses 14 GB a week: under 5 GB in about 13 days"})
@@ -296,12 +300,12 @@ func TestGate_APieceRunsOnATaskActorOrIsJudgedHere(t *testing.T) {
 	full = true
 	mu.Unlock()
 	g.Observe(laptop("lap-3", false))
-	wait("the piece the core did not take was not judged here", func() bool { return g.Decisions.Load() == 1 })
+	wait("the piece the core did not take was not judged here", func() bool { return g.Decisions.Load() == 2 })
 	cancel()
 	<-done
 	mu.Lock()
 	defer mu.Unlock()
-	if model.asked != 1 || len(goals) != 2 || !strings.Contains(goals[0], "lap-1") || !strings.Contains(goals[1], "under 5 GB in about 13 days") {
+	if model.asked != 2 || len(goals) != 2 || !strings.Contains(goals[0], "lap-1") || !strings.Contains(goals[1], "under 5 GB in about 13 days") {
 		t.Fatalf("asked=%d goals=%q", model.asked, goals)
 	}
 }
