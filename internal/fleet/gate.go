@@ -26,7 +26,7 @@ const (
 	// take is offered again alone, and none is sent twice.
 	gateChangedPerFrame = 1
 	// gatePending bounds what waits for the core while it is away. A
-	// computer past it is forgotten here, so its next report is told whole.
+	// computer past it is told whole again at its next report.
 	gatePending = 20000
 	// DefaultWhole is how often a computer whose state did not change is
 	// still told whole: its readings are what a forecast is made from.
@@ -43,6 +43,13 @@ const (
 	// model about one laptop: a laptop whose parts come and go is told to the
 	// core at every change, and judged once in this time.
 	gateJudgeEvery = time.Hour
+	// DefaultMaxComputers is the most computers (and the most warnings of
+	// computers) an instance keeps. Past it a computer it does not know is not
+	// taken until some are forgotten.
+	DefaultMaxComputers = 250_000
+	// gateMakeRoomEvery is the least time between two sweeps for room that a
+	// full instance makes.
+	gateMakeRoomEvery = time.Minute
 )
 
 // Decider judges a computer's change of state: prev is nil at first sight.
@@ -75,6 +82,11 @@ type GateOptions struct {
 	// State, when set, is told what needs attention now: after a turn that
 	// sent a change, and every minute.
 	State func(Attention)
+	// MaxComputers bounds the computers the instance keeps, and the warnings
+	// of computers; 0 for DefaultMaxComputers. A full instance forgets the
+	// silent ones, and when none is left does not take a computer it does not
+	// know (Dropped counts them).
+	MaxComputers int
 	// File, when set, keeps the marks across runs of the spot.
 	File string
 	Now  func() time.Time
@@ -138,6 +150,8 @@ type Gate struct {
 	spend   spend
 	judge   chan judged
 	dirty   bool // the marks changed since they were last written to File
+	// roomMade is when a full instance last swept for room.
+	roomMade time.Time
 	// toldState is when the group's state was last told; only Start's own
 	// goroutine reads and writes it.
 	toldState time.Time
@@ -146,6 +160,9 @@ type Gate struct {
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
 	// Forgotten counts the computers dropped for being silent (ForgetAfter).
 	Forgotten atomic.Int64
+	// Dropped counts the reports and warnings of computers not taken because
+	// the instance was full (MaxComputers).
+	Dropped atomic.Int64
 	// Capped is how many changes and warnings went to the core without a
 	// verdict because a cap held the question back: the day's tokens, the
 	// core's allowance, or one question a laptop in gateJudgeEvery.
@@ -177,6 +194,9 @@ func NewGate(o GateOptions) *Gate {
 	if o.ForgetAfter < 2*liveWindow {
 		o.ForgetAfter = 2 * liveWindow
 	}
+	if o.MaxComputers <= 0 {
+		o.MaxComputers = DefaultMaxComputers
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -207,6 +227,40 @@ func (g *Gate) forgetSilentLocked() {
 			g.dirty = true
 		}
 	}
+}
+
+// roomLocked reports whether the instance may keep one more computer (when
+// marks) or one more warning (otherwise). A full instance forgets the silent
+// computers and the warnings that no longer hold, at most once in
+// gateMakeRoomEvery, and is full again if that frees nothing. The caller
+// holds the lock.
+func (g *Gate) roomLocked(marks bool) bool {
+	size := func() int {
+		if marks {
+			return len(g.marks)
+		}
+		return len(g.fores)
+	}
+	if size() < g.opts.MaxComputers {
+		return true
+	}
+	now := g.opts.Now()
+	if now.Sub(g.roomMade) >= gateMakeRoomEvery {
+		g.roomMade = now
+		g.forgetSilentLocked()
+		holds := now.Add(-forecastHolds).Unix()
+		for host, f := range g.fores {
+			if f.at < holds {
+				delete(g.fores, host)
+				g.dirty = true
+			}
+		}
+	}
+	if size() < g.opts.MaxComputers {
+		return true
+	}
+	g.Dropped.Add(1)
+	return false
 }
 
 // NeedAttention is what needs attention among the computers the instance
@@ -348,6 +402,10 @@ func (g *Gate) Observe(r Report) {
 	m := r.Mark()
 	g.mu.Lock()
 	old, known := g.marks[r.Host]
+	if !known && !g.roomLocked(true) {
+		g.mu.Unlock()
+		return
+	}
 	if known && old.state == m && now.Unix()-old.whole < int64(g.opts.Whole/time.Second) {
 		if now.Unix()-old.seen >= int64(liveWindow/time.Second)/2 {
 			// Kept in File now and then, so a run after this one knows who
@@ -473,7 +531,12 @@ func (g *Gate) flushChanged() {
 				delete(g.fores, c.Host)
 				continue
 			}
-			delete(g.marks, c.Host)
+			// The computer stays known, with what was asked of the model: it is
+			// told whole at its next report, and not judged again.
+			if m, ok := g.marks[c.Host]; ok {
+				m.whole = 0
+				g.marks[c.Host] = m
+			}
 		}
 		g.changed = g.changed[over:]
 		g.dirty = true

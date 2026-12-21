@@ -79,6 +79,10 @@ func (g *Gate) Warn(host string, w Warning) {
 		return
 	}
 	old, had := g.fores[host]
+	if !had && !g.roomLocked(false) {
+		g.mu.Unlock()
+		return
+	}
 	g.fores[host] = fore{key: key, why: g.kindPlace(w.Reason), at: now.Unix(), calm: had && old.key == key && old.calm}
 	g.dirty = true
 	if had && old.key == key && now.Unix()-old.at < int64(g.opts.Whole/time.Second) {
