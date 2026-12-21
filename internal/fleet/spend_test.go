@@ -234,3 +234,51 @@ func TestServer_TheWaitForTheFirstListIsBounded(t *testing.T) {
 		t.Fatal("a revoked laptop was let in")
 	}
 }
+
+// What the core was not told of the decision model's cost, and that it holds
+// the calls, outlive the process; what was told is not told twice.
+func TestGate_WhatTheCoreWasNotToldOfTheSpendIsRememberedAcrossRuns(t *testing.T) {
+	clock := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	file := filepath.Join(t.TempDir(), "laptops.json")
+	var told []Usage
+	away, holds := true, true
+	newGate := func() *Gate {
+		return NewGate(GateOptions{Decide: &costs{each: 100}, File: file, Now: func() time.Time { return clock },
+			Usage: func(u Usage) (bool, error) {
+				if away {
+					return false, errors.New("away")
+				}
+				told = append(told, u)
+				return holds, nil
+			}})
+	}
+	g := newGate()
+	g.Warn("a", Warning{Part: "p", Kind: "Volume", Reason: "One", Message: "it fills"})
+	drain(g)
+	g.tellUsage() // the core is away
+	g.save()
+
+	away = false
+	g = newGate()
+	g.tellUsage()
+	if len(told) != 1 || told[0].Calls != 1 || told[0].Input != 100 {
+		t.Fatalf("after a restart the core was told %+v, want the one call", told)
+	}
+	if !g.DecisionsHeld() {
+		t.Fatal("the core's hold on the calls was not known")
+	}
+	g.save()
+
+	holds = false
+	g = newGate()
+	if !g.DecisionsHeld() {
+		t.Fatal("the hold of the core was forgotten across a restart")
+	}
+	g.tellUsage()
+	if len(told) != 2 || told[1] != (Usage{}) {
+		t.Fatalf("what was told once was told again: %+v", told)
+	}
+	if g.DecisionsHeld() {
+		t.Fatal("the hold stayed after the core lifted it")
+	}
+}

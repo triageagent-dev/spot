@@ -76,3 +76,19 @@ func TestGate_AFullInstanceTakesNoNewComputer(t *testing.T) {
 		t.Fatalf("no room was made: known=%d", g.Len())
 	}
 }
+
+// A kind of part past maxKinds is not told as another kind: it has no place
+// and is counted.
+func TestGate_AKindPastTheBoundIsNotTakenForAnother(t *testing.T) {
+	g := NewGate(GateOptions{})
+	for i := range maxKinds + 5 {
+		g.Observe(Report{Host: fmt.Sprintf("lap-%d", i), At: time.Now(), Parts: []Part{{Name: "p", Kind: fmt.Sprintf("kind-%d", i), Ready: false}}})
+	}
+	a := g.NeedAttention()
+	if a.ByKind["kind-"+fmt.Sprint(maxKinds-1)] != 1 {
+		t.Fatalf("the last kind with a place: %v", a.ByKind)
+	}
+	if a.ByKind[""] != 5 || g.KindsOverflow.Load() != 5 {
+		t.Fatalf("by kind %v, overflow %d: want 5 laptops of no kind", a.ByKind, g.KindsOverflow.Load())
+	}
+}

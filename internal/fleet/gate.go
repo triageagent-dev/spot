@@ -163,6 +163,9 @@ type Gate struct {
 	// Dropped counts the reports and warnings of computers not taken because
 	// the instance was full (MaxComputers).
 	Dropped atomic.Int64
+	// KindsOverflow counts the kinds of part seen past maxKinds, which are not
+	// told apart.
+	KindsOverflow atomic.Int64
 	// Capped is how many changes and warnings went to the core without a
 	// verdict because a cap held the question back: the day's tokens, the
 	// core's allowance, or one question a laptop in gateJudgeEvery.
@@ -340,7 +343,8 @@ func (g *Gate) kindOf(r Report) uint8 {
 }
 
 // kindPlace is k's place in kinds, added when it is new; past maxKinds a new
-// kind shares the last place. The caller holds the lock.
+// kind has no place (0, counted in KindsOverflow) and shows as "other" and not
+// as another kind. The caller holds the lock.
 func (g *Gate) kindPlace(k string) uint8 {
 	if k == "" {
 		return 0
@@ -350,9 +354,11 @@ func (g *Gate) kindPlace(k string) uint8 {
 			return uint8(i + 1)
 		}
 	}
-	if len(g.kinds) < maxKinds {
-		g.kinds = append(g.kinds, k)
+	if len(g.kinds) >= maxKinds {
+		g.KindsOverflow.Add(1)
+		return 0
 	}
+	g.kinds = append(g.kinds, k)
 	return uint8(len(g.kinds))
 }
 
@@ -557,7 +563,10 @@ func (g *Gate) save() {
 		g.mu.Unlock()
 		return
 	}
-	out := savedGate{V: savedVersion, Marks: make(map[string]savedMark, len(g.marks)), Fores: make(map[string]savedFore, len(g.fores)), Day: g.spend.day, DecisionTokens: g.spend.tokens}
+	out := savedGate{V: savedVersion, Marks: make(map[string]savedMark, len(g.marks)), Fores: make(map[string]savedFore, len(g.fores)), Day: g.spend.day, DecisionTokens: g.spend.tokens, Held: g.spend.held}
+	if o := g.spend.owed; o != (Usage{}) {
+		out.Owed = &savedUsage{Model: o.Model, Calls: o.Calls, Input: o.Input, Output: o.Output}
+	}
 	for h, m := range g.marks {
 		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen}
 	}
@@ -604,7 +613,10 @@ func (g *Gate) load() {
 	for h, f := range in.Fores {
 		g.fores[h] = fore{key: f.Key, why: g.kindPlace(f.Reason), at: f.At, calm: f.Calm}
 	}
-	g.spend.day, g.spend.tokens = in.Day, in.DecisionTokens
+	g.spend.day, g.spend.tokens, g.spend.held = in.Day, in.DecisionTokens, in.Held
+	if o := in.Owed; o != nil {
+		g.spend.owed = Usage{Model: o.Model, Calls: o.Calls, Input: o.Input, Output: o.Output}
+	}
 }
 
 // savedVersion marks a File that holds more than the marks.
@@ -618,6 +630,18 @@ type savedGate struct {
 	// Day is the UTC day the two counts below are of.
 	Day            string `json:"day,omitempty"`
 	DecisionTokens int64  `json:"decisionTokens,omitempty"`
+	// Held is whether the core held the decision model's calls that day, and
+	// Owed what its calls cost that the core was not told yet.
+	Held bool        `json:"held,omitempty"`
+	Owed *savedUsage `json:"owed,omitempty"`
+}
+
+// savedUsage is Usage as File holds it.
+type savedUsage struct {
+	Model  string `json:"m,omitempty"`
+	Calls  int64  `json:"c,omitempty"`
+	Input  int64  `json:"i,omitempty"`
+	Output int64  `json:"o,omitempty"`
 }
 
 // savedMark is a mark as File holds it.

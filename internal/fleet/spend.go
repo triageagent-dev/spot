@@ -102,6 +102,7 @@ func (g *Gate) tellUsage() {
 	g.mu.Lock()
 	u := g.spend.owed
 	g.spend.owed = Usage{}
+	g.dirty = g.dirty || u != (Usage{})
 	g.mu.Unlock()
 	now, err := g.opts.Usage(u)
 	g.mu.Lock()
@@ -114,10 +115,12 @@ func (g *Gate) tellUsage() {
 		g.spend.owed.Calls += u.Calls
 		g.spend.owed.Input += u.Input
 		g.spend.owed.Output += u.Output
+		g.dirty = true
 		return
 	}
 	if now != g.spend.held {
 		g.spend.held = now
+		g.dirty = true
 		g.opts.Log.Info("laptops: the core's allowance for the decision model", "held", now)
 	}
 }
