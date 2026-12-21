@@ -33,6 +33,16 @@ type Edge struct {
 	Room    string // for a room message, the room it came from
 	// Mentioned is set on a room message that names the spot.
 	Mentioned bool
+	// Request is set on a request of Tria's in the spot's bus: its id, text
+	// and hop, for a spot that answers without a model.
+	Request *Request
+}
+
+// Request is one request in the spot's bus.
+type Request struct {
+	ID   string
+	Text string
+	Hop  int
 }
 
 type seen struct {
