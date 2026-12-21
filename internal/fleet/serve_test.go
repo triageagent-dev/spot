@@ -145,7 +145,8 @@ func TestServer_TakesALaptopsReportOverGRPC(t *testing.T) {
 // The routing key is of the name: the same name gives the same key, and it
 // is what a laptop's own kit sends.
 func TestRouteKey_IsOfTheName(t *testing.T) {
-	if RouteKey("load-00021") != RouteKey("load-00021") || RouteKey("load-00021") == RouteKey("load-00022") || len(RouteKey("x")) != 8 {
-		t.Fatalf("keys = %q %q", RouteKey("load-00021"), RouteKey("load-00022"))
+	a, again, b := RouteKey("load-00021"), RouteKey("load-0002"+"1"), RouteKey("load-00022")
+	if a != again || a == b || len(a) != 8 {
+		t.Fatalf("keys = %q %q %q", a, again, b)
 	}
 }

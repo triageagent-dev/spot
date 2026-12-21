@@ -63,10 +63,17 @@ spec:
               exact: /opentelemetry.proto.collector.logs.v1.LogsService/Export
           policies:
             requestHeaderModifier:
-              set:
-                ate-target-actor: triage/s17c59a82b538e6395b859265aed3f79103255afa
               remove:
               - authorization
+            # Which laptop spot takes the request: the first digit of the
+            # laptop's routing key (sixteen slots) names the actor, so one
+            # laptop always reaches the same spot. A request with no key goes
+            # to the first. The spot holds the key against the certificate.
+            transformations:
+              request:
+                set:
+                  ate-target-actor: >-
+                    default({"0": "triage/s17c59a82b538e6395b859265aed3f79103255afa", "1": "triage/s17c59a82b538e6395b859265aed3f79103255afa", "2": "triage/s17c59a82b538e6395b859265aed3f79103255afa", "3": "triage/s17c59a82b538e6395b859265aed3f79103255afa", "4": "triage/sf7ab6ab03f77e4ad013e10e815706962e6b0224d", "5": "triage/sf7ab6ab03f77e4ad013e10e815706962e6b0224d", "6": "triage/sf7ab6ab03f77e4ad013e10e815706962e6b0224d", "7": "triage/sf7ab6ab03f77e4ad013e10e815706962e6b0224d", "8": "triage/s6583558f5830f2cf6cd2437f400511f17cfe2780", "9": "triage/s6583558f5830f2cf6cd2437f400511f17cfe2780", "a": "triage/s6583558f5830f2cf6cd2437f400511f17cfe2780", "b": "triage/s6583558f5830f2cf6cd2437f400511f17cfe2780", "c": "triage/s97d001dd8169ca17a324ffc92ff78a3332812d9d", "d": "triage/s97d001dd8169ca17a324ffc92ff78a3332812d9d", "e": "triage/s97d001dd8169ca17a324ffc92ff78a3332812d9d", "f": "triage/s97d001dd8169ca17a324ffc92ff78a3332812d9d"}[string(request.headers["x-laptop-route"]).substring(0, 1)], "triage/s17c59a82b538e6395b859265aed3f79103255afa")
           backends:
           - host: atenet-router.ate-system.svc:443
             policies:
