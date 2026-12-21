@@ -27,13 +27,15 @@ type LaptopRow struct {
 // LaptopPage is one page of the laptops the instance knows: the counts of all
 // of them, how many match the query, and the rows from Offset on.
 type LaptopPage struct {
-	Known     int         `json:"known"`
-	Reporting int         `json:"reporting"`
-	Need      int         `json:"needAttention"`
-	Silent    int         `json:"silent"`
-	Matched   int         `json:"matched"`
-	Offset    int         `json:"offset"`
-	Rows      []LaptopRow `json:"rows"`
+	Known     int `json:"known"`
+	Reporting int `json:"reporting"`
+	Need      int `json:"needAttention"`
+	Silent    int `json:"silent"`
+	// Warning is how many that report warn of a part while every part is ready.
+	Warning int         `json:"warning"`
+	Matched int         `json:"matched"`
+	Offset  int         `json:"offset"`
+	Rows    []LaptopRow `json:"rows"`
 }
 
 // stateRank orders the rows: what needs attention first, then warnings, then
@@ -41,17 +43,21 @@ type LaptopPage struct {
 var stateRank = map[string]int{"attention": 0, "warning": 1, "ready": 2, "silent": 3}
 
 // List is one page of the laptops the instance knows whose name holds q
-// (case aside; all of them for an empty q): those that need attention first,
+// (case aside; all of them for an empty q) and, when state is one of
+// attention, warning, ready or silent, that are in that state: those that need attention first,
 // the one that turned last first, then those that warn, those that report and
 // the silent ones, the one heard of last first. It works the same for three
 // laptops and for fifty thousand.
-func (g *Gate) List(q string, offset, limit int) LaptopPage {
+func (g *Gate) List(q, state string, offset, limit int) LaptopPage {
 	if limit <= 0 {
 		limit = listDefault
 	}
 	limit = min(limit, listMax)
 	offset = max(offset, 0)
 	q = strings.ToLower(strings.TrimSpace(q))
+	if _, known := stateRank[state]; !known {
+		state = ""
+	}
 
 	g.mu.Lock()
 	g.forgetSilentLocked()
@@ -80,11 +86,12 @@ func (g *Gate) List(q string, offset, limit int) LaptopPage {
 		case warned && f.at >= holds:
 			r.State, r.Kind = "warning", cmp.Or(g.kindName(f.why), "part")
 			page.Reporting++
+			page.Warning++
 		default:
 			r.State = "ready"
 			page.Reporting++
 		}
-		if q == "" || strings.Contains(strings.ToLower(host), q) {
+		if (state == "" || r.State == state) && (q == "" || strings.Contains(strings.ToLower(host), q)) {
 			rows = append(rows, r)
 		}
 	}
