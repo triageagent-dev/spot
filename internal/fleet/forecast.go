@@ -48,6 +48,9 @@ type fore struct {
 	key uint64 // which part and reason
 	why uint8  // the reason, by its place in Gate.kinds
 	at  int64  // when it was last told, unix seconds
+	// calm is the decision model's word that this warning needs no person:
+	// the laptop is listed ready while it stands.
+	calm bool
 }
 
 // forecastHolds is how long a warning stands without the laptop repeating
@@ -76,7 +79,7 @@ func (g *Gate) Warn(host string, w Warning) {
 		return
 	}
 	old, had := g.fores[host]
-	g.fores[host] = fore{key: key, why: g.kindPlace(w.Reason), at: now.Unix()}
+	g.fores[host] = fore{key: key, why: g.kindPlace(w.Reason), at: now.Unix(), calm: had && old.key == key && old.calm}
 	g.dirty = true
 	if had && old.key == key && now.Unix()-old.at < int64(g.opts.Whole/time.Second) {
 		g.mu.Unlock()
@@ -127,6 +130,11 @@ func (g *Gate) foresee(ctx context.Context, j judged) *Verdict {
 		verdict = &v
 	}
 	g.mu.Lock()
+	if f, ok := g.fores[j.cur.Host]; ok && verdict != nil && f.key == warningKey(*j.warn) {
+		f.calm = !verdict.Attention
+		g.fores[j.cur.Host] = f
+		g.dirty = true
+	}
 	g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn, Verdict: verdict})
 	g.mu.Unlock()
 	return verdict

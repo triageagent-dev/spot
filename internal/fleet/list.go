@@ -14,8 +14,8 @@ const (
 )
 
 // LaptopRow is one laptop as List shows it. State is "attention" (a part is
-// not ready), "warning" (every part ready, but it warned of one), "ready" or
-// "silent" (not heard of within the live window).
+// not ready), "warning" (every part ready, but it warned of one that the
+// decision model did not find harmless), "ready" or "silent" (not heard of within the live window).
 type LaptopRow struct {
 	Host     string `json:"host"`
 	State    string `json:"state"`
@@ -83,7 +83,7 @@ func (g *Gate) List(q, state string, offset, limit int) LaptopPage {
 			r.Since = time.Unix(m.since, 0).UTC().Format(time.RFC3339)
 			page.Reporting++
 			page.Need++
-		case warned && f.at >= holds:
+		case warned && f.at >= holds && !f.calm:
 			r.State, r.Kind = "warning", cmp.Or(g.kindName(f.why), "part")
 			page.Reporting++
 			page.Warning++

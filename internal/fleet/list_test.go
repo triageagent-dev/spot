@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -44,5 +45,33 @@ func TestGate_ListPutsAttentionFirstAndPages(t *testing.T) {
 	}
 	if s := g.List("", "sideways", 0, 0); s.Matched != 7 {
 		t.Fatalf("an unknown state filters nothing: %+v", s)
+	}
+}
+
+// calm is a decision model that finds a warning harmless.
+type calm struct{ yes }
+
+func (*calm) Foresee(context.Context, string, string, Warning) (Verdict, error) {
+	return Verdict{Attention: false, Summary: "a past gap, nothing to do"}, nil
+}
+
+// TestGate_ListShowsAWarningTheModelFoundHarmlessAsReady: a laptop warns of
+// itself; once the decision model says no person needs to act, it is listed
+// ready, and a repeat of the same warning keeps it so.
+func TestGate_ListShowsAWarningTheModelFoundHarmlessAsReady(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	g := NewGate(GateOptions{Now: func() time.Time { return now }, Decide: &calm{}})
+	g.Observe(Report{Host: "mac", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	g.Warn("mac", Warning{Part: "link", Kind: "spot", Reason: "SpotCouldNotConnect", Message: "could not reach the core from 18:20 to 18:26"})
+	if p := g.List("", "", 0, 0); p.Warning != 1 || p.Rows[0].State != "warning" {
+		t.Fatalf("before the verdict: %+v", p)
+	}
+	g.foresee(context.Background(), <-g.judge)
+	if p := g.List("", "", 0, 0); p.Warning != 0 || p.Rows[0].State != "ready" {
+		t.Fatalf("after a calm verdict: %+v", p)
+	}
+	g.Warn("mac", Warning{Part: "link", Kind: "spot", Reason: "SpotCouldNotConnect", Message: "could not reach the core from 18:20 to 18:26"})
+	if p := g.List("", "", 0, 0); p.Rows[0].State != "ready" {
+		t.Fatalf("a repeat of a calm warning: %+v", p)
 	}
 }
