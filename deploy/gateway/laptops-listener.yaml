@@ -13,6 +13,9 @@ spec:
   # the spots takes a request only from a caller it knows by one.
   deployment:
     spec:
+      # More than one: the gateway keeps nothing between requests, and which
+      # spot takes a laptop is computed from the request alone.
+      replicas: 3
       template:
         spec:
           volumes:

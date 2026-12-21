@@ -18,6 +18,10 @@ const (
 	// the core the computers that changed and the ones it only heard from.
 	gateChangedEvery = 2 * time.Second
 	gateHeardEvery   = time.Minute
+	// gateStateEvery is the least time between two tellings of the group's
+	// state after changes: it is a snapshot, and the intake limits how fast
+	// the sources of a workspace may send, all its spots together.
+	gateStateEvery = 15 * time.Second
 	// gateChangedPerFrame is one: a computer whose event the intake did not
 	// take is offered again alone, and none is sent twice.
 	gateChangedPerFrame = 1
@@ -101,6 +105,9 @@ type Gate struct {
 	fores   map[string]fore // the laptops that warned of themselves
 	judge   chan judged
 	dirty   bool // the marks changed since they were last written to File
+	// toldState is when the group's state was last told; only Start's own
+	// goroutine reads and writes it.
+	toldState time.Time
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
@@ -228,6 +235,7 @@ func (g *Gate) kindName(why uint8) string {
 }
 
 func (g *Gate) tellState() {
+	g.toldState = g.opts.Now()
 	if g.opts.State != nil {
 		g.opts.State(g.NeedAttention())
 	}
@@ -345,7 +353,7 @@ func (g *Gate) flushChanged() {
 		out = out[n:]
 		sent = true
 	}
-	if sent {
+	if sent && g.opts.Now().Sub(g.toldState) >= gateStateEvery {
 		g.tellState()
 	}
 	if len(out) == 0 {
