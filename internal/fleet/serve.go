@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -72,15 +73,46 @@ type Server struct {
 	dirty bool
 
 	mu    sync.Mutex
-	last  map[string]int64            // a laptop's name -> when it signed its newest request
-	seen  map[[sha256.Size]byte]int64 // a request taken -> when it was signed
+	last  map[string]int64              // a laptop's name -> when it signed its newest request
+	seen  map[[sha256.Size]byte]seenReq // a request taken
+	held  map[string]int                // a laptop's name -> how many of its requests are in seen
 	swept time.Time
+
+	// certChecks and listChecks count the checks of a certificate and of the
+	// revoked laptops, for the tests: each is made once for a request.
+	certChecks, listChecks atomic.Int64
 }
+
+// seenReq is a request taken: when it was signed and by which laptop.
+type seenReq struct {
+	at   int64
+	name string
+}
+
+// identity is a laptop whose certificate was checked for a request.
+type identity struct {
+	pub  *ecdsa.PublicKey
+	name string
+}
+
+// identityKey is where Handler leaves the identity it checked for a gRPC call,
+// so that the call's interceptor checks only the signature.
+type identityKey struct{}
 
 // maxSeen bounds the requests remembered inside the time a signature holds.
 // Past it nothing more is taken until some are forgotten: the server refuses
 // rather than take a request it could not tell from a repeat.
 const maxSeen = 1 << 20
+
+// maxSeenPerLaptop bounds the requests one laptop has remembered at once. A
+// laptop sends a report and its warnings about once a minute, and what is
+// remembered is what was signed inside the time a signature holds, so a few
+// dozen is generous; one certificate cannot fill the table for the others.
+const maxSeenPerLaptop = 64
+
+// sweepEvery is the least time between two sweeps of the tables once they are
+// full: a sweep goes through every entry.
+const sweepEvery = time.Second
 
 // ParseRoots reads the laptops' certificate authority from the base64 of
 // its PEM, as a spot's argument carries it.
@@ -129,6 +161,7 @@ const maxListWaiters = 256
 // sender does.
 func (s *Server) allowed(ctx context.Context, name string) error {
 	m := s.revoked.Load()
+	s.listChecks.Add(1)
 	if m == nil && s.waiting.Add(1) <= maxListWaiters {
 		t := time.NewTimer(listWait)
 		select {
@@ -192,15 +225,11 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 			return
 		}
 		// Before a byte of the body is read, decompressed or decoded: the
-		// request shows a device's certificate of this workspace and carries a
-		// signature. Whether the signature holds is checked once the body is read.
-		_, name, err := checkCert(r.Header.Values(ProofCertHeader), s.Roots, s.Workspace, time.Now())
-		if err == nil && len(r.Header.Values(ProofHeader)) != 1 {
-			err = errors.New("a laptop reports with its certificate and a signature of the report")
-		}
-		if err == nil {
-			err = s.allowed(r.Context(), name)
-		}
+		// request shows a device's certificate of this workspace, that was not
+		// revoked, and carries a signature. Whether the signature holds is checked
+		// once the body is read: it is of the report, and over gRPC of the report
+		// as it reads, which only the decoded message gives.
+		id, err := s.identify(r.Context(), r.Header.Values(ProofCertHeader), r.Header.Values(ProofHeader))
 		if err != nil {
 			s.refuse(err)
 			if !isGRPC {
@@ -222,10 +251,12 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 			return
 		}
 		if isGRPC {
-			s.grpc.ServeHTTP(w, r)
+			// The call's interceptor takes the identity from here and checks
+			// the signature alone.
+			s.grpc.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
 			return
 		}
-		s.signedPost(w, r, take)
+		s.signedPost(w, r, id, take)
 	})
 }
 
@@ -245,7 +276,13 @@ func (s *Server) signedCall(ctx context.Context, req any, _ *grpc.UnaryServerInf
 		return nil, status.Error(codes.InvalidArgument, "the request does not read")
 	}
 	md, _ := metadata.FromIncomingContext(ctx)
-	name, err := s.sender(ctx, md.Get(ProofCertHeader), md.Get(ProofHeader), body)
+	var name string
+	if id, ok := ctx.Value(identityKey{}).(identity); ok {
+		name, err = s.signed(id, md.Get(ProofHeader), body)
+	} else {
+		// Not through Handler: nothing was checked before.
+		name, err = s.sender(ctx, md.Get(ProofCertHeader), md.Get(ProofHeader), body)
+	}
 	if err != nil {
 		s.refuse(err)
 		return nil, status.Error(codes.Unauthenticated, err.Error())
@@ -255,7 +292,7 @@ func (s *Server) signedCall(ctx context.Context, req any, _ *grpc.UnaryServerInf
 
 // signedPost stands before every plain POST a laptop may send: the body's
 // certificate and signature hold, or take is not called.
-func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(name string, raw []byte) error) {
+func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, id identity, take func(name string, raw []byte) error) {
 	if s.OnRequest != nil {
 		s.OnRequest()
 	}
@@ -264,7 +301,7 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(na
 		http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	name, err := s.sender(r.Context(), r.Header.Values(ProofCertHeader), r.Header.Values(ProofHeader), raw)
+	name, err := s.signed(id, r.Header.Values(ProofHeader), raw)
 	if err != nil {
 		s.refuse(err)
 		http.Error(w, err.Error(), http.StatusUnauthorized)
@@ -277,37 +314,59 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(na
 	w.Header().Set("Content-Type", "application/x-protobuf")
 }
 
-// sender is who a request is from, once its certificate and its signature
-// held, it is not older than the laptop's last one and it was not taken
-// before. Both tables hold only what was signed inside the time a signature
-// holds: an older request is refused by its time alone.
+// identify checks what a request shows before its body is read: a device's
+// certificate of this workspace and one signature, from a laptop not revoked.
+func (s *Server) identify(ctx context.Context, certs, proofs []string) (identity, error) {
+	s.certChecks.Add(1)
+	pub, name, err := checkCert(certs, s.Roots, s.Workspace, time.Now())
+	if err != nil {
+		return identity{}, err
+	}
+	if len(proofs) != 1 {
+		return identity{}, errors.New("a laptop reports with its certificate and a signature of the report")
+	}
+	if err := s.allowed(ctx, name); err != nil {
+		return identity{}, err
+	}
+	return identity{pub: pub, name: name}, nil
+}
+
+// sender is who a request is from when nothing was checked before: the
+// certificate (identify), then the signature and the tables (signed).
 func (s *Server) sender(ctx context.Context, certs, proofs []string, body []byte) (string, error) {
-	now := time.Now()
-	who, err := checkProof(certs, proofs, body, s.Roots, s.Workspace, now)
+	id, err := s.identify(ctx, certs, proofs)
 	if err != nil {
 		return "", err
 	}
-	if err := s.allowed(ctx, who.Name); err != nil {
+	return s.signed(id, proofs, body)
+}
+
+// signed is who a request is from, once its certificate held (identify) and
+// its signature holds, it is not older than the laptop's last one and it was
+// not taken before. Both tables hold only what was signed inside the time a
+// signature holds: an older request is refused by its time alone.
+//
+// A second request signed in the same second as the laptop's last is taken
+// (a laptop sends its report and its warnings together and they differ); a
+// repeat of one taken is refused by its digest, and a laptop has at most
+// maxSeenPerLaptop of them at once. After a restart the digests are gone, so
+// File's floor refuses what was signed at or before the last second kept.
+func (s *Server) signed(id identity, proofs []string, body []byte) (string, error) {
+	now := time.Now()
+	who, err := verifyProof(id.pub, id.name, proofs, body, now)
+	if err != nil {
 		return "", err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.last == nil {
-		s.last, s.seen = map[string]int64{}, map[[sha256.Size]byte]int64{}
+		s.last, s.seen, s.held = map[string]int64{}, map[[sha256.Size]byte]seenReq{}, map[string]int{}
 	}
-	if now.Sub(s.swept) > proofWindow/2 || len(s.seen) >= maxSeen {
-		s.swept = now
-		gone := now.Add(-proofWindow).Unix() - 1
-		for k, at := range s.seen {
-			if at < gone {
-				delete(s.seen, k)
-			}
-		}
-		for k, at := range s.last {
-			if at < gone {
-				delete(s.last, k)
-			}
-		}
+	// A sweep goes through every entry: once in half the window, and when the
+	// table is full no oftener than sweepEvery.
+	full := len(s.seen) >= maxSeen || s.held[who.Name] >= maxSeenPerLaptop
+	if now.Sub(s.swept) > proofWindow/2 || (full && now.Sub(s.swept) >= sweepEvery) {
+		s.sweep(now)
 	}
 	if at, ok := s.floor[who.Name]; ok && who.At <= at {
 		return "", fmt.Errorf("laptop %q sent this report already", who.Name)
@@ -318,13 +377,37 @@ func (s *Server) sender(ctx context.Context, certs, proofs []string, body []byte
 	if _, again := s.seen[who.Once]; again {
 		return "", fmt.Errorf("laptop %q sent this report already", who.Name)
 	}
+	if s.held[who.Name] >= maxSeenPerLaptop {
+		return "", fmt.Errorf("laptop %q sent too many reports at once", who.Name)
+	}
 	if len(s.seen) >= maxSeen {
 		return "", errors.New("too many reports at once")
 	}
-	s.seen[who.Once] = who.At
+	s.seen[who.Once] = seenReq{at: who.At, name: who.Name}
+	s.held[who.Name]++
 	s.last[who.Name] = who.At
 	s.dirty = true
 	return who.Name, nil
+}
+
+// sweep forgets what was signed before the time a signature holds. The caller
+// holds the lock.
+func (s *Server) sweep(now time.Time) {
+	s.swept = now
+	gone := now.Add(-proofWindow).Unix() - 1
+	for k, r := range s.seen {
+		if r.at < gone {
+			delete(s.seen, k)
+			if s.held[r.name]--; s.held[r.name] <= 0 {
+				delete(s.held, r.name)
+			}
+		}
+	}
+	for k, at := range s.last {
+		if at < gone {
+			delete(s.last, k)
+		}
+	}
 }
 
 // LoadLast reads what an earlier run kept in File.
