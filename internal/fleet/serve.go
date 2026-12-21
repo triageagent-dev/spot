@@ -78,9 +78,9 @@ type Server struct {
 	held  map[string]int                // a laptop's name -> how many of its requests are in seen
 	swept time.Time
 
-	// certChecks and listChecks count the checks of a certificate and of the
-	// revoked laptops, for the tests: each is made once for a request.
-	certChecks, listChecks atomic.Int64
+	// certChecks counts the checks of a certificate, for the tests: one is made
+	// for a request.
+	certChecks atomic.Int64
 }
 
 // seenReq is a request taken: when it was signed and by which laptop.
@@ -147,6 +147,11 @@ func (s *Server) wait() chan struct{} {
 // listWait is how long a request waits for the first list.
 var listWait = 10 * time.Second
 
+// errBusy is said to a laptop that has sent more reports than it may have
+// remembered at once, and when the table of them is full: the laptop sends
+// again a little later, and is not taken for one that is refused.
+var errBusy = errors.New("too many reports at once, send again")
+
 // errNoList is said while the server has no list of revoked laptops yet.
 var errNoList = errors.New("the server does not know yet which laptops were revoked, send again")
 
@@ -161,7 +166,6 @@ const maxListWaiters = 256
 // sender does.
 func (s *Server) allowed(ctx context.Context, name string) error {
 	m := s.revoked.Load()
-	s.listChecks.Add(1)
 	if m == nil && s.waiting.Add(1) <= maxListWaiters {
 		t := time.NewTimer(listWait)
 		select {
@@ -278,13 +282,16 @@ func (s *Server) signedCall(ctx context.Context, req any, _ *grpc.UnaryServerInf
 	md, _ := metadata.FromIncomingContext(ctx)
 	var name string
 	if id, ok := ctx.Value(identityKey{}).(identity); ok {
-		name, err = s.signed(id, md.Get(ProofHeader), body)
+		name, err = s.signed(ctx, id, md.Get(ProofHeader), body)
 	} else {
 		// Not through Handler: nothing was checked before.
 		name, err = s.sender(ctx, md.Get(ProofCertHeader), md.Get(ProofHeader), body)
 	}
 	if err != nil {
 		s.refuse(err)
+		if errors.Is(err, errBusy) {
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
 		return nil, status.Error(codes.Unauthenticated, err.Error())
 	}
 	return call(context.WithValue(ctx, senderKey{}, name), req)
@@ -301,9 +308,19 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, id identity,
 		http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	name, err := s.signed(id, r.Header.Values(ProofHeader), raw)
+	name, err := s.signed(r.Context(), id, r.Header.Values(ProofHeader), raw)
 	if err != nil {
 		s.refuse(err)
+		if errors.Is(err, errBusy) {
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, err.Error(), http.StatusTooManyRequests)
+			return
+		}
+		if errors.Is(err, errNoList) {
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
@@ -338,7 +355,7 @@ func (s *Server) sender(ctx context.Context, certs, proofs []string, body []byte
 	if err != nil {
 		return "", err
 	}
-	return s.signed(id, proofs, body)
+	return s.signed(ctx, id, proofs, body)
 }
 
 // signed is who a request is from, once its certificate held (identify) and
@@ -351,10 +368,15 @@ func (s *Server) sender(ctx context.Context, certs, proofs []string, body []byte
 // repeat of one taken is refused by its digest, and a laptop has at most
 // maxSeenPerLaptop of them at once. After a restart the digests are gone, so
 // File's floor refuses what was signed at or before the last second kept.
-func (s *Server) signed(id identity, proofs []string, body []byte) (string, error) {
+func (s *Server) signed(ctx context.Context, id identity, proofs []string, body []byte) (string, error) {
 	now := time.Now()
 	who, err := verifyProof(id.pub, id.name, proofs, body, now)
 	if err != nil {
+		return "", err
+	}
+	// The list of revoked laptops may have changed since the certificate was
+	// checked, ahead of the body.
+	if err := s.allowed(ctx, who.Name); err != nil {
 		return "", err
 	}
 	s.mu.Lock()
@@ -363,8 +385,9 @@ func (s *Server) signed(id identity, proofs []string, body []byte) (string, erro
 		s.last, s.seen, s.held = map[string]int64{}, map[[sha256.Size]byte]seenReq{}, map[string]int{}
 	}
 	// A sweep goes through every entry: once in half the window, and when the
-	// table is full no oftener than sweepEvery.
-	full := len(s.seen) >= maxSeen || s.held[who.Name] >= maxSeenPerLaptop
+	// whole table is full no oftener than sweepEvery. A laptop that is at its own
+	// bound does not make one: its entries age out with the next.
+	full := len(s.seen) >= maxSeen
 	if now.Sub(s.swept) > proofWindow/2 || (full && now.Sub(s.swept) >= sweepEvery) {
 		s.sweep(now)
 	}
@@ -378,10 +401,10 @@ func (s *Server) signed(id identity, proofs []string, body []byte) (string, erro
 		return "", fmt.Errorf("laptop %q sent this report already", who.Name)
 	}
 	if s.held[who.Name] >= maxSeenPerLaptop {
-		return "", fmt.Errorf("laptop %q sent too many reports at once", who.Name)
+		return "", fmt.Errorf("laptop %q: %w", who.Name, errBusy)
 	}
 	if len(s.seen) >= maxSeen {
-		return "", errors.New("too many reports at once")
+		return "", errBusy
 	}
 	s.seen[who.Once] = seenReq{at: who.At, name: who.Name}
 	s.held[who.Name]++

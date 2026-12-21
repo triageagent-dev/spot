@@ -1,8 +1,10 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -63,8 +65,8 @@ func TestServer_ChecksACertificateOnceAndBoundsWhatItReads(t *testing.T) {
 	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof), req); err != nil {
 		t.Fatalf("the laptop's report was refused: %v", err)
 	}
-	if c, l := srv.certChecks.Load(), srv.listChecks.Load(); c != 1 || l != 1 {
-		t.Fatalf("one report: certificate checked %d times, revoked list %d times, want once each", c, l)
+	if c := srv.certChecks.Load(); c != 1 {
+		t.Fatalf("one report: certificate checked %d times, want once", c)
 	}
 
 	// A report that is small compressed and large decompressed is refused
@@ -94,7 +96,7 @@ func TestServer_OneLaptopsReportsAreBounded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = srv.signed(id, []string{proof}, body)
+		_, err = srv.signed(context.Background(), id, []string{proof}, body)
 		return err
 	}
 	// Distinct reports signed in one second are taken (a report and its
@@ -104,12 +106,15 @@ func TestServer_OneLaptopsReportsAreBounded(t *testing.T) {
 			t.Fatalf("report %d of one laptop: %v", i, err)
 		}
 	}
+	// The last sweep is some seconds ago: a laptop at its own bound still does not
+	// cause one, the table as a whole is not full.
 	srv.mu.Lock()
+	srv.swept = time.Now().Add(-2 * sweepEvery)
 	swept := srv.swept
 	srv.mu.Unlock()
 	for i := range 10 {
-		if err := send(id, key, maxSeenPerLaptop+i); err == nil {
-			t.Fatal("a laptop's report past its bound was taken")
+		if err := send(id, key, maxSeenPerLaptop+i); !errors.Is(err, errBusy) {
+			t.Fatalf("a laptop's report past its bound: %v, want a refusal to send again", err)
 		}
 	}
 	srv.mu.Lock()
@@ -121,5 +126,85 @@ func TestServer_OneLaptopsReportsAreBounded(t *testing.T) {
 	// Another laptop is not held back by it.
 	if err := send(identity{pub: &other.PublicKey, name: "lap-2"}, other, 0); err != nil {
 		t.Fatalf("another laptop was refused: %v", err)
+	}
+}
+
+// A laptop past its bound is told to send again (ResourceExhausted over gRPC,
+// 429 over HTTP), not that its certificate is refused.
+func TestServer_APastTheBoundLaptopIsToldToSendAgain(t *testing.T) {
+	roots, leaf, key := laptopCert(t, "ws-1")
+	srv := &Server{Gate: NewGate(GateOptions{}), Workspace: "ws-1", Roots: roots}
+	srv.SetRevoked(nil)
+	hs := &http.Server{Handler: srv.Handler(http.NotFoundHandler()), Protocols: new(http.Protocols)}
+	hs.Protocols.SetHTTP1(true)
+	hs.Protocols.SetUnencryptedHTTP2(true)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = hs.Serve(ln) }()
+	t.Cleanup(func() { _ = hs.Close() })
+	conn, err := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	client := collectormetrics.NewMetricsServiceClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	at := time.Now()
+	report := func(n int) *collectormetrics.ExportMetricsServiceRequest {
+		return &collectormetrics.ExportMetricsServiceRequest{ResourceMetrics: []*metricspb.ResourceMetrics{{
+			Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{kv("n", fmt.Sprint(n))}}}}}
+	}
+	for i := range maxSeenPerLaptop {
+		req := report(i)
+		body, _ := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+		cert, proof, _ := Prove(leaf, key, body, at)
+		if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof), req); err != nil {
+			t.Fatalf("report %d: %v", i, err)
+		}
+	}
+	req := report(1000)
+	body, _ := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	cert, proof, _ := Prove(leaf, key, body, at)
+	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof), req); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("past the bound over gRPC: %v, want ResourceExhausted", err)
+	}
+	post := func(n int) int {
+		raw, _ := proto.Marshal(report(n))
+		cert, proof, _ := Prove(leaf, key, raw, at)
+		r, _ := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/v1/metrics", bytes.NewReader(raw))
+		r.Header.Set(ProofCertHeader, cert)
+		r.Header.Set(ProofHeader, proof)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := post(2000); code != http.StatusTooManyRequests {
+		t.Fatalf("past the bound over HTTP: %d, want 429", code)
+	}
+}
+
+// A laptop revoked after its certificate was checked, ahead of its body, is
+// refused when its signature has been checked.
+func TestServer_ARevocationAfterTheCertificateCheckStillHolds(t *testing.T) {
+	roots, leaf, key := laptopCert(t, "ws-1")
+	srv := &Server{Gate: NewGate(GateOptions{}), Workspace: "ws-1", Roots: roots}
+	srv.SetRevoked(nil)
+	cert, proof, err := Prove(leaf, key, []byte("report"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := srv.identify(context.Background(), []string{cert}, []string{proof})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetRevoked([]string{"lap-1"})
+	if _, err := srv.signed(context.Background(), id, []string{proof}, []byte("report")); err == nil {
+		t.Fatal("a laptop revoked after the certificate was checked was taken")
 	}
 }
