@@ -2,7 +2,9 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -73,5 +75,56 @@ func TestGate_ListShowsAWarningTheModelFoundHarmlessAsReady(t *testing.T) {
 	g.Warn("mac", Warning{Part: "link", Kind: "spot", Reason: "SpotCouldNotConnect", Message: "could not reach the core from 18:20 to 18:26"})
 	if p := g.List("", "", 0, 0); p.Rows[0].State != "ready" {
 		t.Fatalf("a repeat of a calm warning: %+v", p)
+	}
+}
+
+// flaky finds a warning harmless until it is told to fail.
+type flaky struct {
+	yes
+	fail bool
+}
+
+func (f *flaky) Foresee(context.Context, string, string, Warning) (Verdict, error) {
+	if f.fail {
+		return Verdict{}, errors.New("the decision model does not answer")
+	}
+	return Verdict{Attention: false, Summary: "a past gap, nothing to do"}, nil
+}
+
+// TestGate_AHarmlessWarningIsReadyEverywhereAndNotKeptWhenItCannotBeRenewed:
+// the count of laptops that warn and the answer about one laptop agree with
+// List, and a verdict that the model could not renew is dropped.
+func TestGate_AHarmlessWarningIsReadyEverywhereAndNotKeptWhenItCannotBeRenewed(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	model := &flaky{}
+	g := NewGate(GateOptions{Now: func() time.Time { return now }, Decide: model})
+	g.Observe(Report{Host: "mac", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	w := Warning{Part: "link", Kind: "spot", Reason: "SpotCouldNotConnect", Message: "could not reach the core"}
+	g.Warn("mac", w)
+	if a := g.NeedAttention(); a.Forecast != 1 {
+		t.Fatalf("before the verdict: %+v", a)
+	}
+	g.foresee(context.Background(), <-g.judge)
+	if a := g.NeedAttention(); a.Forecast != 0 {
+		t.Fatalf("a warning found harmless still counts: %+v", a)
+	}
+	if got := g.Lookup("mac"); strings.Contains(got, "it warns of") {
+		t.Fatalf("a warning found harmless is told as a warning: %s", got)
+	}
+
+	// The laptop repeats the warning after a while and the model fails to answer.
+	now = now.Add(DefaultWhole + time.Minute)
+	g.Observe(Report{Host: "mac", At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	model.fail = true
+	g.Warn("mac", w)
+	g.foresee(context.Background(), <-g.judge)
+	if p := g.List("", "", 0, 0); p.Warning != 1 || p.Rows[0].State != "warning" {
+		t.Fatalf("a verdict the model could not renew was kept: %+v", p)
+	}
+	if a := g.NeedAttention(); a.Forecast != 1 {
+		t.Fatalf("after the failed renewal: %+v", a)
+	}
+	if got := g.Lookup("mac"); !strings.Contains(got, "it warns of") {
+		t.Fatalf("the warning is not told: %s", got)
 	}
 }

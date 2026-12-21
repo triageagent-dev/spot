@@ -255,6 +255,11 @@ func (g *Gate) NeedAttention() Attention {
 		if m, ok := g.marks[host]; ok && max(m.seen, m.whole) < live {
 			continue
 		}
+		if f.calm {
+			// The decision model found it harmless: the laptop counts as ready,
+			// as List shows it.
+			continue
+		}
 		a.Forecast++
 	}
 	for _, b := range bad {

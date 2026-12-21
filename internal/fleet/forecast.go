@@ -130,8 +130,10 @@ func (g *Gate) foresee(ctx context.Context, j judged) *Verdict {
 		verdict = &v
 	}
 	g.mu.Lock()
-	if f, ok := g.fores[j.cur.Host]; ok && verdict != nil && f.key == warningKey(*j.warn) {
-		f.calm = !verdict.Attention
+	if f, ok := g.fores[j.cur.Host]; ok && f.key == warningKey(*j.warn) {
+		// A verdict that could not be renewed is not kept: the warning is
+		// listed as a warning until the model finds it harmless again.
+		f.calm = verdict != nil && !verdict.Attention
 		g.fores[j.cur.Host] = f
 		g.dirty = true
 	}
