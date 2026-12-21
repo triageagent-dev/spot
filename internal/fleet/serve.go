@@ -1,0 +1,469 @@
+package fleet
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	collectorlogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	_ "google.golang.org/grpc/encoding/gzip" // a laptop may compress its report
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+)
+
+// maxReport bounds one laptop's request.
+const maxReport = 1 << 20
+
+// Server takes the reports of laptops: OTLP over gRPC (what the spot kit
+// sends) and OTLP over HTTP, on the port the core's requests come to. The
+// laptop sends its certificate and a signature of the report made with its
+// key (proof.go); the server verifies both, against the laptops' certificate
+// authority and the workspace the certificate was issued for, and believes
+// nothing something in front of it says about the sender.
+type Server struct {
+	Gate *Gate
+	// Workspace is the one workspace this spot serves.
+	Workspace string
+	// Roots is the laptops' certificate authority.
+	Roots *x509.CertPool
+	Log   *slog.Logger
+	// OnRequest is called at every report, before it is read.
+	OnRequest func()
+
+	collectormetrics.UnimplementedMetricsServiceServer
+
+	Refused atomic.Int64
+	grpc    *grpc.Server
+	// revoked is the laptops whose certificates no longer count. Until the
+	// first list is set nothing is taken: a server that does not know who was
+	// revoked does not guess.
+	revoked atomic.Pointer[map[string]struct{}]
+	// listed is closed when the first list is set: a request that comes
+	// before it waits for it a short while (a spot is started by the request
+	// that wakes it) and is not sent away.
+	listed     chan struct{}
+	listedOnce sync.Once
+	listedInit sync.Once
+	waiting    atomic.Int64 // requests waiting for the first list
+
+	// File, when set, keeps each laptop's newest signing time across runs of
+	// the spot, so a request taken by an earlier run is not taken again by
+	// the next one.
+	File  string
+	floor map[string]int64 // from File: nothing signed at or before it is taken
+	dirty bool
+
+	mu    sync.Mutex
+	last  map[string]int64            // a laptop's name -> when it signed its newest request
+	seen  map[[sha256.Size]byte]int64 // a request taken -> when it was signed
+	swept time.Time
+}
+
+// maxSeen bounds the requests remembered inside the time a signature holds.
+// Past it nothing more is taken until some are forgotten: the server refuses
+// rather than take a request it could not tell from a repeat.
+const maxSeen = 1 << 20
+
+// ParseRoots reads the laptops' certificate authority from the base64 of
+// its PEM, as a spot's argument carries it.
+func ParseRoots(b64 string) (*x509.CertPool, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+	if err != nil {
+		return nil, fmt.Errorf("the laptops' certificate authority is not base64: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(raw) {
+		return nil, errors.New("the laptops' certificate authority holds no certificate")
+	}
+	return pool, nil
+}
+
+// SetRevoked replaces the list of revoked laptops; an empty list is a list.
+func (s *Server) SetRevoked(names []string) {
+	m := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		m[n] = struct{}{}
+	}
+	s.revoked.Store(&m)
+	s.listedOnce.Do(func() { close(s.wait()) })
+}
+
+// wait is the channel closed at the first list.
+func (s *Server) wait() chan struct{} {
+	s.listedInit.Do(func() { s.listed = make(chan struct{}) })
+	return s.listed
+}
+
+// listWait is how long a request waits for the first list.
+var listWait = 10 * time.Second
+
+// errNoList is said while the server has no list of revoked laptops yet.
+var errNoList = errors.New("the server does not know yet which laptops were revoked, send again")
+
+// maxListWaiters is how many requests may wait for the first list at once.
+// One past it is sent away with "send again" at once: while the core is slow
+// to give the list a fleet's requests would otherwise each hold a stream of
+// the connection in front for the whole wait.
+const maxListWaiters = 256
+
+// allowed reports whether a laptop of a valid certificate may report now. A
+// request that comes before the first list waits for it, as long as its
+// sender does.
+func (s *Server) allowed(ctx context.Context, name string) error {
+	m := s.revoked.Load()
+	if m == nil && s.waiting.Add(1) <= maxListWaiters {
+		t := time.NewTimer(listWait)
+		select {
+		case <-s.wait():
+			m = s.revoked.Load()
+		case <-ctx.Done():
+		case <-t.C:
+		}
+		t.Stop()
+		s.waiting.Add(-1)
+	} else if m == nil {
+		s.waiting.Add(-1)
+	}
+	if m == nil {
+		return errNoList
+	}
+	if _, gone := (*m)[name]; gone {
+		return fmt.Errorf("laptop %q was revoked", name)
+	}
+	return nil
+}
+
+// senderKey is where a checked request carries the name of the laptop that
+// signed it.
+type senderKey struct{}
+
+// signedBy is the laptop a request was signed by: empty for a request that did
+// not pass the check, which no handler is ever given.
+func signedBy(ctx context.Context) string {
+	name, _ := ctx.Value(senderKey{}).(string)
+	return name
+}
+
+// Handler serves what laptops send and hands every other request to next.
+//
+// The signature is checked in one place for each protocol, before any
+// handler: signedCall for every gRPC method the server has or is later
+// given, signedPost for every plain POST in the table below. A handler takes
+// the laptop's name from that check and has no other way to be reached, so a
+// new one cannot be added open.
+func (s *Server) Handler(next http.Handler) http.Handler {
+	unsigned := status.Error(codes.Unauthenticated, "a laptop reports with its certificate and a signature of the report")
+	s.grpc = grpc.NewServer(grpc.MaxRecvMsgSize(maxReport),
+		grpc.UnaryInterceptor(s.signedCall),
+		// A signature is of one whole request: a stream has none and is refused,
+		// and so is a call of a method the server does not have.
+		grpc.StreamInterceptor(func(any, grpc.ServerStream, *grpc.StreamServerInfo, grpc.StreamHandler) error { return unsigned }),
+		grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error { return unsigned }))
+	collectormetrics.RegisterMetricsServiceServer(s.grpc, s)
+	collectorlogs.RegisterLogsServiceServer(s.grpc, logs{s: s})
+	posts := map[string]func(name string, raw []byte) error{
+		"/v1/metrics": s.takeRaw,
+		"/v1/logs":    s.takeRawLogs,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		isGRPC := r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc")
+		take, isPost := posts[r.URL.Path]
+		isPost = isPost && r.Method == http.MethodPost
+		if !isGRPC && !isPost {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Before a byte of the body is read, decompressed or decoded: the
+		// request shows a device's certificate of this workspace and carries a
+		// signature. Whether the signature holds is checked once the body is read.
+		_, name, err := checkCert(r.Header.Values(ProofCertHeader), s.Roots, s.Workspace, time.Now())
+		if err == nil && len(r.Header.Values(ProofHeader)) != 1 {
+			err = errors.New("a laptop reports with its certificate and a signature of the report")
+		}
+		if err == nil {
+			err = s.allowed(r.Context(), name)
+		}
+		if err != nil {
+			s.refuse(err)
+			if !isGRPC {
+				if errors.Is(err, errNoList) {
+					w.Header().Set("Retry-After", "30")
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
+					return
+				}
+				http.Error(w, err.Error(), http.StatusUnauthorized)
+				return
+			}
+			code, said := codes.Unauthenticated, "a laptop reports with its certificate and a signature of the report"
+			if errors.Is(err, errNoList) {
+				code, said = codes.Unavailable, err.Error()
+			}
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Set("Grpc-Status", strconv.Itoa(int(code)))
+			w.Header().Set("Grpc-Message", said)
+			return
+		}
+		if isGRPC {
+			s.grpc.ServeHTTP(w, r)
+			return
+		}
+		s.signedPost(w, r, take)
+	})
+}
+
+// signedCall stands before every gRPC method: the request's certificate and
+// signature hold, or the method is not called.
+func (s *Server) signedCall(ctx context.Context, req any, _ *grpc.UnaryServerInfo, call grpc.UnaryHandler) (any, error) {
+	if s.OnRequest != nil {
+		s.OnRequest()
+	}
+	msg, ok := req.(proto.Message)
+	if !ok {
+		return nil, status.Error(codes.InvalidArgument, "the request does not read")
+	}
+	// Over gRPC the signature is of the request in its deterministic form.
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "the request does not read")
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	name, err := s.sender(ctx, md.Get(ProofCertHeader), md.Get(ProofHeader), body)
+	if err != nil {
+		s.refuse(err)
+		return nil, status.Error(codes.Unauthenticated, err.Error())
+	}
+	return call(context.WithValue(ctx, senderKey{}, name), req)
+}
+
+// signedPost stands before every plain POST a laptop may send: the body's
+// certificate and signature hold, or take is not called.
+func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, take func(name string, raw []byte) error) {
+	if s.OnRequest != nil {
+		s.OnRequest()
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxReport+1))
+	if err != nil || len(raw) > maxReport {
+		http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	name, err := s.sender(r.Context(), r.Header.Values(ProofCertHeader), r.Header.Values(ProofHeader), raw)
+	if err != nil {
+		s.refuse(err)
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
+	if err := take(name, raw); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-protobuf")
+}
+
+// sender is who a request is from, once its certificate and its signature
+// held, it is not older than the laptop's last one and it was not taken
+// before. Both tables hold only what was signed inside the time a signature
+// holds: an older request is refused by its time alone.
+func (s *Server) sender(ctx context.Context, certs, proofs []string, body []byte) (string, error) {
+	now := time.Now()
+	who, err := checkProof(certs, proofs, body, s.Roots, s.Workspace, now)
+	if err != nil {
+		return "", err
+	}
+	if err := s.allowed(ctx, who.Name); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last == nil {
+		s.last, s.seen = map[string]int64{}, map[[sha256.Size]byte]int64{}
+	}
+	if now.Sub(s.swept) > proofWindow/2 || len(s.seen) >= maxSeen {
+		s.swept = now
+		gone := now.Add(-proofWindow).Unix() - 1
+		for k, at := range s.seen {
+			if at < gone {
+				delete(s.seen, k)
+			}
+		}
+		for k, at := range s.last {
+			if at < gone {
+				delete(s.last, k)
+			}
+		}
+	}
+	if at, ok := s.floor[who.Name]; ok && who.At <= at {
+		return "", fmt.Errorf("laptop %q sent this report already", who.Name)
+	}
+	if who.At < s.last[who.Name] {
+		return "", fmt.Errorf("laptop %q sent a newer report already", who.Name)
+	}
+	if _, again := s.seen[who.Once]; again {
+		return "", fmt.Errorf("laptop %q sent this report already", who.Name)
+	}
+	if len(s.seen) >= maxSeen {
+		return "", errors.New("too many reports at once")
+	}
+	s.seen[who.Once] = who.At
+	s.last[who.Name] = who.At
+	s.dirty = true
+	return who.Name, nil
+}
+
+// LoadLast reads what an earlier run kept in File.
+func (s *Server) LoadLast() {
+	if s.File == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.File)
+	if err != nil {
+		return
+	}
+	m := map[string]int64{}
+	if json.Unmarshal(raw, &m) != nil {
+		return
+	}
+	s.mu.Lock()
+	s.floor = m
+	s.mu.Unlock()
+}
+
+// SaveLast writes each laptop's newest signing time inside the time a
+// signature holds to File, when something was taken since the last write.
+func (s *Server) SaveLast() {
+	if s.File == "" {
+		return
+	}
+	s.mu.Lock()
+	if !s.dirty {
+		s.mu.Unlock()
+		return
+	}
+	s.dirty = false
+	gone := time.Now().Add(-proofWindow).Unix() - 1
+	m := make(map[string]int64, len(s.last))
+	for k, at := range s.last {
+		if at >= gone {
+			m[k] = at
+		}
+	}
+	for k, at := range s.floor {
+		if at >= gone && at > m[k] {
+			m[k] = at
+		}
+	}
+	s.mu.Unlock()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return
+	}
+	tmp := s.File + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, s.File)
+	}
+}
+
+// KeepLast loads File and writes it every second while something changed,
+// until ctx ends.
+func (s *Server) KeepLast(ctx context.Context) {
+	s.LoadLast()
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.SaveLast()
+			return
+		case <-t.C:
+			s.SaveLast()
+		}
+	}
+}
+
+// take hands the report on under the name its certificate gives the
+// laptop: what the report calls itself is not believed.
+func (s *Server) take(name string, rms []*metricspb.ResourceMetrics) {
+	for _, rm := range rms {
+		if r, ok := ReportOf(rm); ok {
+			r.Host = name
+			s.Gate.Observe(r)
+		}
+	}
+}
+
+func (s *Server) refuse(err error) {
+	if s.Refused.Add(1)%100 == 1 && s.Log != nil {
+		s.Log.Warn("laptops: a report was refused", "why", err.Error(), "refused", s.Refused.Load())
+	}
+}
+
+// Export is the gRPC call of a laptop's report, reached through signedCall.
+func (s *Server) Export(ctx context.Context, req *collectormetrics.ExportMetricsServiceRequest) (*collectormetrics.ExportMetricsServiceResponse, error) {
+	name := signedBy(ctx)
+	if name == "" {
+		return nil, status.Error(codes.Unauthenticated, "the report was not checked")
+	}
+	s.take(name, req.GetResourceMetrics())
+	return &collectormetrics.ExportMetricsServiceResponse{}, nil
+}
+
+// takeRaw is a laptop's report sent as a plain POST, reached through signedPost.
+func (s *Server) takeRaw(name string, raw []byte) error {
+	var req collectormetrics.ExportMetricsServiceRequest
+	if err := proto.Unmarshal(raw, &req); err != nil {
+		return errors.New("the report is not an OTLP export")
+	}
+	s.take(name, req.GetResourceMetrics())
+	return nil
+}
+
+// logs takes a laptop's own warnings, reached through signedCall: what it
+// says ahead of a part failing, which the state of its parts does not show.
+type logs struct {
+	collectorlogs.UnimplementedLogsServiceServer
+	s *Server
+}
+
+func (l logs) Export(ctx context.Context, req *collectorlogs.ExportLogsServiceRequest) (*collectorlogs.ExportLogsServiceResponse, error) {
+	name := signedBy(ctx)
+	if name == "" {
+		return nil, status.Error(codes.Unauthenticated, "the warnings were not checked")
+	}
+	l.s.warn(name, req)
+	return &collectorlogs.ExportLogsServiceResponse{}, nil
+}
+
+// warn hands the warnings on under the name the laptop's certificate gives it.
+func (s *Server) warn(name string, req *collectorlogs.ExportLogsServiceRequest) {
+	for _, rl := range req.GetResourceLogs() {
+		for _, w := range WarningsOf(rl) {
+			s.Gate.Warn(name, w)
+		}
+	}
+}
+
+func (s *Server) takeRawLogs(name string, raw []byte) error {
+	var req collectorlogs.ExportLogsServiceRequest
+	if err := proto.Unmarshal(raw, &req); err != nil {
+		return errors.New("the warnings are not an OTLP export")
+	}
+	s.warn(name, &req)
+	return nil
+}

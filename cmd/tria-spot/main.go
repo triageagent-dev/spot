@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/command"
 	"github.com/triageagent-dev/spot/internal/config"
 	"github.com/triageagent-dev/spot/internal/corecli"
+	"github.com/triageagent-dev/spot/internal/fleet"
 	"github.com/triageagent-dev/spot/internal/identity"
 	"github.com/triageagent-dev/spot/internal/idtoken"
 	"github.com/triageagent-dev/spot/internal/injected"
@@ -141,6 +143,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		}()
 	}
 
+	var gate *fleet.Gate           // the laptop function, with --fleet
 	var sup *supervisor.Supervisor // set below; the registry asks it for the rooms's watermark
 	var link *triggers.Link        // the substrate link, once it is built; start_task waits for its hello to say the core makes task actors
 	newRegistry := func() *tools.Registry {
@@ -244,7 +247,14 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			identityFrom.Store(l)
 			// The server listens at once and the link starts with the core's first
 			// request, which the process then waits for.
-			shutdown, err := serve(cfg.Listen, l.Handler(), log)
+			handler := l.Handler()
+			if cfg.Fleet {
+				if gate, handler, err = laptops(ctx, cfg, l, led, handler, log); err != nil {
+					log.Error("laptops", "err", err)
+					return 1
+				}
+			}
+			shutdown, err := serve(cfg.Listen, handler, log)
 			if err != nil {
 				log.Error("listen", "addr", cfg.Listen, "err", err)
 				return 1
@@ -294,7 +304,10 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 		})
 	}
 
-	if cfg.LLMProvider == config.ProviderNone {
+	if gate != nil {
+		log.Info("no model: the spot takes the reports of laptops", "events", cfg.FleetEventsURL)
+		sup = supervisor.New(cfg, led, core, laptopsTurn{gate}, log)
+	} else if cfg.LLMProvider == config.ProviderNone {
 		turner, err := command.New(cfg.Command, log)
 		if err != nil {
 			log.Error("command", "err", err)
@@ -593,6 +606,131 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 	return triggers.NewCert(cfg.CoreAPIURL, cert, log)
 }
 
+// laptops starts the laptop function: the reports of laptops come to the port
+// the core's requests come to, and a laptop that needs attention or is well
+// again becomes an event at the event intake. It returns the gate and the handler that
+// takes the reports before next.
+func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledger.Ledger, next http.Handler, log *slog.Logger) (*fleet.Gate, http.Handler, error) {
+	mayTask := func() error {
+		b, known := l.Budget()
+		switch {
+		case known && b.Blocked:
+			return errors.New("the core holds this spot until 00:00 UTC")
+		case cfg.DailyTokenCeil > 0 && (led.CeilingReached(cfg.DailyTokenCeil) || (known && b.Own >= cfg.DailyTokenCeil)):
+			return errors.New("this spot is past its own token ceiling for the day")
+		}
+		return nil
+	}
+	roots, err := fleet.ParseRoots(cfg.FleetClientCA)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Without a decision model a laptop is judged by its parts: no tokens.
+	var decide fleet.Decider = fleet.Rules{}
+	if cfg.FleetDecisionsURL != "" {
+		m := fleet.NewDecisionModel(cfg.FleetDecisionsURL, cfg.FleetDecisionsModel)
+		// The gateway in front of the model knows the actor by the platform's
+		// token, which the egress puts in place of this.
+		m.Bearer = injected.Token
+		decide = m
+	}
+	events := &fleet.Events{URL: cfg.FleetEventsURL, Bearer: injected.Token, Client: &http.Client{Timeout: 20 * time.Second},
+		Group: cfg.FleetGroup, Reporter: cfg.Name}
+	// The server is made after the gate it hands reports to; the gate's state
+	// also tells how many the server refused.
+	var srv *fleet.Server
+	var gate *fleet.Gate
+	const helloEvery = time.Minute
+	var lastHello time.Time // touched by the gate's one state teller only
+	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
+		DecisionTokensPerDay: cfg.FleetDecisionsDailyTokens, TasksPerDay: cfg.FleetTasksPerDay,
+		// A task actor spends on this spot's account: none is started once the
+		// spot is past its own ceiling for the day or the core holds it.
+		MayTask: mayTask,
+		// The core counts the decision model's calls against the workspace's
+		// allowance, and says when it is used up.
+		Usage: func(u fleet.Usage) (bool, error) {
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			return l.ReportDecisions(c, triggers.Turn{Model: u.Model, Calls: u.Calls, Input: u.Input, Output: u.Output})
+		},
+		// A piece of work runs on a task actor of its own when the core makes them.
+		Task: func(c context.Context, title, goal string) error {
+			if !l.TasksOffered() {
+				return errors.New("the core makes no task actors")
+			}
+			_, err := l.StartTask(c, title, goal)
+			return err
+		},
+		State: func(a fleet.Attention) {
+			c, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if err := events.State(c, a); err != nil {
+				log.Warn("laptops: the group's state was not taken", "err", err)
+			}
+			var refused int64
+			if srv != nil {
+				refused = srv.Refused.Load()
+			}
+			// The hello is the spot's own, under its own name, once a minute: the
+			// state above is told after every change as well.
+			if now := time.Now(); now.Sub(lastHello) >= helloEvery-5*time.Second {
+				lastHello = now
+				if err := events.Hello(c, cfg.Name, cfg.Version, helloEvery, fleet.Counts(a, gate, refused), fleet.AttentionNote(a)); err != nil {
+					log.Warn("laptops: the hello was not taken", "err", err)
+				}
+			}
+		},
+		Send: func(p *fleet.Payload) bool {
+			c, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return events.Send(c, p)
+		}})
+	go func() { _ = gate.Start(ctx) }()
+	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin,
+		File: filepath.Join(cfg.StateDir, "laptops-last.json")}
+	srv.LoadLast()
+	go srv.KeepLast(ctx)
+	// The core says which laptops were revoked. Until it has said so once the
+	// server takes no report; after that a list that cannot be read keeps the
+	// last one.
+	go func() {
+		wait := 2 * time.Second
+		for {
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			names, err := events.Revoked(c)
+			cancel()
+			if errors.Is(err, fleet.ErrNoRevokedList) {
+				// An earlier core: there is no list to refuse by, and none is the list.
+				log.Warn("laptops: a revoked laptop reports until its certificate runs out", "err", err)
+				srv.SetRevoked(nil)
+				wait = 10 * time.Minute
+			} else if err != nil {
+				log.Warn("laptops: the revoked laptops were not read", "err", err)
+			} else {
+				srv.SetRevoked(names)
+				wait = time.Minute
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+	}()
+	return gate, srv.Handler(next), nil
+}
+
+// laptopsTurn is the wake of a spot that takes the reports of laptops: the
+// work is done as the reports come, so a wake only says how it stands.
+type laptopsTurn struct{ gate *fleet.Gate }
+
+func (t laptopsTurn) Run(_ context.Context, _ agent.Turn) agent.Result {
+	g := t.gate
+	return agent.Result{Model: "none", Summary: fmt.Sprintf("laptops: %d known, %d reports, %d changes of state, %d decisions made, %d not answered",
+		g.Len(), g.Reports.Load(), g.Changes.Load(), g.Decisions.Load(), g.DecideErrors.Load())}
+}
+
 // serve answers the core's requests and the wake-up probe on addr until the
 // returned function is called. It listens before it returns, so a port in use
 // fails the start instead of the probe.
@@ -605,6 +743,11 @@ func serve(addr string, h http.Handler, log *slog.Logger) (func(), error) {
 		Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
+	// A laptop's report is a gRPC call, which the router hands on over HTTP/2
+	// without TLS.
+	srv.Protocols = new(http.Protocols)
+	srv.Protocols.SetHTTP1(true)
+	srv.Protocols.SetUnencryptedHTTP2(true)
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server", "err", err)

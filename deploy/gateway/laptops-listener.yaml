@@ -1,0 +1,84 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: spots-gw
+  namespace: <spots-namespace>
+spec:
+  image:
+    tag: v1.8.1
+  service:
+    spec:
+      type: ClusterIP
+  # The gateway's own certificate from the platform: the router in front of
+  # the spots takes a request only from a caller it knows by one.
+  deployment:
+    spec:
+      # More than one: the gateway keeps nothing between requests, and which
+      # spot takes a laptop is computed from the request alone.
+      replicas: 3
+      template:
+        spec:
+          volumes:
+          - name: laptops-tls
+            secret:
+              secretName: spots-gw-laptops-tls
+          - name: podcert
+            projected:
+              sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: ca.pem
+          containers:
+          - name: agentgateway
+            volumeMounts:
+            - name: laptops-tls
+              mountPath: /run/laptops-tls
+              readOnly: true
+            - name: podcert
+              mountPath: /run/podcert
+              readOnly: true
+  # The reports of laptops: the load balancer hands a laptop's request to
+  # this listener, and it goes to the platform's router with the name of the
+  # spot that takes it.
+  rawConfig:
+    binds:
+    - port: 4317
+      listeners:
+      - name: laptops
+        protocol: HTTPS
+        tls:
+          cert: /run/laptops-tls/tls.crt
+          key: /run/laptops-tls/tls.key
+          root: /run/laptops-tls/ca.crt
+        routes:
+        - name: laptops
+          matches:
+          - path:
+              exact: /opentelemetry.proto.collector.metrics.v1.MetricsService/Export
+          - path:
+              exact: /opentelemetry.proto.collector.logs.v1.LogsService/Export
+          policies:
+            requestHeaderModifier:
+              set:
+                # The actor of the spot that takes the laptops: <atespace>/<actor id>,
+                # as the core names it for the spot.
+                ate-target-actor: <atespace>/<laptops-spot-actor>
+              remove:
+              - authorization
+          backends:
+          - host: atenet-router.ate-system.svc:443
+            policies:
+              backendTLS:
+                cert: /run/podcert/credential-bundle.pem
+                key: /run/podcert/credential-bundle.pem
+                root: /run/podcert/ca.pem
+                hostname: atenet-router.ate-system.svc
+              http:
+                version: HTTP/2.0

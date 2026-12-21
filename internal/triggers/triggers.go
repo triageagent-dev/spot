@@ -42,7 +42,12 @@ type Budget struct {
 // Turn is what one turn cost. Input includes the cached part and the cache
 // writes.
 type Turn struct {
-	Model      string `json:"model"`
+	Model string `json:"model"`
+	// Kind is empty for a turn of the spot's model. "decision" is calls of a
+	// decision model, Calls of them told as one: the core counts those against
+	// the workspace's allowance for the decision model.
+	Kind       string `json:"kind,omitempty"`
+	Calls      int64  `json:"calls,omitempty"`
 	Input      int64  `json:"input"`
 	Cached     int64  `json:"cached"`
 	Output     int64  `json:"output"`

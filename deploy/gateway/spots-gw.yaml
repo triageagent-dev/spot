@@ -321,7 +321,9 @@ spec:
           url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
           failureMode: FailClosed
           http:
-            path: '"/v2/messenger/spot/actor/token"'
+            # use=model: the core answers 429 once the spot's daily token cap is
+            # used up, so a cap holds for a model call whatever the actor does.
+            path: '"/v2/messenger/spot/actor/token?use=model"'
             addRequestHeaders:
               ":method": '"GET"'
               authorization: '"Bearer " + jwt.rawToken.unredacted()'
@@ -562,3 +564,171 @@ spec:
           expression: 'toJson(mcp.tool.arguments)'
         - name: gen_ai.tool.call.result
           expression: 'toJson(mcp.tool.result)'
+---
+# The core's event intake through the gateway, for a spot that runs a function
+# for a kind of source (--fleet). The spot posts ordinary events and the state
+# of its service as itself: the intake accepts a joined spot's identity for
+# the spot's own workspace, so no key is minted or stored for it.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: core-events
+  namespace: <spots-namespace>
+spec:
+  policies:
+    tls:
+      caCertificateRefs:
+      - kind: ConfigMap
+        name: <core-tls-ca-configmap>
+      certificateSource: Inline
+      mtlsCertificateRef:
+      - name: <core-tls-caller-secret>
+  static:
+    # The intake's TLS port is a port of the API's Service, which the core's
+    # certificate is named for. Never the plain port.
+    host: <core-api-service>.<core-namespace>.svc.cluster.local
+    port: 8446
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-core-events
+  namespace: <spots-namespace>
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
+  - backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: core-events
+      weight: 1
+    matches:
+    - path:
+        type: PathPrefix
+        value: /events
+---
+# The decision model for the spots, through the gateway in front of them.
+# The gateway holds the model's key; a spot shows the platform's token of its
+# actor, which its egress puts on the request.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: gemini-decisions
+  namespace: <spots-namespace>
+spec:
+  dataFrom:
+  - extract:
+      key: gemini-decisions
+      version: latest
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: <secret-store>
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: gemini-decisions
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: gemini-decisions
+  namespace: <spots-namespace>
+spec:
+  policies:
+    auth:
+      credentials:
+      - location:
+          header:
+            name: x-goog-api-key
+        secretRef:
+          key: x-goog-api-key
+          name: gemini-decisions
+    tls:
+      certificateSource: Inline
+      sni: generativelanguage.googleapis.com
+  static:
+    host: generativelanguage.googleapis.com
+    port: 443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spots-decisions
+  namespace: <spots-namespace>
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: spots-gw
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /v1beta/decisions
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        hostname: generativelanguage.googleapis.com
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        remove:
+        - Authorization
+    backendRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: gemini-decisions
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: spots-decisions-caller
+  namespace: <spots-namespace>
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: spots-decisions
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+      - issuer: <platform-issuer>
+        audiences:
+        - https://spots-gw.<spots-namespace>.svc.cluster.local
+        jwks:
+          inline: '<platform-jwks>'
+    # The gateway holds the decision model's key, so a valid token alone must
+    # not spend it: the core is asked whether it knows the actor and whether
+    # the workspace's allowance for the decision model (decisions.dailyTokens)
+    # still covers a call. It answers 401 for an actor it does not know and
+    # 429 once the allowance is used up; no answer is a refusal. The answer is
+    # kept for two minutes, so a cap holds within that.
+    extAuth:
+      conditional:
+      - condition: 'jwt.iss == "<platform-issuer>"'
+        policy:
+          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          failureMode: FailClosed
+          http:
+            path: '"/v2/messenger/spot/actor?use=decisions"'
+            addRequestHeaders:
+              ":method": '"GET"'
+              authorization: '"Bearer " + jwt.rawToken.unredacted()'
+            responseMetadata:
+              workspace: 'json(response.body).workspace'
+              spot: 'json(response.body).spot'
+          cache:
+            key:
+            - 'jwt.rawToken.unredacted()'
+            ttl: 120s
+    # A ceiling for the whole route, under the allowance the core holds for
+    # each workspace.
+    rateLimit:
+      local:
+      - requests: 3000
+        unit: Minutes
+        burst: 300
