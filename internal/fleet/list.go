@@ -84,7 +84,7 @@ func (g *Gate) List(q, state string, offset, limit int) LaptopPage {
 			page.Reporting++
 			page.Need++
 		case warned && f.at >= holds && !f.calm:
-			r.State, r.Kind = "warning", cmp.Or(g.kindName(f.why), "part")
+			r.State, r.Kind = "warning", cmp.Or(f.reason, "part")
 			page.Reporting++
 			page.Warning++
 		default:

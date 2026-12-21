@@ -157,7 +157,7 @@ func (g *Gate) describeLocked(h string, now time.Time) string {
 		b.WriteString("; every part ready")
 	}
 	if f, ok := g.fores[h]; ok && !f.calm && now.Unix()-f.at < int64(forecastHolds/time.Second) {
-		kind := g.kindName(f.why)
+		kind := f.reason
 		if kind == "" {
 			kind = "a part"
 		}
