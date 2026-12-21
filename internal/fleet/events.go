@@ -94,6 +94,9 @@ func attentionLine(a Attention) string {
 		parts = append(parts, strings.Join(by, ", "))
 	}
 	parts = append(parts, fmt.Sprintf("%d new in the last hour", a.New))
+	if a.Silent > 0 {
+		parts = append(parts, fmt.Sprintf("%d more silent", a.Silent))
+	}
 	if a.Forecast > 0 {
 		parts = append(parts, fmt.Sprintf("%d more warn of a part that will fail", a.Forecast))
 	}
@@ -370,9 +373,17 @@ func countKey(k string) string {
 func AttentionNote(a Attention) string {
 	if a.Need == 0 {
 		if a.Forecast > 0 {
-			return fmt.Sprintf("%d laptops, none needs attention, %d warn of a part that will fail", a.Of, a.Forecast)
+			return fmt.Sprintf("%d laptops reporting, none needs attention, %d warn of a part that will fail", a.Of, a.Forecast) + silentWords(a)
 		}
-		return fmt.Sprintf("%d laptops, none needs attention", a.Of)
+		return fmt.Sprintf("%d laptops reporting, none needs attention", a.Of) + silentWords(a)
 	}
-	return attentionLine(Attention{Of: a.Of, Need: a.Need, ByKind: a.ByKind, New: a.New, Forecast: a.Forecast})
+	return attentionLine(Attention{Of: a.Of, Need: a.Need, Silent: a.Silent, ByKind: a.ByKind, New: a.New, Forecast: a.Forecast})
+}
+
+// silentWords is the laptops known but not heard of lately, as a note's tail.
+func silentWords(a Attention) string {
+	if a.Silent == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d more silent", a.Silent)
 }

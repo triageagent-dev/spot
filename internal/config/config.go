@@ -96,9 +96,12 @@ type Config struct {
 	// with in a UTC day; FleetTasksPerDay the most task actors started in one.
 	FleetDecisionsDailyTokens int64
 	FleetTasksPerDay          int
-	AnthropicKeyFile          string
-	GeminiKeyFile             string
-	IdentityTokenFile         string
+	// FleetForgetAfter is how long a laptop may stay silent before the
+	// function forgets it; 0 takes the default (14 days).
+	FleetForgetAfter  time.Duration
+	AnthropicKeyFile  string
+	GeminiKeyFile     string
+	IdentityTokenFile string
 	// IdentityTokenFromCore makes the identity token of federation one the
 	// core signs for this spot, asked over the link at every exchange (the
 	// core's ADR-123); only with --runtime=substrate, in place of the file.
@@ -295,7 +298,8 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.FleetDecisionsURL, "fleet-decisions-url", "", "the decision model asked about a laptop's change of state (Gemini Decisions format); empty judges a laptop by its parts, with no model and no tokens")
 	fs.StringVar(&c.FleetDecisionsModel, "fleet-decisions-model", "", "the decision model's name; empty takes gemini-decision-1")
 	fs.Int64Var(&c.FleetDecisionsDailyTokens, "fleet-decisions-daily-tokens", 1_000_000, "tokens per UTC day the decision model is asked with about laptops; past it a change goes to the core without a verdict. 0 leaves the core's allowance for the workspace as the only cap")
-	fs.IntVar(&c.FleetTasksPerDay, "fleet-tasks-per-day", 24, "task actors the laptop function starts per UTC day, one for a kind of problem; each is a model with tools on this spot's account")
+	fs.IntVar(&c.FleetTasksPerDay, "fleet-tasks-per-day", 24, "task actors the laptop function starts per UTC day, one for a kind of problem; each is a model with tools on this spot's account; 0 starts none")
+	fs.DurationVar(&c.FleetForgetAfter, "fleet-forget-after", 0, "how long a laptop may stay silent before it is no longer counted; 0 for 14 days, never under twice the 6h whole-report interval")
 	fs.StringVar(&c.FleetClientCA, "fleet-client-ca", "", "the base64 of the PEM of the laptops' certificate authority (required with --fleet)")
 	fs.StringVar(&c.Command, "command", "", "the program a spot with no model runs on a wake, and its arguments, separated by spaces (required with --llm-provider=none, rejected otherwise)")
 	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")

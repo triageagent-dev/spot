@@ -655,13 +655,14 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledg
 			return l.ReportDecisions(c, triggers.Turn{Model: u.Model, Calls: u.Calls, Input: u.Input, Output: u.Output})
 		},
 		// A piece of work runs on a task actor of its own when the core makes them.
-		Task: func(c context.Context, title, goal string) error {
+		Task: taskOrNone(cfg.FleetTasksPerDay, func(c context.Context, title, goal string) error {
 			if !l.TasksOffered() {
 				return errors.New("the core makes no task actors")
 			}
 			_, err := l.StartTask(c, title, goal)
 			return err
-		},
+		}),
+		ForgetAfter: cfg.FleetForgetAfter,
 		State: func(a fleet.Attention) {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
@@ -759,4 +760,13 @@ func serve(addr string, h http.Handler, log *slog.Logger) (func(), error) {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}, nil
+}
+
+// taskOrNone is task, or nil when perDay is 0 or less: --fleet-tasks-per-day=0
+// starts no task actor at all, where the gate would take 0 for its default.
+func taskOrNone(perDay int, task func(context.Context, string, string) error) func(context.Context, string, string) error {
+	if perDay <= 0 {
+		return nil
+	}
+	return task
 }

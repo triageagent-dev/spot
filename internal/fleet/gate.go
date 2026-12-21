@@ -31,6 +31,10 @@ const (
 	// DefaultWhole is how often a computer whose state did not change is
 	// still told whole: its readings are what a forecast is made from.
 	DefaultWhole = 6 * time.Hour
+	// DefaultForgetAfter is how long a computer that is not heard of is still
+	// counted: a laptop off for a holiday stays, one that left the fleet (or
+	// was simulated) goes.
+	DefaultForgetAfter = 14 * 24 * time.Hour
 	// gateDeciders is how many changes are judged at once, gateQueue how
 	// many may wait; one past it goes to the core without a verdict.
 	gateDeciders = 8
@@ -82,6 +86,11 @@ type GateOptions struct {
 	Usage func(Usage) (held bool, err error)
 	// Whole is how often an unchanged computer is told whole.
 	Whole time.Duration
+	// ForgetAfter is how long a computer may stay silent before it is
+	// forgotten: no longer counted, its state dropped. 0 for
+	// DefaultForgetAfter; never less than twice Whole, since a computer that
+	// does not change is heard of only every Whole.
+	ForgetAfter time.Duration
 	// State, when set, is told what needs attention now: after a turn that
 	// sent a change, and every minute.
 	State func(Attention)
@@ -99,6 +108,7 @@ type mark struct {
 	why   uint8  // which kind of part was not ready: its place in Gate.kinds, 0 for none
 	since int64  // since when a part has not been ready, unix seconds
 	asked int64  // when the decision model was last asked about it, unix seconds
+	seen  int64  // when it last reported, unix seconds; not kept across runs
 }
 
 // Attention is what needs attention among the computers of an instance: how
@@ -106,8 +116,12 @@ type mark struct {
 // many turned so within the last hour, and the computers themselves, the one
 // that turned last first.
 type Attention struct {
-	Of   int
-	Need int
+	// Of is the computers reporting now (heard of within liveWindow), Need
+	// those of them with a part not ready. Silent is the computers known but
+	// not heard of lately, until they are forgotten (ForgetAfter).
+	Of     int
+	Need   int
+	Silent int
 	// Forecast is how many laptops warn of themselves while every part is
 	// still ready.
 	Forecast int
@@ -118,6 +132,10 @@ type Attention struct {
 
 // attentionNew is how long a computer that needs attention counts as new.
 const attentionNew = time.Hour
+
+// liveWindow is how long a computer counts as reporting now after its last
+// report: a laptop reports every minute or so while it is on.
+const liveWindow = 15 * time.Minute
 
 // maxKinds bounds the kinds of part an instance tells apart.
 const maxKinds = 64
@@ -151,6 +169,8 @@ type Gate struct {
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
+	// Forgotten counts the computers dropped for being silent (ForgetAfter).
+	Forgotten atomic.Int64
 	// Tasks is how many kinds of problem were handed to a task actor.
 	Tasks atomic.Int64
 	// Capped is how many changes and warnings went to the core without a
@@ -179,6 +199,12 @@ func NewGate(o GateOptions) *Gate {
 	if o.Whole <= 0 {
 		o.Whole = DefaultWhole
 	}
+	if o.ForgetAfter <= 0 {
+		o.ForgetAfter = DefaultForgetAfter
+	}
+	if o.ForgetAfter < 2*o.Whole {
+		o.ForgetAfter = 2 * o.Whole
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -206,12 +232,28 @@ func (g *Gate) Len() int {
 	return len(g.marks)
 }
 
+// forgetSilentLocked drops the computers not heard of for ForgetAfter, and
+// their warnings. The caller holds the lock.
+func (g *Gate) forgetSilentLocked() {
+	gone := g.opts.Now().Add(-g.opts.ForgetAfter).Unix()
+	for host, m := range g.marks {
+		if m.whole < gone {
+			delete(g.marks, host)
+			delete(g.fores, host)
+			g.Forgotten.Add(1)
+			g.dirty = true
+		}
+	}
+}
+
 // NeedAttention is what needs attention among the computers the instance
-// knows.
+// knows; a computer silent for ForgetAfter is forgotten first.
 func (g *Gate) NeedAttention() Attention {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	a := Attention{Of: len(g.marks), ByKind: map[string]int{}}
+	g.forgetSilentLocked()
+	a := Attention{ByKind: map[string]int{}}
+	live := g.opts.Now().Add(-liveWindow).Unix()
 	fresh := g.opts.Now().Add(-attentionNew).Unix()
 	type one struct {
 		host  string
@@ -219,6 +261,11 @@ func (g *Gate) NeedAttention() Attention {
 	}
 	var bad []one
 	for host, m := range g.marks {
+		if max(m.seen, m.whole) < live {
+			a.Silent++
+			continue
+		}
+		a.Of++
 		if !m.bad {
 			continue
 		}
@@ -240,6 +287,9 @@ func (g *Gate) NeedAttention() Attention {
 		if f.at < holds {
 			delete(g.fores, host)
 			g.dirty = true
+			continue
+		}
+		if m, ok := g.marks[host]; ok && max(m.seen, m.whole) < live {
 			continue
 		}
 		a.Forecast++
@@ -338,11 +388,13 @@ func (g *Gate) Observe(r Report) {
 	g.mu.Lock()
 	old, known := g.marks[r.Host]
 	if known && old.state == m && now.Unix()-old.whole < int64(g.opts.Whole/time.Second) {
+		old.seen = now.Unix()
+		g.marks[r.Host] = old
 		g.mu.Unlock()
 		return
 	}
 	wasBad := known && old.bad
-	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked}
+	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked, seen: now.Unix()}
 	if next.bad {
 		next.why, next.since = g.kindOf(r), now.Unix()
 		if wasBad && old.since != 0 {
@@ -537,7 +589,7 @@ func (g *Gate) load() {
 		}
 	}
 	for h, m := range in.Marks {
-		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked}
+		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: m.Whole}
 	}
 	for h, f := range in.Fores {
 		g.fores[h] = fore{key: f.Key, why: g.kindPlace(f.Reason), at: f.At}
