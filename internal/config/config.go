@@ -93,7 +93,8 @@ type Config struct {
 	FleetDecisionsModel string
 	FleetClientCA       string
 	// FleetDecisionsDailyTokens is the most tokens the decision model is asked
-	// with in a UTC day; FleetTasksPerDay the most task actors started in one.
+	// with in a UTC day. FleetTasksPerDay is only parsed, so that a deployment
+	// that passes 0 still starts: the laptop function starts no task actors.
 	FleetDecisionsDailyTokens int64
 	FleetTasksPerDay          int
 	// FleetForgetAfter is how long a laptop may stay silent before the
@@ -301,7 +302,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.FleetDecisionsURL, "fleet-decisions-url", "", "the decision model asked about a laptop's change of state (Gemini Decisions format); empty judges a laptop by its parts, with no model and no tokens")
 	fs.StringVar(&c.FleetDecisionsModel, "fleet-decisions-model", "", "the decision model's name; empty takes gemini-decision-1")
 	fs.Int64Var(&c.FleetDecisionsDailyTokens, "fleet-decisions-daily-tokens", 1_000_000, "tokens per UTC day the decision model is asked with about laptops; past it a change goes to the core without a verdict. 0 leaves the core's allowance for the workspace as the only cap")
-	fs.IntVar(&c.FleetTasksPerDay, "fleet-tasks-per-day", 24, "task actors the laptop function starts per UTC day, one for a kind of problem; each is a model with tools on this spot's account; 0 starts none")
+	fs.IntVar(&c.FleetTasksPerDay, "fleet-tasks-per-day", 0, "kept so that 0 still parses: the laptop function starts no task actors and runs no model but the decision model; any other value is refused")
 	fs.Float64Var(&c.FleetDegradedShare, "fleet-degraded-share", 0.1, "the share of the laptops reporting (0 to 1) that must need attention before the group is reported degraded; under it the group is ready and each laptop is still its own event; 0 degrades it for one laptop")
 	fs.DurationVar(&c.FleetForgetAfter, "fleet-forget-after", 0, "how long a laptop may stay silent before it is no longer counted; 0 for 14 days, never under 10 minutes; a forgotten laptop that reports again is counted again")
 	fs.StringVar(&c.FleetClientCA, "fleet-client-ca", "", "the base64 of the PEM of the laptops' certificate authority (required with --fleet)")
@@ -726,8 +727,11 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("--llm-provider %q is not one of anthropic, gemini, none", c.LLMProvider))
 	}
-	if c.FleetDecisionsDailyTokens < 0 || c.FleetTasksPerDay < 0 {
-		errs = append(errs, errors.New("--fleet-decisions-daily-tokens and --fleet-tasks-per-day must not be negative"))
+	if c.FleetDecisionsDailyTokens < 0 {
+		errs = append(errs, errors.New("--fleet-decisions-daily-tokens must not be negative"))
+	}
+	if c.FleetTasksPerDay != 0 {
+		errs = append(errs, errors.New("--fleet-tasks-per-day must be 0: the laptop function starts no task actors"))
 	}
 	if c.Fleet && (c.LLMProvider != ProviderNone || !c.Substrate() || c.FleetClientCA == "" || c.FleetEventsURL == "") {
 		errs = append(errs, errors.New("--fleet goes with --llm-provider=none, --runtime=substrate, --fleet-client-ca and --fleet-events-url"))
