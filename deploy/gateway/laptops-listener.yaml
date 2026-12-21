@@ -2,7 +2,7 @@ apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayParameters
 metadata:
   name: spots-gw
-  namespace: triage-spots
+  namespace: <spots-namespace>
 spec:
   image:
     tag: v1.8.1
@@ -67,7 +67,9 @@ spec:
           policies:
             requestHeaderModifier:
               set:
-                ate-target-actor: triage/s17c59a82b538e6395b859265aed3f79103255afa
+                # The actor of the spot that takes the laptops: <atespace>/<actor id>,
+                # as the core names it for the spot.
+                ate-target-actor: <atespace>/<laptops-spot-actor>
               remove:
               - authorization
           backends:

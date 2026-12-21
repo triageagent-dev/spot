@@ -321,7 +321,9 @@ spec:
           url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
           failureMode: FailClosed
           http:
-            path: '"/v2/messenger/spot/actor/token"'
+            # use=model: the core answers 429 once the spot's daily token cap is
+            # used up, so a cap holds for a model call whatever the actor does.
+            path: '"/v2/messenger/spot/actor/token?use=model"'
             addRequestHeaders:
               ":method": '"GET"'
               authorization: '"Bearer " + jwt.rawToken.unredacted()'
@@ -694,11 +696,37 @@ spec:
     jwtAuthentication:
       mode: Strict
       providers:
-      - issuer: https://idp.ate-system.svc
+      - issuer: <platform-issuer>
         audiences:
         - https://spots-gw.<spots-namespace>.svc.cluster.local
         jwks:
-          inline: '{"keys":[{"kty":"EC","kid":"bzJnCU97kIV8LuTFR2B0UaJNIpednTUztC8YsBT5fuM","use":"sig","alg":"ES256","crv":"P-256","x":"vJU7f5hn0xYGTcFKemtl39In4RDbsHWQFr2ur2FipT4","y":"fN6iNqifELEYWyZ6lqxxbIvnfATJp5zdLswT7yzH5cI"}]}'
+          inline: '<platform-jwks>'
+    # The gateway holds the decision model's key, so a valid token alone must
+    # not spend it: the core is asked whether it knows the actor and whether
+    # the workspace's allowance for the decision model (decisions.dailyTokens)
+    # still covers a call. It answers 401 for an actor it does not know and
+    # 429 once the allowance is used up; no answer is a refusal. The answer is
+    # kept for two minutes, so a cap holds within that.
+    extAuth:
+      conditional:
+      - condition: 'jwt.iss == "<platform-issuer>"'
+        policy:
+          url: http://<core-api-service>.<core-namespace>.svc.cluster.local:8080
+          failureMode: FailClosed
+          http:
+            path: '"/v2/messenger/spot/actor?use=decisions"'
+            addRequestHeaders:
+              ":method": '"GET"'
+              authorization: '"Bearer " + jwt.rawToken.unredacted()'
+            responseMetadata:
+              workspace: 'json(response.body).workspace'
+              spot: 'json(response.body).spot'
+          cache:
+            key:
+            - 'jwt.rawToken.unredacted()'
+            ttl: 120s
+    # A ceiling for the whole route, under the allowance the core holds for
+    # each workspace.
     rateLimit:
       local:
       - requests: 3000
