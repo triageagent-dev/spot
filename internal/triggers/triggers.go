@@ -142,8 +142,10 @@ type Control struct {
 	Task string `json:"task,omitempty"`
 	// Why is the words of a person who asks for a wake (op "wake").
 	Why string `json:"why,omitempty"`
-	// Q, Offset and Limit page a list a spot keeps (op "laptops").
+	// Q, State, Offset and Limit page a list a spot keeps (op "laptops"):
+	// State narrows it to one state of a laptop.
 	Q      string `json:"q,omitempty"`
+	State  string `json:"state,omitempty"`
 	Offset int    `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 }

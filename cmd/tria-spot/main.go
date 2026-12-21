@@ -813,7 +813,7 @@ func withLaptops(gate *fleet.Gate, next triggers.ControlFunc) triggers.ControlFu
 		if c.Op != opLaptops {
 			return next(ctx, c)
 		}
-		raw, err := json.Marshal(gate.List(c.Q, c.Offset, c.Limit))
+		raw, err := json.Marshal(gate.List(c.Q, c.State, c.Offset, c.Limit))
 		if err != nil {
 			return triggers.ControlResult{ID: c.ID, Msg: err.Error()}
 		}
