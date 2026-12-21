@@ -4,21 +4,10 @@ import (
 	"time"
 )
 
-// What the laptop function may spend in a day when nothing else is set, and
-// how it holds a kind of problem back.
+// What the laptop function may spend in a day when nothing else is set.
 const (
-	// DefaultTasksPerDay is the most task actors started in a UTC day. A task
-	// actor is a model with tools working for minutes: tens of thousands of
-	// tokens each, on the spot's account.
-	DefaultTasksPerDay = 24
-	// DefaultTaskEvery is the least time between two looks into one kind of
-	// problem.
-	DefaultTaskEvery = 24 * time.Hour
 	// DefaultDecisionTokensPerDay is the spot's own cap on the decision model.
 	DefaultDecisionTokensPerDay = 1_000_000
-	// taskRetry is how long a kind waits after a task actor could not be
-	// started for it.
-	taskRetry = 10 * time.Minute
 )
 
 // Usage is what calls of the decision model cost.
@@ -37,9 +26,8 @@ type Meter interface {
 // spend is what the gate spent in a UTC day and what of it the core does not
 // know yet. The gate's lock guards it.
 type spend struct {
-	day    string // the UTC day tokens and tasks are of
+	day    string // the UTC day tokens are of
 	tokens int64  // tokens the decision model was asked with
-	tasks  int    // task actors started
 	read   Usage  // the meter at its last reading
 	owed   Usage  // what the core was not told yet
 	held   bool   // the core holds further calls of the decision model today
@@ -52,7 +40,7 @@ func (g *Gate) rollDay(now time.Time) {
 	if g.spend.day == day {
 		return
 	}
-	g.spend.day, g.spend.tokens, g.spend.tasks, g.spend.held = day, 0, 0, false
+	g.spend.day, g.spend.tokens, g.spend.held = day, 0, false
 	g.dirty = true
 }
 

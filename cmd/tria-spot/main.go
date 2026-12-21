@@ -250,7 +250,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			// request, which the process then waits for.
 			handler := l.Handler()
 			if cfg.Fleet {
-				if gate, handler, err = laptops(ctx, cfg, l, led, handler, log); err != nil {
+				if gate, handler, err = laptops(ctx, cfg, l, handler, log); err != nil {
 					log.Error("laptops", "err", err)
 					return 1
 				}
@@ -286,15 +286,20 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	core.SetLogger(log)
 	defer core.Close()
 
-	template, err := loadInstruction(ctx, core, cfg.InstructionCell, log)
-	if err != nil {
-		log.Error("system prompt", "cell", cfg.InstructionCell, "err", err)
-		return 1
+	// A fleet spot runs no model and has no system prompt to read: its one
+	// model is the decision model, which takes no instruction cell.
+	var system []string
+	if gate == nil {
+		template, err := loadInstruction(ctx, core, cfg.InstructionCell, log)
+		if err != nil {
+			log.Error("system prompt", "cell", cfg.InstructionCell, "err", err)
+			return 1
+		}
+		system = []string{prompt.Instruction(template, prompt.Params{
+			Name: cfg.Name, Tenant: cfg.Tenant, MinWake: cfg.MinWake, MaxWake: cfg.MaxWake,
+			Connectors: promptConnectors(cfg),
+		})}
 	}
-	system := []string{prompt.Instruction(template, prompt.Params{
-		Name: cfg.Name, Tenant: cfg.Tenant, MinWake: cfg.MinWake, MaxWake: cfg.MaxWake,
-		Connectors: promptConnectors(cfg),
-	})}
 
 	// newAgent builds a long-lane agent: its own tool state (the gates and the
 	// connections are per turn), the same model client and the usual caps.
@@ -611,17 +616,7 @@ func newLink(cfg config.Config, log *slog.Logger) (coreLink, error) {
 // the core's requests come to, and a laptop that needs attention or is well
 // again becomes an event at the event intake. It returns the gate and the handler that
 // takes the reports before next.
-func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledger.Ledger, next http.Handler, log *slog.Logger) (*fleet.Gate, http.Handler, error) {
-	mayTask := func() error {
-		b, known := l.Budget()
-		switch {
-		case known && b.Blocked:
-			return errors.New("the core holds this spot until 00:00 UTC")
-		case cfg.DailyTokenCeil > 0 && (led.CeilingReached(cfg.DailyTokenCeil) || (known && b.Own >= cfg.DailyTokenCeil)):
-			return errors.New("this spot is past its own token ceiling for the day")
-		}
-		return nil
-	}
+func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http.Handler, log *slog.Logger) (*fleet.Gate, http.Handler, error) {
 	roots, err := fleet.ParseRoots(cfg.FleetClientCA)
 	if err != nil {
 		return nil, nil, err
@@ -644,10 +639,7 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledg
 	const helloEvery = time.Minute
 	var lastHello time.Time // touched by the gate's one state teller only
 	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
-		DecisionTokensPerDay: cfg.FleetDecisionsDailyTokens, TasksPerDay: cfg.FleetTasksPerDay,
-		// A task actor spends on this spot's account: none is started once the
-		// spot is past its own ceiling for the day or the core holds it.
-		MayTask: mayTask,
+		DecisionTokensPerDay: cfg.FleetDecisionsDailyTokens,
 		// The core counts the decision model's calls against the workspace's
 		// allowance, and says when it is used up.
 		Usage: func(u fleet.Usage) (bool, error) {
@@ -655,14 +647,6 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, led *ledg
 			defer cancel()
 			return l.ReportDecisions(c, triggers.Turn{Model: u.Model, Calls: u.Calls, Input: u.Input, Output: u.Output})
 		},
-		// A piece of work runs on a task actor of its own when the core makes them.
-		Task: taskOrNone(cfg.FleetTasksPerDay, func(c context.Context, title, goal string) error {
-			if !l.TasksOffered() {
-				return errors.New("the core makes no task actors")
-			}
-			_, err := l.StartTask(c, title, goal)
-			return err
-		}),
 		ForgetAfter: cfg.FleetForgetAfter,
 		State: func(a fleet.Attention) {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -789,15 +773,6 @@ func serve(addr string, h http.Handler, log *slog.Logger) (func(), error) {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}, nil
-}
-
-// taskOrNone is task, or nil when perDay is 0 or less: --fleet-tasks-per-day=0
-// starts no task actor at all, where the gate would take 0 for its default.
-func taskOrNone(perDay int, task func(context.Context, string, string) error) func(context.Context, string, string) error {
-	if perDay <= 0 {
-		return nil
-	}
-	return task
 }
 
 // opLaptops is the control that pages the laptops a fleet spot knows.

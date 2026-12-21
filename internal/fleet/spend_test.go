@@ -35,13 +35,11 @@ func (c *costs) Used() Usage { return Usage{Model: "m", Calls: c.calls, Input: c
 func drain(g *Gate) {
 	for len(g.judge) > 0 {
 		j := <-g.judge
-		var v *Verdict
 		if j.warn != nil {
-			v = g.foresee(context.Background(), j)
+			g.foresee(context.Background(), j)
 		} else {
-			v = g.decide(context.Background(), j)
+			g.decide(context.Background(), j)
 		}
-		g.lookInto(j, v)
 	}
 }
 
@@ -127,66 +125,31 @@ func TestGate_ALaptopThatComesAndGoesIsJudgedOnce(t *testing.T) {
 	}
 }
 
-// Task actors are started up to the day's number, none while the spot may not
-// spend, and what was looked into, warned of and spent outlives the process.
-func TestGate_TaskActorsAreCappedAndRememberedAcrossRuns(t *testing.T) {
+// What was warned of and spent outlives the process.
+func TestGate_SpendAndWarningsAreRememberedAcrossRuns(t *testing.T) {
 	clock := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	file := filepath.Join(t.TempDir(), "laptops.json")
-	var tasks []string
-	may := error(nil)
 	newGate := func() *Gate {
-		return NewGate(GateOptions{Decide: &costs{each: 100}, File: file, TasksPerDay: 2, Now: func() time.Time { return clock },
-			MayTask: func() error { return may },
-			Task:    func(_ context.Context, title, _ string) error { tasks = append(tasks, title); return nil }})
+		return NewGate(GateOptions{Decide: &costs{each: 100}, File: file, Now: func() time.Time { return clock }})
 	}
 	g := newGate()
-	warn := func(g *Gate, host, reason string) {
-		g.Warn(host, Warning{Part: "p", Kind: "Volume", Reason: reason, Message: "it fills"})
+	for _, h := range []string{"a", "b", "c", "d"} {
+		g.Warn(h, Warning{Part: "p", Kind: "Volume", Reason: "One", Message: "it fills"})
 		drain(g)
-		clock = clock.Add(DefaultLookAfter)
-		g.startLooks(context.Background())
-	}
-	may = errors.New("past the ceiling")
-	warn(g, "a", "One")
-	if len(tasks) != 0 {
-		t.Fatalf("a spot that may not spend started %v", tasks)
-	}
-	may = nil
-	clock = clock.Add(taskRetry + time.Minute)
-	warn(g, "b", "One")
-	warn(g, "c", "Two")
-	warn(g, "d", "Three")
-	if len(tasks) != 2 || g.Tasks.Load() != 2 {
-		t.Fatalf("tasks=%v, want two: the day's number", tasks)
 	}
 	g.save()
 
-	// A new process: nothing is looked into again, the day's counts stand, and
-	// a laptop that warned and now fails was foreseen.
+	// A new process: the day's tokens stand, and a laptop that warned and now
+	// fails was foreseen.
 	g = newGate()
 	if g.DecisionTokens() != 400 {
 		t.Fatalf("the day's tokens after a restart: %d", g.DecisionTokens())
 	}
-	warn(g, "e", "One")
-	if len(tasks) != 2 {
-		t.Fatalf("a kind looked into before the restart was looked into again: %v", tasks)
-	}
 	g.Observe(laptop("b", true))
 	g.Observe(laptop("b", false))
 	drain(g)
-	clock = clock.Add(DefaultLookAfter)
-	g.startLooks(context.Background())
-	if len(tasks) != 2 {
-		t.Fatalf("the day's number did not outlive the restart: %v", tasks)
-	}
 	if g.Foreseen.Load() != 1 || g.Unforeseen.Load() != 0 {
 		t.Fatalf("foreseen=%d unforeseen=%d", g.Foreseen.Load(), g.Unforeseen.Load())
-	}
-	// The next day the number is open again.
-	clock = clock.Add(24 * time.Hour)
-	warn(g, "f", "Three")
-	if len(tasks) != 3 {
-		t.Fatalf("tasks=%v", tasks)
 	}
 }
 

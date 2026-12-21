@@ -85,7 +85,7 @@ func (g *Gate) Warn(host string, w Warning) {
 	g.mu.Unlock()
 	g.Forecasts.Add(1)
 	j := judged{cur: Report{Host: host, At: now}, warn: &w}
-	if _, ok := g.opts.Decide.(Foreseer); ok || g.opts.Task != nil {
+	if _, ok := g.opts.Decide.(Foreseer); ok {
 		select {
 		case g.judge <- j:
 			return

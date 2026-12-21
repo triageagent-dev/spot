@@ -619,3 +619,23 @@ func TestNoModelProvider(t *testing.T) {
 		}
 	}
 }
+
+// A fleet spot runs no model but the decision model: it starts no task
+// actors, and a deployment that asks for some is refused rather than ignored.
+func TestFleetStartsNoTaskActors(t *testing.T) {
+	fleet := with(substrateArgs, "--llm-provider", "none", "--fleet", "--fleet-client-ca", "Y2E=",
+		"--fleet-events-url", "https://events.invalid/events/laptops/")
+	c, err := Parse(fleet, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.FleetTasksPerDay != 0 || c.MaxTasks != 0 || c.FastLane {
+		t.Fatalf("tasks=%d maxTasks=%d fastLane=%v", c.FleetTasksPerDay, c.MaxTasks, c.FastLane)
+	}
+	if _, err := Parse(with(fleet, "--fleet-tasks-per-day", "0"), io.Discard); err != nil {
+		t.Fatalf("0, as deployments pass it, is refused: %v", err)
+	}
+	if _, err := Parse(with(fleet, "--fleet-tasks-per-day", "24"), io.Discard); err == nil {
+		t.Fatal("task actors for laptops were accepted")
+	}
+}
