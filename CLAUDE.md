@@ -8,7 +8,8 @@ Guidance for agents working in this repo.
 spot (the core's ADR-095, and ADR-098 in `docs/adr`): an always-on teammate for one
 workspace of the Triage core, running as its own Go agent loop over the
 Anthropic Go SDK or the Google GenAI Go SDK, with tools taken from the core's MCP server and connectors.
-Read the ADRs, `README.md` and `docs/spec.html` before changing behaviour.
+Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: "spot"`;
+`update_code_graph` after edits; `remember` for lessons. Read the ADRs before changing behaviour.
 
 ## Rules
 
@@ -40,7 +41,7 @@ Read the ADRs, `README.md` and `docs/spec.html` before changing behaviour.
   `internal/tools`; the spot has no shell, no filesystem tools and no cluster
   RBAC.** Do not add a tool that runs a command, reads or writes a file, or
   fetches a URL.
-- **Three model auth modes: key, federation and vertex.** In federation mode
+- **Model auth modes: key, federation, vertex, injected, gateway.** In federation mode
   never let `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_IDENTITY_TOKEN` or `ANTHROPIC_PROFILE` stay set: they outrank
   federation and silently shadow it. The ids are not secrets but are still
@@ -70,10 +71,3 @@ Read the ADRs, `README.md` and `docs/spec.html` before changing behaviour.
   the model sees the error and decides.
 - The core's MCP server is `github.com/mark3labs/mcp-go`; the spot's clients
   (`internal/corecli`, `internal/mcptools`) use the same library.
-
-## Layout
-
-See the Layout section of `docs/spec.html`. The supervisor's tests drive the loop with a
-scripted `Turner` in `internal/supervisor/supervisor_test.go`; the agent's
-tests use the scripted `llm.Fake`; the tools' tests use an in-process MCP
-server. Extend those rather than mocking around them.
