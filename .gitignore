@@ -7,3 +7,4 @@
 
 # Manifests, values and notes for real installs (cluster, tenant and host names). Never committed.
 /data/
+/cmd/spot-agy/kodata/
