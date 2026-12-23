@@ -373,8 +373,7 @@ func (s *Server) spec(q request) (spec, error) {
 		switch t.Type {
 		case "google_search":
 			sp.Search = true
-		case "url_context":
-			sp.Fetch = true
+		case "url_context": // agy opens no page itself; its search answers with what it read
 		case "function":
 			sp.Functions = append(sp.Functions, t.function)
 		}
