@@ -32,6 +32,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -86,6 +87,7 @@ type Server struct {
 	o      Options
 	env    string // the sandbox's id: the workspace's, not the process's
 	client *http.Client
+	runner runner
 	after  sync.WaitGroup // what still runs for requests that ended
 
 	mu     sync.Mutex
@@ -94,6 +96,32 @@ type Server struct {
 	busy   *agy // the process a request is on
 	ahead  *agy // the process that waits for the next request
 	closed bool // no process may be kept any more
+}
+
+// runner is what this program says of itself with every answer, so the caller
+// shows what ran and not what it assumes.
+type runner struct {
+	Version  string `json:"version"`
+	Provider string `json:"provider"`
+}
+
+// agyVersion asks the binary itself; without an answer only its name is known.
+func agyVersion(bin string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	home, err := os.MkdirTemp("", "agy-version-")
+	if err != nil {
+		return "agy"
+	}
+	defer func() { _ = os.RemoveAll(home) }()
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	cmd.Env = []string{"HOME=" + home}
+	out, err := cmd.Output()
+	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	if err != nil || first == "" {
+		return "agy"
+	}
+	return "agy " + clip(first, 40)
 }
 
 // turn is one interaction: from a prompt, or the results of functions, to an
@@ -159,6 +187,7 @@ func New(o Options) (*Server, error) {
 		}
 	}
 	s := &Server{o: o, env: strings.TrimSpace(string(id)), client: &http.Client{Timeout: 5 * time.Minute}, turns: map[string]*turn{}}
+	s.runner = runner{Version: agyVersion(o.Agy), Provider: "gemini"} // the one agy is started with (launch)
 	if raw, err := os.ReadFile(s.specFile()); err == nil {
 		var sp spec
 		if json.Unmarshal(raw, &sp) == nil && slices.Contains(o.Models, sp.Model) {
@@ -552,7 +581,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, t *turn) {
 		return
 	}
 	t.mu.Lock()
-	out := map[string]any{"id": t.id, "status": t.status, "environment_id": s.env, "usage": t.use, "steps": append([]step{}, t.steps...)}
+	out := map[string]any{"id": t.id, "status": t.status, "environment_id": s.env, "runner": s.runner, "usage": t.use, "steps": append([]step{}, t.steps...)}
 	if t.why != "" {
 		out["error"] = map[string]string{"message": t.why}
 	}
