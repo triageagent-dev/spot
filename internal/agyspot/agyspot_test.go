@@ -26,6 +26,10 @@ func TestMain(m *testing.M) {
 		fakeAgy()
 		return
 	}
+	if slices.Contains(os.Args, "--version") {
+		fmt.Println("9.9.9")
+		return
+	}
 	os.Exit(m.Run())
 }
 
@@ -125,6 +129,7 @@ type reply struct {
 	Status string `json:"status"`
 	Env    string `json:"environment_id"`
 	Usage  usage  `json:"usage"`
+	Runner runner `json:"runner"`
 	Steps  []step `json:"steps"`
 	Error  struct{ Message string }
 }
@@ -286,6 +291,9 @@ func TestTheModelIsReachedThroughTheGatewayWithinTheBudget(t *testing.T) {
 	}
 	_, url := start(t, t.TempDir(), gw)
 	_, a := post(t, url, ask("model"))
+	if want := (runner{Version: "agy 9.9.9", Provider: "gemini"}); a.Runner != want {
+		t.Errorf("runner = %+v, want %+v", a.Runner, want)
+	}
 	if a.Status != statusDone || a.text() != "200,200,200 other 404" {
 		t.Fatalf("%+v", a)
 	}
