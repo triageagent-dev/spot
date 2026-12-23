@@ -40,7 +40,6 @@ type spec struct {
 	Model     string     `json:"model"`
 	System    string     `json:"system"`
 	Search    bool       `json:"search"`
-	Fetch     bool       `json:"fetch"`
 	Functions []function `json:"functions"`
 }
 
@@ -57,9 +56,6 @@ func (s spec) agent() string {
 	tools := []string{"run_command", "command_status", "view_file", "write_to_file", "replace_file_content", "list_dir", "grep_search"}
 	if s.Search {
 		tools = append(tools, "search_web")
-	}
-	if s.Fetch {
-		tools = append(tools, "read_url_content")
 	}
 	var b strings.Builder
 	b.WriteString("---\nname: spot\ndescription: The person's own assistant.\ntools:\n")
@@ -114,6 +110,13 @@ type call struct {
 	result chan string
 }
 
+// agySettings are the rules agy runs under. What works in the sandbox is allowed;
+// what is not named (a page it opens itself, a browser, a tool a later version
+// brings) would have to be asked for, and with nobody at a screen agy refuses it.
+// They are the second wall: where a command may connect to is the sandbox's own
+// network rules, which hold whatever runs in it.
+const agySettings = `{"modelProvider":"gemini","permissions":{"allow":["command(*)","read_file(*)","write_file(*)","mcp(` + mcpServer + `/*)"],"deny":["read_url(*)","execute_url(*)"]}}`
+
 // launch starts an agy that waits for a prompt.
 func (s *Server) launch(sp spec) (*agy, error) {
 	home, err := os.MkdirTemp("", "agy-")
@@ -135,7 +138,7 @@ func (s *Server) launch(sp spec) (*agy, error) {
 
 	shell := filepath.Join(s.o.Dir, ".home")
 	files := map[string]string{
-		".gemini/antigravity-cli/settings.json": `{"modelProvider":"gemini"}`,
+		".gemini/antigravity-cli/settings.json": agySettings,
 		".gemini/config/agents/spot.md":         sp.agent(),
 		// agy's own home holds the conversation and goes with it. The home of a
 		// command is in the workspace, so what it installs stays.
@@ -160,7 +163,7 @@ func (s *Server) launch(sp spec) (*agy, error) {
 		p.close()
 		return nil, err
 	}
-	args := []string{"--no-server", "--dangerously-skip-permissions", "--agent", "spot", "--model", sp.Model, "--input-format", "stream-json", "--output-format", "stream-json"}
+	args := []string{"--no-server", "--agent", "spot", "--model", sp.Model, "--input-format", "stream-json", "--output-format", "stream-json"}
 	if s.o.Effort != "" {
 		args = append(args, "--effort", s.o.Effort)
 	}

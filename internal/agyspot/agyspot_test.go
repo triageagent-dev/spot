@@ -62,6 +62,14 @@ func fakeAgy() {
 		return r.Result.Content[0].Text
 	}
 	say(map[string]any{"event": "init"})
+	// It must run under its rules, and never with all of them off.
+	set, _ := os.ReadFile(filepath.Join(home, ".gemini/antigravity-cli/settings.json"))
+	var rules struct {
+		Permissions struct{ Allow, Deny []string }
+	}
+	if json.Unmarshal(set, &rules) != nil || !slices.Contains(rules.Permissions.Allow, "mcp(core/*)") || !slices.Contains(rules.Permissions.Deny, "read_url(*)") || slices.Contains(os.Args, "--dangerously-skip-permissions") {
+		os.Exit(9)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 1<<20)
 	for in.Scan() {
@@ -191,7 +199,7 @@ func TestEachRequestHasItsOwnAgyStartedAhead(t *testing.T) {
 		t.Fatalf("%d %+v", code, a)
 	}
 	f := strings.SplitN(a.text(), "|", 5)
-	for _, want := range []string{"Be kind.", "  - run_command\n", "  - search_web\n", "  - read_url_content\n", "excludeDefaultComponents: true"} {
+	for _, want := range []string{"Be kind.", "  - run_command\n", "  - search_web\n", "excludeDefaultComponents: true"} {
 		if !strings.Contains(f[2], want) {
 			t.Errorf("the agent file lacks %q:\n%s", want, f[2])
 		}
