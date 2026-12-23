@@ -41,6 +41,10 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
   `internal/tools`; the spot has no shell, no filesystem tools and no cluster
   RBAC.** Do not add a tool that runs a command, reads or writes a file, or
   fetches a URL.
+  The one program with a shell is another one and another image, `cmd/spot-agy`
+  (`internal/agyspot`, the core's ADR-132): a personal spot's sandbox, for one
+  person, that runs Google's Antigravity CLI and reaches no workspace, no cluster
+  and no core. Keep the two apart: `tria-spot` never imports `internal/agyspot`.
 - **Model auth modes: key, federation, vertex, injected, gateway.** In federation mode
   never let `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_IDENTITY_TOKEN` or `ANTHROPIC_PROFILE` stay set: they outrank

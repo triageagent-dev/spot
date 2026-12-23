@@ -49,6 +49,28 @@ push: ## Build and push the image with ko: make push IMAGE=<registry>/<repo>
 	VERSION=$(VERSION) GIT_COMMIT=$(GIT_COMMIT) BUILD_DATE=$(BUILD_DATE) \
 	  KO_DOCKER_REPO=$(IMAGE) ko build --bare --tags=$(VERSION) ./cmd/tria-spot
 
+# The image of spot-agy holds Google's Antigravity CLI, which is no open source and
+# comes with no licence to pass on: push it to a private registry only.
+AGY_VERSION ?= 1.6.3
+AGY_SHA256 ?= 1896de6a1430d1d3d2441dacba76750fa1c525186acb7bdba4fd1a17d727417d
+AGY_TAR := bin/agy-$(AGY_VERSION).tar.gz
+AGY_URL := https://github.com/google-antigravity/antigravity-cli/releases/download/$(AGY_VERSION)/agy_cli_linux_x64.tar.gz
+
+$(AGY_TAR):
+	mkdir -p bin
+	curl -fsSL -o $@ $(AGY_URL)
+
+.PHONY: agy
+agy: $(AGY_TAR) ## Fetch the pinned agy binary for the image of spot-agy
+	echo "$(AGY_SHA256)  $(AGY_TAR)" | shasum -a 256 -c -
+	mkdir -p cmd/spot-agy/kodata
+	tar -xzf $(AGY_TAR) -C cmd/spot-agy/kodata
+
+.PHONY: push-agy
+push-agy: agy ## Build and push the image of spot-agy: make push-agy AGY_IMAGE=<private registry>/<repo>
+	@test -n "$(AGY_IMAGE)" || { echo "AGY_IMAGE=<private registry>/<repo> is needed" >&2; exit 1; }
+	VERSION=$(VERSION) KO_DOCKER_REPO=$(AGY_IMAGE) ko build --bare --platform=linux/amd64 --tags=$(VERSION) ./cmd/spot-agy
+
 # The system prompt is not in the image: the spot reads it from a memory cell of
 # the core when it starts. This prints that cell (kind spot_system_identity, content =
 # prompts/instruction.md); apply it to the namespace of the core:

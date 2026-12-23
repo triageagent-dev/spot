@@ -65,6 +65,18 @@ chart installs the deployment runtime only. The spot serves `/readyz` and
 `/frame` on port 80, talks to the core in requests and reports when it is idle.
 See the specification.
 
+## A personal spot with the Antigravity CLI
+
+`cmd/spot-agy` is another program with an image of its own: a personal spot's
+sandbox on Agent Substrate that runs Google's Antigravity CLI (`agy`), with its
+shell, files, web search and page reading. The core drives it over the part of
+the Gemini Interactions API it speaks to a managed agent (`internal/agyspot`) and
+answers its functions, which `agy` sees as an MCP server. Each request has an
+`agy` of its own, started ahead. It holds no credential, checks no caller (the
+platform's router lets the core alone reach an actor) and sends spans without
+content. `make push-agy AGY_IMAGE=<private registry>/<repo>` publishes its image;
+`agy` comes with no licence to pass on, so never to a public registry.
+
 ## Read more
 
 - [Specification](https://triageagent.dev/spot/spec.html): the loop, tools, credentials, spans, spend, flags.
