@@ -36,6 +36,7 @@ func main() {
 	model := f.String("model", "gemini-3.8-flash", "the model")
 	system := f.String("system", "", "a file with the system prompt")
 	qjs := f.String("qjs-image", "", "an image with qjs and sqlite3, for the checks")
+	most := f.Duration("limit", 2*time.Minute, "how long one task may take")
 	only := f.String("only", "", "run the tasks whose name matches this")
 	if len(os.Args) < 2 {
 		log.Fatal("codetest proxy | run")
@@ -45,7 +46,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	pick := regexp.MustCompile(*only)
+	limit = *most
+	pick := regexp.MustCompile("^(" + *only + ")$")
+	if *only == "" {
+		pick = regexp.MustCompile("")
+	}
 	passed, all := 0, 0
 	var secs float64
 	var tokens int64
@@ -65,6 +70,9 @@ func main() {
 	}
 	fmt.Printf("TOTAL|%s|%d/%d|%.1f|%d\n", *name, passed, all, secs, tokens)
 }
+
+// limit is how long one task may take.
+var limit time.Duration
 
 func short(err error) string {
 	if err == nil {
@@ -195,11 +203,11 @@ func ask(addr string, body map[string]any) (a answer, err error) {
 	if err = get(http.Post(addr+"/interactions", "application/json", bytes.NewReader(b))); err != nil {
 		return a, err
 	}
-	for end := time.Now().Add(5 * time.Minute); a.Status == "in_progress"; {
+	for end := time.Now().Add(limit); a.Status == "in_progress"; {
 		id := a.ID
 		if time.Now().After(end) {
 			_, _ = http.Post(addr+"/interactions/"+id+"/cancel", "", nil)
-			return a, fmt.Errorf("no answer after 5 minutes")
+			return a, fmt.Errorf("no answer after %s", limit)
 		}
 		if err = get(http.Get(addr + "/interactions/" + id)); err != nil {
 			return a, err
