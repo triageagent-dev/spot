@@ -41,7 +41,7 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
   fetches a URL.
   The one program with a shell is another one and another image, `agy-spot/cmd/spot-agy`
   (`internal/agyspot`, the core's ADR-132): a personal spot's sandbox, for one
-  person, that runs Google's Antigravity CLI and reaches no workspace, no cluster
+  person, that runs zerostack and reaches no workspace, no cluster
   and no core. Keep the two apart: `loop-spot` never imports `internal/agyspot`.
 - **Model auth modes: key, federation, vertex, injected, gateway.** In federation mode
   never let `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,

@@ -20,31 +20,48 @@ import (
 	"time"
 )
 
-// The test binary stands in for agy when it is started as one.
+// The test binary stands in for zerostack when it is started as one.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == BridgeArg {
 		_ = Bridge(os.Args[2], os.Stdin, os.Stdout)
 		return
 	}
-	if slices.Contains(os.Args, "--agent") {
-		fakeAgy()
+	if slices.Contains(os.Args, "--acp") {
+		fakeEngine()
 		return
 	}
 	if slices.Contains(os.Args, "--version") {
-		fmt.Println("9.9.9")
+		fmt.Println("zerostack 9.9.9")
 		return
 	}
 	os.Exit(m.Run())
 }
 
-func fakeAgy() {
-	home, base := os.Getenv("HOME"), os.Getenv("GOOGLE_GEMINI_BASE_URL")
-	say := func(v any) {
+func fakeEngine() {
+	home := os.Getenv("HOME")
+	conf, _ := os.ReadFile(filepath.Join(home, ".config/zerostack/config.toml"))
+	_, base, _ := strings.Cut(string(conf), `base_url = "`)
+	base, _, _ = strings.Cut(base, `"`)
+	// It must run under its rules, and never with all of them off.
+	if !slices.Contains(os.Args, "--yolo") || !slices.Contains(os.Args, "--tools") || slices.Contains(os.Args, "--dangerously-skip-permissions") {
+		os.Exit(9)
+	}
+	say := func(v map[string]any) {
+		v["jsonrpc"] = "2.0"
 		b, _ := json.Marshal(v)
 		fmt.Println(string(b))
 	}
-	result := func(status, text string) {
-		say(map[string]any{"event": "result", "result": map[string]string{"status": status, "response": text, "error": text}})
+	update := func(u map[string]any) {
+		say(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s", "update": u}})
+	}
+	tool := func(id, title, out string, in any) {
+		update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": title, "rawInput": in})
+		update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "content": []any{map[string]any{"type": "content", "content": map[string]string{"type": "text", "text": out}}}})
+	}
+	var id json.RawMessage
+	result := func(why, text string) {
+		update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}})
+		say(map[string]any{"id": id, "result": map[string]string{"stopReason": why}})
 	}
 	post := func(path, body string) (int, string) {
 		resp, err := http.Post(base+path, "application/json", strings.NewReader(body))
@@ -65,26 +82,29 @@ func fakeAgy() {
 		}
 		return r.Result.Content[0].Text
 	}
-	say(map[string]any{"event": "init"})
-	// It must run under its rules, and never with all of them off.
-	set, _ := os.ReadFile(filepath.Join(home, ".gemini/antigravity-cli/settings.json"))
-	var rules struct {
-		Permissions struct{ Allow, Deny []string }
-	}
-	if json.Unmarshal(set, &rules) != nil || !slices.Contains(rules.Permissions.Allow, "mcp(core/*)") || !slices.Contains(rules.Permissions.Deny, "read_url(*)") || slices.Contains(os.Args, "--dangerously-skip-permissions") {
-		os.Exit(9)
-	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 1<<20)
 	for in.Scan() {
-		var q struct{ Message struct{ Content string } }
+		var q struct {
+			ID     json.RawMessage
+			Method string
+			Params struct{ Prompt []struct{ Text string } }
+		}
 		_ = json.Unmarshal(in.Bytes(), &q)
-		what := strings.Fields(q.Message.Content + " .")[0]
-		switch what {
+		id = q.ID
+		switch q.Method {
+		case "initialize":
+			say(map[string]any{"id": id, "result": map[string]any{}})
+			continue
+		case "session/new":
+			say(map[string]any{"id": id, "result": map[string]string{"sessionId": "s"}})
+			continue
+		}
+		text := q.Params.Prompt[0].Text
+		switch strings.Fields(text + " .")[0] {
 		case "who":
-			agent, _ := os.ReadFile(filepath.Join(home, ".gemini/config/agents/spot.md"))
-			mcp, _ := os.ReadFile(filepath.Join(home, ".gemini/config/mcp_config.json"))
-			result("SUCCESS", fmt.Sprintf("%d|%s|%s|%s|%s", os.Getpid(), home, agent, mcp, strings.Join(os.Environ(), " ")))
+			_, has := post("/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+			result("end_turn", fmt.Sprintf("%d|%s|%s|%s|%s", os.Getpid(), home, conf, has, strings.Join(os.Environ(), " ")))
 		case "call":
 			var wg sync.WaitGroup
 			var a, b string
@@ -92,11 +112,11 @@ func fakeAgy() {
 			go func() { defer wg.Done(); a = call("recall") }()
 			go func() { defer wg.Done(); b = call("remember") }()
 			wg.Wait()
-			result("SUCCESS", a+"+"+b+"+"+call("recall"))
+			result("end_turn", a+"+"+b+"+"+call("recall"))
 		case "tool":
-			say(map[string]any{"event": "step_update", "step_update": map[string]any{"state": "DONE", "tool_name": "run_command", "tool_info": map[string]any{"parameters": map[string]string{"CommandLine": "ls"}, "output": "a.txt"}}})
-			say(map[string]any{"event": "step_update", "step_update": map[string]any{"state": "DONE", "tool_name": "mcp_core_recall", "tool_info": map[string]any{}}})
-			result("SUCCESS", q.Message.Content)
+			tool("1", "bash", "a.txt", map[string]string{"command": "ls"})
+			tool("2", "mcp__core__recall", "x", map[string]string{})
+			result("end_turn", text)
 		case "model":
 			var codes []string
 			for range 3 {
@@ -104,13 +124,13 @@ func fakeAgy() {
 				codes = append(codes, fmt.Sprint(c))
 			}
 			other, _ := post("/v1beta/other", "{}")
-			result("SUCCESS", strings.Join(codes, ",")+" other "+fmt.Sprint(other))
+			result("end_turn", strings.Join(codes, ",")+" other "+fmt.Sprint(other))
 		case "die":
 			os.Exit(3)
 		case "hang":
 			_ = exec.Command("bash", "-c", "(sleep 1.5; touch late) & touch started; wait").Run()
 		default:
-			result("ERROR", "what?")
+			result("refusal", "[error: what?]")
 		}
 	}
 }
@@ -126,7 +146,7 @@ func start(t *testing.T, dir string, model http.HandlerFunc) (*Server, string) {
 	}
 	gw := httptest.NewServer(model)
 	t.Cleanup(gw.Close)
-	s, err := New(Options{Agy: self, Dir: dir, CAFile: "/ca.pem", Models: []string{"m-1"}, Gateway: gw.URL, Project: "proj", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	s, err := New(Options{Zerostack: self, Dir: dir, CAFile: "/ca.pem", Models: []string{"m-1"}, Gateway: gw.URL, Project: "proj", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +196,8 @@ func ask(prompt string) map[string]any {
 	return map[string]any{"input": prompt, "system_instruction": "Be kind.", "tools": tools, "environment": "remote"}
 }
 
-// waits until an agy waits for the next request.
-func ahead(t *testing.T, s *Server) *agy {
+// waits until an engine waits for the next request.
+func ahead(t *testing.T, s *Server) *engine {
 	t.Helper()
 	for range 500 {
 		s.mu.Lock()
@@ -188,13 +208,13 @@ func ahead(t *testing.T, s *Server) *agy {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("no agy waits")
+	t.Fatal("no engine waits")
 	return nil
 }
 
-// Every request has an agy of its own, which was started ahead when the request
+// Every request has an engine of its own, which was started ahead when the request
 // is of the kind before it; what the last one held is gone.
-func TestEachRequestHasItsOwnAgyStartedAhead(t *testing.T) {
+func TestEachRequestHasItsOwnEngineStartedAhead(t *testing.T) {
 	t.Setenv("SPOT_SECRET", "s3cret")
 	dir := t.TempDir()
 	s, url := start(t, dir, nil)
@@ -203,13 +223,15 @@ func TestEachRequestHasItsOwnAgyStartedAhead(t *testing.T) {
 		t.Fatalf("%d %+v", code, a)
 	}
 	f := strings.SplitN(a.text(), "|", 5)
-	for _, want := range []string{"Be kind.", "  - run_command\n", "  - search_web\n", "excludeDefaultComponents: true"} {
+	for _, want := range []string{`model = "m-1"`, "no_context_files = true", "enable-exa-mcp = false", "tool_timeout_secs = 600"} {
 		if !strings.Contains(f[2], want) {
-			t.Errorf("the agent file lacks %q:\n%s", want, f[2])
+			t.Errorf("the configuration lacks %q:\n%s", want, f[2])
 		}
 	}
-	if !strings.Contains(f[3], `"recall":{"eager":true}`) {
-		t.Errorf("mcp = %s", f[3])
+	for _, want := range []string{`"recall"`, `"remember"`, `"search_web"`, `"view_file"`} {
+		if !strings.Contains(f[3], want) {
+			t.Errorf("no function %s: %s", want, f[3])
+		}
 	}
 	if strings.Contains(f[4], "s3cret") || !strings.Contains(f[4], "SSL_CERT_FILE=/ca.pem") {
 		t.Errorf("env = %s", f[4])
@@ -222,7 +244,7 @@ func TestEachRequestHasItsOwnAgyStartedAhead(t *testing.T) {
 	if g := strings.SplitN(b.text(), "|", 5); g[0] != fmt.Sprint(next.cmd.Process.Pid) || g[0] == f[0] {
 		t.Errorf("process %s answered, want the one that waited (%d), not the first (%s)", g[0], next.cmd.Process.Pid, f[0])
 	}
-	// Without the web the model has none, and that is another kind of agy.
+	// Without the web the model has none, and that is another kind of engine.
 	waited := ahead(t, s)
 	q := ask("who")
 	q["tools"] = []map[string]any{{"type": "code_execution"}}
@@ -231,11 +253,11 @@ func TestEachRequestHasItsOwnAgyStartedAhead(t *testing.T) {
 		t.Errorf("a request without the web: %s", c.text())
 	}
 	if waited.alive() {
-		t.Error("the agy of the other kind was left running")
+		t.Error("the engine of the other kind was left running")
 	}
 }
 
-// After a cold start an agy like the last one waits at once, in the same sandbox.
+// After a cold start an engine like the last one waits at once, in the same sandbox.
 func TestAColdStartWaitsWithTheLastKind(t *testing.T) {
 	dir := t.TempDir()
 	one, url := start(t, dir, nil)
@@ -251,7 +273,7 @@ func TestAColdStartWaitsWithTheLastKind(t *testing.T) {
 	}
 }
 
-// A function agy asks for ends the turn; the caller's results go back to the agy
+// A function the engine asks for ends the turn; the caller's results go back to the engine
 // that waits, and a later call ends the next turn.
 func TestFunctionsAreTheCallers(t *testing.T) {
 	_, url := start(t, t.TempDir(), nil)
@@ -303,7 +325,7 @@ func TestTheModelIsReachedThroughTheGatewayWithinTheBudget(t *testing.T) {
 	}
 	_, url := start(t, t.TempDir(), gw)
 	_, a := post(t, url, ask("model"))
-	if want := (runner{Version: "agy 9.9.9", Provider: "gemini"}); a.Runner != want {
+	if want := (runner{Version: "zerostack 9.9.9", Provider: "gemini"}); a.Runner != want {
 		t.Errorf("runner = %+v, want %+v", a.Runner, want)
 	}
 	if a.Status != statusDone || a.text() != "200,200,200 other 404" {
@@ -323,7 +345,7 @@ func TestTheModelIsReachedThroughTheGatewayWithinTheBudget(t *testing.T) {
 	}
 }
 
-// What agy did itself is told; the caller's functions are not told twice.
+// What the engine did itself is told; the caller's functions are not told twice.
 func TestStepsAndAttachments(t *testing.T) {
 	dir := t.TempDir()
 	_, url := start(t, dir, nil)
@@ -346,11 +368,11 @@ func TestStepsAndAttachments(t *testing.T) {
 func TestFailuresAreTold(t *testing.T) {
 	s, url := start(t, t.TempDir(), nil)
 	if _, a := post(t, url, ask("die")); a.Status != statusFailed || a.Error.Message == "" {
-		t.Errorf("an agy that ends: %+v", a)
+		t.Errorf("an engine that ends: %+v", a)
 	}
 	ahead(t, s)
 	if _, a := post(t, url, ask("nonsense")); a.Status != statusFailed || a.Error.Message != "what?" {
-		t.Errorf("an agy that fails: %+v", a)
+		t.Errorf("an engine that fails: %+v", a)
 	}
 	for what, c := range map[string]struct {
 		code int
@@ -368,8 +390,8 @@ func TestFailuresAreTold(t *testing.T) {
 	}
 }
 
-// A stop right after an answer also ends the agy that is being started ahead.
-func TestAStopLeavesNoAgy(t *testing.T) {
+// A stop right after an answer also ends the engine that is being started ahead.
+func TestAStopLeavesNoEngine(t *testing.T) {
 	for range 10 {
 		s, url := start(t, t.TempDir(), nil)
 		if _, a := post(t, url, ask("tool")); a.Status != statusDone {
@@ -381,13 +403,13 @@ func TestAStopLeavesNoAgy(t *testing.T) {
 		left := s.ahead
 		s.mu.Unlock()
 		if left != nil {
-			t.Fatal("an agy still waits after the stop")
+			t.Fatal("an engine still waits after the stop")
 		}
 	}
 }
 
-// A cancel ends agy with all it started, and the next request has a new one.
-func TestACancelEndsAgyAndItsCommands(t *testing.T) {
+// A cancel ends the engine with all it started, and the next request has a new one.
+func TestACancelEndsTheEngineAndItsCommands(t *testing.T) {
 	dir := t.TempDir()
 	s, url := start(t, dir, nil)
 	done := make(chan reply, 1)

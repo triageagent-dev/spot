@@ -107,7 +107,7 @@ func TestZerostack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.png"), []byte("png"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Options{Agy: bin, Zerostack: bin, Dir: dir, Models: []string{"m-1"}, Gateway: gw.URL, Project: "proj", Effort: "low", Log: slog.New(slog.NewTextHandler(os.Stderr, nil))})
+	s, err := New(Options{Zerostack: bin, Dir: dir, Models: []string{"m-1"}, Gateway: gw.URL, Project: "proj", Effort: "low", Log: slog.New(slog.NewTextHandler(os.Stderr, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

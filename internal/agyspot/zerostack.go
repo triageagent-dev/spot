@@ -20,8 +20,8 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-// zerostack (github.com/gi-dellav/zerostack, GPL-3.0) is a second engine, a program
-// of its own like agy. It is driven over the Agent Client Protocol: JSON-RPC, a
+// zerostack (github.com/gi-dellav/zerostack, GPL-3.0) is the engine, a program of
+// its own. It is driven over the Agent Client Protocol: JSON-RPC, a
 // message a line, on its standard input and output. Three things it lacks for a
 // spot are done here: the system prompt is put in place of its own on the way to
 // the model, and searching the web and looking at a picture are functions.
@@ -35,7 +35,7 @@ const (
 )
 
 // zeroConfig is its configuration. Strings of JSON are strings of TOML too.
-func (p *agy) zeroConfig(base, self string) string {
+func (p *engine) zeroConfig(base, self string) string {
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	var b strings.Builder
 	fmt.Fprintf(&b, "provider = \"gateway\"\nmodel = %s\n", q(p.spec.Model))
@@ -50,7 +50,7 @@ func (p *agy) zeroConfig(base, self string) string {
 
 // zeroArgs name the tools one by one, so no other is offered; the functions of
 // the MCP server come on top. Nobody is there to be asked, and --yolo asks for
-// little: every command runs, as under agy's rules, but sudo and what destroys
+// little: every command runs, but sudo and what destroys
 // the system are refused. --accept-all would refuse a plain $(...) too. Where a
 // command may connect to is the sandbox's own network rules.
 func zeroArgs() []string {
@@ -79,7 +79,7 @@ const (
 	zeroPrompt = `3`
 )
 
-func (p *agy) tell(id, method string, params any) error {
+func (p *engine) tell(id, method string, params any) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -95,7 +95,7 @@ func (p *agy) tell(id, method string, params any) error {
 }
 
 // zeroSay asks once the session is open.
-func (p *agy) zeroSay(text string) error {
+func (p *engine) zeroSay(text string) error {
 	go func() {
 		select {
 		case <-p.ready:
@@ -116,7 +116,7 @@ func (p *agy) zeroSay(text string) error {
 }
 
 // zeroFollow reads its messages until it ends.
-func (p *agy) zeroFollow(out io.Reader) {
+func (p *engine) zeroFollow(out io.Reader) {
 	_ = p.tell(zeroHello, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
 	r := bufio.NewReaderSize(out, 1<<20)
 	calls := map[string]zeroCall{}
@@ -159,7 +159,7 @@ type zeroCall struct {
 	input json.RawMessage
 }
 
-func (p *agy) zeroUpdate(raw json.RawMessage, calls map[string]zeroCall, said *strings.Builder) {
+func (p *engine) zeroUpdate(raw json.RawMessage, calls map[string]zeroCall, said *strings.Builder) {
 	var u struct {
 		Update struct {
 			Kind    string          `json:"sessionUpdate"`
@@ -197,8 +197,8 @@ func (p *agy) zeroUpdate(raw json.RawMessage, calls map[string]zeroCall, said *s
 	}
 }
 
-// zeroDid books a tool that ran, in the words agy's are booked in.
-func (p *agy) zeroDid(c zeroCall, text string) {
+// zeroDid books a tool that ran, in the words the caller knows.
+func (p *engine) zeroDid(c zeroCall, text string) {
 	t := p.current()
 	name := strings.TrimPrefix(c.title, "mcp__"+mcpServer+"__")
 	if t == nil || (name != c.title && name != searchTool && name != viewTool) {
@@ -216,7 +216,7 @@ func (p *agy) zeroDid(c zeroCall, text string) {
 	t.add(step{Type: "code_execution_call", Arguments: args}, step{Type: "code_execution_result", Result: clip(text, maxStepText), IsError: bad})
 }
 
-func (p *agy) zeroEnd(raw json.RawMessage, text string) {
+func (p *engine) zeroEnd(raw json.RawMessage, text string) {
 	var r struct {
 		Why string `json:"stopReason"`
 	}
@@ -238,7 +238,7 @@ func (p *agy) zeroEnd(raw json.RawMessage, text string) {
 }
 
 // refuseAsk answers a question for a person: what is not allowed already is not.
-func (p *agy) refuseAsk(m rpc) {
+func (p *engine) refuseAsk(m rpc) {
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}})
 	p.write.Lock()
 	defer p.write.Unlock()
@@ -247,7 +247,7 @@ func (p *agy) refuseAsk(m rpc) {
 
 // instruct puts the spot's system prompt in the place of zerostack's own, which
 // is a coder's and wants answers of a line or two.
-func (p *agy) instruct(body io.Reader) (io.Reader, int64, error) {
+func (p *engine) instruct(body io.Reader) (io.Reader, int64, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, maxRequest))
 	if err != nil {
 		return nil, 0, err
@@ -289,7 +289,7 @@ func searchAsk(day time.Time) string {
 }
 
 // zeroTools are the functions zerostack gets beside the caller's.
-func (p *agy) zeroTools(m *server.MCPServer) {
+func (p *engine) zeroTools(m *server.MCPServer) {
 	text := func(s string, err error) (*mcp.CallToolResult, error) {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -325,7 +325,7 @@ func (p *agy) zeroTools(m *server.MCPServer) {
 
 // askModel is one question to the model outside the conversation. It goes the way
 // of every model request, so it is counted and held to the budget.
-func (p *agy) askModel(ctx context.Context, body map[string]any) (string, error) {
+func (p *engine) askModel(ctx context.Context, body map[string]any) (string, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return "", err

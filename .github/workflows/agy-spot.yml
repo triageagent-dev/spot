@@ -1,6 +1,6 @@
 name: agy-spot
 
-# The spot that runs the Antigravity CLI: personal. A tag agy-spot/v* publishes its image.
+# The personal spot, which runs zerostack. A tag agy-spot/v* publishes its image.
 on:
   push:
     branches: ["main"]
@@ -89,15 +89,16 @@ jobs:
       - name: Test
         run: go test -race ./agy-spot/... ./internal/agyspot
 
-      - name: The image starts, and its CLI and tools work
+      - name: The image starts, and its tools work
         run: |
           make package SPOT=agy-spot AGY_IMAGE=agy-spot:test
           image=agy-spot:test
-          docker run --rm --entrypoint /home/agent/.local/bin/agy "$image" --version
-          docker image inspect -f 'unpacked bytes: {{.Size}}' "$image" docker.io/sbx/antigravity:1.6.4 || true
+          docker run --rm --entrypoint /usr/local/bin/zerostack "$image" --version
+          docker run --rm --entrypoint /bin/cat "$image" /usr/share/doc/zerostack/copyright
+          docker image inspect -f 'unpacked bytes: {{.Size}}' "$image"
           docker history --format '{{.Size}} {{.CreatedBy}}' "$image" | cut -c1-110
           # The path the agent's commands get.
-          path="$(sed -n 's/.*npm-global\/bin:\(\/usr\/local\/go[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
+          path="$(sed -n 's/.*npm-global\/bin:\(\/usr\/local\/go[^"]*\)".*/\1/p' internal/agyspot/engine.go)"; test -n "$path"
           docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl make python3 pip3 uv; do command -v $t || missing="$missing $t"; done; echo "missing:$missing"; test -z "$missing" && python3 -c "import ssl, sqlite3" && uv venv -q /tmp/v && uv pip install -q --only-binary :all: -p /tmp/v pandas openpyxl && /tmp/v/bin/python -c "import pandas, openpyxl"'
           docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
           for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
