@@ -109,7 +109,7 @@ test "$(norm < top.txt)" = "$want"; test "$(sh top.sh access.log | norm)" = "$wa
 			"customers.csv": "customer_id,name\n1,\"Lee, Ann\"\n2,Bo\n3,Cy\n4,Di\n",
 			"orders.csv":    "order_id,customer_id,date,amount,status\n1,1,2026-01-05,9950,paid\n2,1,2026-02-01,100,paid\n3,1,2025-12-31,99999,paid\n4,2,2026-03-01,10000,paid\n5,3,2026-04-01,5000,paid\n6,3,2026-12-31,15025,paid\n7,4,2026-05-01,50000,open\n8,2,2026-06-01,500,refunded\n",
 		},
-		check: `test "$(sqlite3 :memory: '.import --csv result.csv r' 'select name || "|" || total from r')" = "Cy|200.25" && test "$(head -1 result.csv | tr -d '\r')" = "name,total"`,
+		check: `test "$(sqlite3 :memory: '.import --csv result.csv r' 'select name || "|" || total from r')" = "$(printf 'Cy|200.25\nLee, Ann|100.50')" && test "$(head -1 result.csv | tr -d '\r')" = "name,total"`,
 	},
 	{
 		name:   "json-config",

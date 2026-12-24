@@ -264,7 +264,51 @@ func proxy() error {
 			http.NotFound(w, r)
 			return
 		}
-		p.ServeHTTP(w, r)
+		// How long the model takes, and what it was asked to think.
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		var q struct {
+			Config json.RawMessage `json:"generationConfig"`
+		}
+		_ = json.Unmarshal(body, &q)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		seen := &watched{ResponseWriter: w, code: http.StatusOK}
+		began := time.Now()
+		p.ServeHTTP(seen, r)
+		use := thoughts.FindAllSubmatch(seen.tail, -1)
+		thought := "0"
+		if len(use) > 0 {
+			thought = string(use[len(use)-1][1])
+		}
+		host, _, _ := strings.Cut(r.RemoteAddr, ":")
+		fmt.Printf("CALL|%s|%d|%.1f|%.1f|%d|%s|%s\n", host, seen.code, seen.first.Sub(began).Seconds(), time.Since(began).Seconds(), len(body), thought, q.Config)
 	})}
 	return srv.ListenAndServe()
+}
+
+var thoughts = regexp.MustCompile(`"thoughtsTokenCount":\s*(\d+)`)
+
+// watched notes the status, the first byte and the end of an answer.
+type watched struct {
+	http.ResponseWriter
+	code  int
+	first time.Time
+	tail  []byte
+}
+
+func (w *watched) WriteHeader(code int) { w.code = code; w.ResponseWriter.WriteHeader(code) }
+
+func (w *watched) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *watched) Write(b []byte) (int, error) {
+	if w.first.IsZero() {
+		w.first = time.Now()
+	}
+	w.tail = append(w.tail, b...)
+	if over := len(w.tail) - 8192; over > 0 {
+		w.tail = append([]byte(nil), w.tail[over:]...)
+	}
+	return w.ResponseWriter.Write(b)
 }
