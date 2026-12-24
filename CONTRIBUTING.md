@@ -1,8 +1,8 @@
 # Contributing to the Tria spot
 
 Thanks for your interest. The spot is an always-on agent for one workspace of the
-[Triage core](https://triageagent.dev). Read the [README](README.md), [docs/spec.html](docs/spec.html) and
-[docs/adr](docs/adr) before changing behavior.
+[Triage core](https://triageagent.dev). Read the [README](README.md), [loop-spot/docs/spec.html](loop-spot/docs/spec.html) and
+[loop-spot/docs/adr](loop-spot/docs/adr) before changing behavior.
 
 **Status: work in progress.** Expect breaking changes between releases.
 

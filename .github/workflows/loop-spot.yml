@@ -146,7 +146,7 @@ jobs:
 
       - name: Release notes exist
         run: |
-          test -s "docs/releases/${VERSION//\//-}.md" || { echo "docs/releases/${VERSION//\//-}.md is missing or empty: write the release notes before tagging" >&2; exit 1; }
+          test -s "loop-spot/docs/releases/${VERSION//\//-}.md" || { echo "loop-spot/docs/releases/${VERSION//\//-}.md is missing or empty: write the release notes before tagging" >&2; exit 1; }
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -194,4 +194,4 @@ jobs:
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$VERSION" "dist/loop-spot-${VERSION#loop-spot/v}.tgz" --title "$VERSION" --notes-file "docs/releases/${VERSION//\//-}.md" --verify-tag --latest=false $prerelease
+          gh release create "$VERSION" "dist/loop-spot-${VERSION#loop-spot/v}.tgz" --title "$VERSION" --notes-file "loop-spot/docs/releases/${VERSION//\//-}.md" --verify-tag --latest=false $prerelease
