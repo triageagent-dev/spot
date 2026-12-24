@@ -203,7 +203,7 @@ func environ(home, shell, base, ca string) []string {
 	env := []string{
 		"HOME=" + home, "BASH_ENV=" + home + "/env.sh", "SHELL=/bin/bash", "LANG=C.UTF-8", "TERM=dumb", "PAGER=cat", "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0",
 		"PIP_BREAK_SYSTEM_PACKAGES=1", "PIP_USER=1", "PIP_DISABLE_PIP_VERSION_CHECK=1", "NPM_CONFIG_PREFIX=" + shell + "/.npm-global",
-		"PATH=" + shell + "/.local/bin:" + shell + "/.npm-global/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"PATH=" + shell + "/.local/bin:" + shell + "/.npm-global/bin:/opt/python/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		// agy asks for a key; the credential is put on behind this program.
 		"GOOGLE_GEMINI_BASE_URL=" + base, "GEMINI_API_KEY=" + injected.Token,
 	}

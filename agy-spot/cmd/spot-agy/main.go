@@ -32,7 +32,7 @@ func main() {
 
 func serve(log *slog.Logger) error {
 	listen := flag.String("listen", ":8080", "the address to serve on")
-	agy := flag.String("agy", "/var/run/ko/antigravity", "the agy binary")
+	agy := flag.String("agy", "/home/agent/.local/bin/agy", "the agy binary")
 	dir := flag.String("workspace", "/workspace", "the directory the agent works in, on a durable volume")
 	tenant := flag.String("tenant", "", "the workspace the spot is in, for the log and the traces")
 	name := flag.String("name", "", "the spot, for the log and the traces")

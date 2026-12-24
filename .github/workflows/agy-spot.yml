@@ -1,9 +1,10 @@
 name: agy-spot
 
-# The spot that runs the Antigravity CLI: personal. Nothing is published here: the CLI comes with no licence to pass on, so its image goes to a private registry by hand (make push-agy-spot).
+# The spot that runs the Antigravity CLI: personal. A tag agy-spot/v* publishes its image.
 on:
   push:
     branches: ["main"]
+    tags: ["agy-spot/v*"]
   pull_request:
     branches: ["main"]
 
@@ -45,7 +46,7 @@ jobs:
           agy=false
           while IFS= read -r f; do
             case "$f" in
-              .github/workflows/agy-spot.yml|agy-spot/*|go.mod|go.sum) agy=true ;;
+              .github/workflows/agy-spot.yml|agy-spot/*|.ko.yaml|go.mod|go.sum) agy=true ;;
               internal/agyspot/*|internal/injected/*|internal/llm/*|internal/telemetry/*|internal/tracectx/*) agy=true ;;
             esac
           done < <(git diff --name-only "$from" "$GITHUB_SHA")
@@ -82,6 +83,21 @@ jobs:
       - name: Test
         run: go test -race ./agy-spot/... ./internal/agyspot
 
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+
+      - name: The image starts, and its CLI and tools work
+        run: |
+          export VERSION=test GIT_COMMIT=test BUILD_DATE=test
+          image="$(KO_DOCKER_REPO=ko.local ko build --local --image-user=0 --platform=linux/amd64 ./agy-spot/cmd/spot-agy)"
+          docker run --rm --entrypoint /home/agent/.local/bin/agy "$image" --version
+          # The path the agent's commands get.
+          path="$(sed -n 's/.*bin:\(\/opt[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
+          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'set -e; id -u; for t in git python3 curl gcc; do command -v $t; done'
+          docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
+          for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
+          docker logs spot
+          test "$code" = 200
+
   # The one check a pull request must pass: a skipped job counts as passed.
   agy-spot:
     needs: [changes, go]
@@ -93,4 +109,35 @@ jobs:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           echo "$RESULTS"
-          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
+          jq -en 'env.RESULTS | fromjson | all(. == "success" or . == "skipped")'
+
+  image:
+    needs: agy-spot
+    if: startsWith(github.ref, 'refs/tags/agy-spot/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+
+      - name: Build and push the image
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+          KO_DOCKER_REPO: ghcr.io/triageagent-dev/agy-spot
+        run: |
+          echo "$TOKEN" | ko login ghcr.io --username "$ACTOR" --password-stdin
+          VERSION="${GITHUB_REF_NAME#agy-spot/v}" GIT_COMMIT="$(git rev-parse --short HEAD)" BUILD_DATE="$(date -u '+%Y-%m-%d')"
+          export VERSION GIT_COMMIT BUILD_DATE
+          . .github/retry.sh
+          retry ko build --bare --image-user=0 --platform=linux/amd64,linux/arm64 --tags="$VERSION,latest" \
+            --image-label org.opencontainers.image.source=https://github.com/triageagent-dev/spot \
+            ./agy-spot/cmd/spot-agy

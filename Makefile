@@ -28,7 +28,6 @@ build test package: spot
 	@$(MAKE) --no-print-directory $@-$(SPOT)
 
 release: spot
-	@test "$(SPOT)" != agy-spot || { echo "agy-spot goes to a private registry: make push-agy-spot IMAGE=<registry>/<repo>" >&2; exit 1; }
 	@echo "$(V)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "V=<version> is needed, for example V=3.5.0" >&2; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "commit first" >&2; exit 1; }
 	@git fetch -q origin main && git merge-base --is-ancestor HEAD origin/main || { echo "release a commit that is on main" >&2; exit 1; }
@@ -124,28 +123,14 @@ package-loop-spot:
 	$(KO) ko build --push=false --oci-layout-path=$(OUT)/image ./loop-spot/cmd/loop-spot
 	helm package loop-spot/charts/loop-spot -d $(OUT)
 
-# ---- agy-spot: its image holds the Antigravity CLI, which has no licence to pass on
+# ---- agy-spot: Docker's public image of the Antigravity CLI with spot-agy added (.ko.yaml)
 
-AGY_VERSION := 1.6.3
-AGY_SHA256  := 1896de6a1430d1d3d2441dacba76750fa1c525186acb7bdba4fd1a17d727417d
-AGY_DIR     := agy-spot/cmd/spot-agy/kodata
-
-.PHONY: build-agy-spot test-agy-spot package-agy-spot push-agy-spot agy-cli
+.PHONY: build-agy-spot test-agy-spot package-agy-spot
 build-agy-spot:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(STAMP)" -o $(OUT)/spot-agy ./agy-spot/cmd/spot-agy
 
 test-agy-spot:
 	go vet ./agy-spot/... ./internal/agyspot && go test -race ./agy-spot/... ./internal/agyspot
 
-package-agy-spot: agy-cli
-	$(KO) ko build --push=false --platform=linux/amd64 --oci-layout-path=$(OUT)/image ./agy-spot/cmd/spot-agy
-
-push-agy-spot: agy-cli
-	@test -n "$(IMAGE)" || { echo "IMAGE=<private registry>/<repo> is needed" >&2; exit 1; }
-	$(KO) KO_DOCKER_REPO=$(IMAGE) ko build --bare --platform=linux/amd64 --tags=$(VER) ./agy-spot/cmd/spot-agy
-
-agy-cli:
-	@mkdir -p bin $(AGY_DIR)
-	@test -f bin/agy-$(AGY_VERSION).tar.gz || curl -fsSL -o bin/agy-$(AGY_VERSION).tar.gz https://github.com/google-antigravity/antigravity-cli/releases/download/$(AGY_VERSION)/agy_cli_linux_x64.tar.gz
-	@echo "$(AGY_SHA256)  bin/agy-$(AGY_VERSION).tar.gz" | shasum -a 256 -c -
-	tar -xzf bin/agy-$(AGY_VERSION).tar.gz -C $(AGY_DIR)
+package-agy-spot:
+	$(KO) ko build --push=false --image-user=0 --platform=linux/amd64 --oci-layout-path=$(OUT)/image ./agy-spot/cmd/spot-agy
