@@ -37,6 +37,7 @@ make build   SPOT=k8s-spot            # the program
 make test    SPOT=k8s-spot
 make package SPOT=k8s-spot            # all its packages, publishes nothing
 make release SPOT=k8s-spot V=3.5.0    # pushes the tag, GitHub publishes the packages
+make release-mac V=3.5.0              # lap-spot for Mac, from a Mac, after its release
 ```
 
 `SPOT` is `k8s-spot`, `lap-spot`, `loop-spot` or `agy-spot`. A pull request and a
