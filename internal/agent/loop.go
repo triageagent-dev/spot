@@ -70,6 +70,7 @@ func RunLoop(s Steps, c Caps, rq Request, first string, log *slog.Logger) (res R
 			return res
 		}
 		elideOld(msgs)
+		elideHandedBack(msgs)
 		req := llm.Request{System: rq.System, Messages: msgs, Tools: rq.Tools, MaxTokens: rq.MaxTokens, Effort: rq.Effort}
 		resp, err := s.Complete(req)
 		if err != nil {
