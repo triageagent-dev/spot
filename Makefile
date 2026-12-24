@@ -102,11 +102,13 @@ package-lap-spot:
 	  (cd k8s-spot && CGO_ENABLED=0 GOOS=$$goos GOARCH=$$arch go build -ldflags "$(STAMP)" -o $$d/$$bin ./cmd/triage-agent); \
 	  (cd $$d && COPYFILE_DISABLE=1 tar -cf ../$$os-$$arch.tar .); echo "bin/lap-spot/$$os-$$arch.tar"; done
 
-# Run by the release workflow.
+# Run by the release workflow. "latest" moves once every package of the run is up.
 publish-lap-spot: SHELL := /bin/bash
 publish-lap-spot:
-	@set -e; for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
-	  . .github/retry.sh; retry crane append --oci-empty-base -f bin/lap-spot/$$os-$$arch.tar -t $(LAPPKG):$$os-$(VER)-$$arch; \
+	@set -e; . .github/retry.sh; \
+	for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
+	  retry crane append --oci-empty-base -f bin/lap-spot/$$os-$$arch.tar -t $(LAPPKG):$$os-$(VER)-$$arch; done; \
+	for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
 	  retry crane tag $(LAPPKG):$$os-$(VER)-$$arch $$os-latest-$$arch; done
 
 # ---- loop-spot
