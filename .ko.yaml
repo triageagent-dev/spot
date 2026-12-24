@@ -1,9 +1,6 @@
 # ko build configuration. The image is the Go binary on a distroless static
 # base (CA certificates, no shell). No Docker is involved.
 defaultBaseImage: gcr.io/distroless/static@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
-# The agent of spot-agy works with a shell and tools: git, a C toolchain, Python with uv.
-baseImageOverrides:
-  github.com/triageagent-dev/spot/cmd/spot-agy: ghcr.io/astral-sh/uv:python3.14-bookworm@sha256:8086831b22f375c042af4bfd0463a896512acdcf441cb55aec12d5e7bbdf52e7
 defaultPlatforms:
   - linux/amd64
 builds:
@@ -18,12 +15,3 @@ builds:
   - -X main.version={{.Env.VERSION}}
   - -X main.gitCommit={{.Env.GIT_COMMIT}}
   - -X main.buildDate={{.Env.BUILD_DATE}}
-- id: spot-agy
-  main: ./agy-spot/cmd/spot-agy
-  env:
-  - CGO_ENABLED=0
-  flags:
-  - -trimpath
-  ldflags:
-  - -s -w
-  - -X main.version={{.Env.VERSION}}

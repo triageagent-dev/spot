@@ -23,7 +23,7 @@ lap-spot ── lap-spot/v* ──┬── spot:lin-*          installer    Lin
 loop-spot ─ loop-spot/v* ─┬── loop-spot           image        reflection, reasoning, rsi
                           └── charts/loop-spot    Helm chart   installs the image
 
-agy-spot ── no tag ────────── private image                    personal spot
+agy-spot ── agy-spot/v* ───── agy-spot            image        personal spot
 ```
 
 Packages are in `ghcr.io/triageagent-dev`. Everything under one tag has the same
@@ -50,7 +50,7 @@ merge only test. Only a tag publishes.
 | k8s-spot | [k8s-spot](k8s-spot) | [k8s-spot.yml](.github/workflows/k8s-spot.yml) | 3.5.2 |
 | lap-spot | [lap-spot](lap-spot), program in [k8s-spot](k8s-spot) | [lap-spot.yml](.github/workflows/lap-spot.yml) | 3.5.0 |
 | loop-spot | [loop-spot](loop-spot), [internal](internal) | [loop-spot.yml](.github/workflows/loop-spot.yml) | 0.10.1 |
-| agy-spot | [agy-spot](agy-spot), [internal/agyspot](internal/agyspot) | [agy-spot.yml](.github/workflows/agy-spot.yml) | private |
+| agy-spot | [agy-spot](agy-spot), [internal/agyspot](internal/agyspot) | [agy-spot.yml](.github/workflows/agy-spot.yml) | not yet |
 
 [Where to change what](docs/spec.md#where-to-change-what) lists the folders by feature.
 

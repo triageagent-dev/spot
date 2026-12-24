@@ -1,9 +1,10 @@
 name: agy-spot
 
-# The spot that runs the Antigravity CLI: personal. Nothing is published here: the CLI comes with no licence to pass on, so its image goes to a private registry by hand (make push-agy-spot).
+# The spot that runs the Antigravity CLI: personal. A tag agy-spot/v* publishes its image.
 on:
   push:
     branches: ["main"]
+    tags: ["agy-spot/v*"]
   pull_request:
     branches: ["main"]
 
@@ -82,6 +83,19 @@ jobs:
       - name: Test
         run: go test -race ./agy-spot/... ./internal/agyspot
 
+      - name: The image starts, and its CLI and tools work
+        run: |
+          make package SPOT=agy-spot AGY_IMAGE=agy-spot:test
+          image=agy-spot:test
+          docker run --rm --entrypoint /home/agent/.local/bin/agy "$image" --version
+          # The path the agent's commands get.
+          path="$(sed -n 's/.*npm-global\/bin:\(\/usr\/local\/go[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
+          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl make python3 pip3 uv gcc g++; do command -v $t || missing="$missing $t"; done; echo "missing:$missing"; test -z "$missing"; echo "int main(){return 0;}" > /tmp/a.c && gcc -o /tmp/a /tmp/a.c && /tmp/a; python3 -c "import ssl, sqlite3"'
+          docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
+          for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
+          docker logs spot
+          test "$code" = 200
+
   # The one check a pull request must pass: a skipped job counts as passed.
   agy-spot:
     needs: [changes, go]
@@ -94,3 +108,32 @@ jobs:
         run: |
           echo "$RESULTS"
           jq -en 'env.RESULTS | fromjson | all(. == "success" or . == "skipped")'
+
+  image:
+    needs: agy-spot
+    if: startsWith(github.ref, 'refs/tags/agy-spot/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Build and push the image
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/triageagent-dev/agy-spot
+        run: |
+          VERSION="${GITHUB_REF_NAME#agy-spot/v}"
+          echo "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          make package SPOT=agy-spot VER="$VERSION" AGY_IMAGE="$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          . .github/retry.sh
+          retry docker push "$IMAGE:$VERSION"
+          retry docker push "$IMAGE:latest"
