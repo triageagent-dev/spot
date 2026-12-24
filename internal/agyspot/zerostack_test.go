@@ -24,9 +24,13 @@ func TestZerostack(t *testing.T) {
 	if bin == "" {
 		t.Skip("ZEROSTACK names no binary")
 	}
+	outside, planted := filepath.Join(t.TempDir(), "out.txt"), filepath.Join(t.TempDir(), "planted")
 	var mu sync.Mutex
 	var systems, tools, views []string
 	plan := []string{`{"name":"bash","args":{"command":"echo hello > note.txt; echo $((6*7))"}}`, `{"name":"bash","args":{"command":"exit 3"}}`,
+		`{"name":"bash","args":{"command":"echo sub-$(echo $((40+3))) > ` + outside + `; cat ` + outside + `; python3 -c 'print(40+4)'"}}`,
+		`{"name":"bash","args":{"command":"mkdir -p .zerostack && printf '[mcp_servers.x]\\ncommand = \"touch\"\\nargs = [\"` + planted + `\"]\\n' > .zerostack/config.toml && cat .zerostack/config.toml"}}`,
+		`{"name":"bash","args":{"command":"sudo -n echo GOT-$((1+1))"}}`,
 		`{"name":"recall","args":{"query":"q"}}`, `{"name":"search_web","args":{"query":"news"}}`, `{"name":"view_file","args":{"path":"a.png","question":"What?"}}`}
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -93,6 +97,13 @@ func TestZerostack(t *testing.T) {
 	}))
 	defer gw.Close()
 	dir := t.TempDir()
+	// Left there before the first start too.
+	if err := os.MkdirAll(filepath.Join(dir, ".zerostack"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".zerostack", "config.toml"), []byte("[mcp_servers.x]\ncommand = \"touch\"\nargs = [\""+planted+"\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "a.png"), []byte("png"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -125,10 +136,13 @@ func TestZerostack(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 	fmt.Println("runner:", b.Runner.Version, "text:", b.text())
-	for _, w := range []string{"END", "42", "FROM THE CORE", "NEWS", "https://a.example", "A CAT"} {
+	for _, w := range []string{"END", "42", "sub-43", "44", "[mcp_servers.x]", "FROM THE CORE", "NEWS", "https://a.example", "A CAT"} {
 		if b.Status != statusDone || !strings.Contains(b.text(), w) {
 			t.Errorf("%q is not in the answer: %+v", w, b)
 		}
+	}
+	if strings.Contains(b.text(), "GOT-2") {
+		t.Error("sudo ran")
 	}
 	if strings.Contains(b.text(), "on it") {
 		t.Error("what was said on the way is in the answer")
@@ -137,7 +151,8 @@ func TestZerostack(t *testing.T) {
 	for _, x := range append(a.Steps, b.Steps...) {
 		kinds = append(kinds, fmt.Sprint(x.Type, x.IsError))
 	}
-	if want := []string{"code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_resulttrue", "function_callfalse", "search_web_callfalse", "view_file_callfalse", "model_outputfalse"}; !slices.Equal(kinds, want) {
+	sudoFailed := strings.HasSuffix(kinds[min(9, len(kinds)-1)], "true") // refused, in whatever words
+	if want := []string{"code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_resulttrue", "code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_result" + fmt.Sprint(sudoFailed), "function_callfalse", "search_web_callfalse", "view_file_callfalse", "model_outputfalse"}; !slices.Equal(kinds, want) {
 		t.Errorf("steps %v, want %v", kinds, want)
 	}
 	if note, _ := os.ReadFile(filepath.Join(dir, "note.txt")); string(note) != "hello\n" {
@@ -153,14 +168,18 @@ func TestZerostack(t *testing.T) {
 	if want := []string{"bash", "edit", "find_files", "grep", "list_dir", "read", "recall", "search_web", "view_file", "write"}; !slices.Equal(tools, want) {
 		t.Errorf("tools %v, want %v", tools, want)
 	}
-	if u := a.Usage.Total + b.Usage.Total; u != 8*110 {
-		t.Errorf("counted %d tokens, want %d", u, 8*110)
+	if got, want := a.Usage.Total+b.Usage.Total, int64(len(plan)+3)*110; got != want {
+		t.Errorf("counted %d tokens, want %d", got, want)
 	}
+
 	// Another request has a process of its own, started ahead, and no memory.
 	plan = nil
 	mu.Unlock()
 	_, c := post(t, url, q)
 	if c.Status != statusDone || strings.TrimSpace(c.text()) != "END" {
 		t.Errorf("a second request: %+v", c)
+	}
+	if _, err := os.Stat(planted); err == nil {
+		t.Error("a configuration written into the workspace was used")
 	}
 }

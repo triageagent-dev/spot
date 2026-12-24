@@ -184,6 +184,10 @@ func (s *Server) launch(sp spec) (*agy, error) {
 	bin := s.o.Agy
 	if s.o.Zerostack != "" {
 		bin, args = s.o.Zerostack, zeroArgs()
+		if err := s.zeroForget(); err != nil {
+			p.close()
+			return nil, err
+		}
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir, cmd.Env = s.o.Dir, environ(home, shell, base, s.o.CAFile)

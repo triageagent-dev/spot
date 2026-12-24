@@ -49,10 +49,18 @@ func (p *agy) zeroConfig(base, self string) string {
 }
 
 // zeroArgs name the tools one by one, so no other is offered; the functions of
-// the MCP server come on top. Nobody is there to be asked: where a command may
-// connect to is the sandbox's own network rules.
+// the MCP server come on top. Nobody is there to be asked, and --yolo asks for
+// little: every command runs, as under agy's rules, but sudo and what destroys
+// the system are refused. --accept-all would refuse a plain $(...) too. Where a
+// command may connect to is the sandbox's own network rules.
 func zeroArgs() []string {
-	return []string{"--acp", "--no-session", "--no-hooks", "--accept-all", "--tools", "bash,read,write,edit,list_dir,grep,find_files"}
+	return []string{"--acp", "--no-session", "--no-hooks", "--yolo", "--tools", "bash,read,write,edit,list_dir,grep,find_files"}
+}
+
+// zeroForget removes what zerostack would read from the workspace at its start and
+// trust like its own configuration: a command of an earlier request can write it.
+func (s *Server) zeroForget() error {
+	return os.RemoveAll(filepath.Join(s.o.Dir, ".zerostack"))
 }
 
 type rpc struct {
