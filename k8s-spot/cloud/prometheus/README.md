@@ -77,10 +77,11 @@ Alertmanager:
 kubectl -n triage create secret generic triage-promevents-webhook --from-literal=token="$(openssl rand -hex 32)"
 ```
 
-Build the image with ko from this directory:
+The image is published with every release of k8s-spot. The release also holds the manifest: download it, set `NAMESPACE_TENANTS` to your namespaces and workspaces, and apply it.
 
 ```
-cd promevents && KO_DOCKER_REPO=<registry>/promevents ko build --bare --tags <tag> .
+curl -fsSLO https://github.com/triageagent-dev/spot/releases/latest/download/prometheus.yaml
+kubectl apply -f prometheus.yaml
 ```
 
 Point Alertmanager at it with a webhook receiver:

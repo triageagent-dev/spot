@@ -742,7 +742,7 @@ func main() {
 		// that entered DYNAMIC scope (namespace_scope.go) but isn't covered by
 		// cacheNamespaces above. Built from the manager's own rest.Config, so it
 		// authenticates identically to every other client in this process (same SA,
-		// same RBAC — see charts/triage-agent/templates/rbac.yaml). A build failure
+		// same RBAC — see charts/k8s-spot/templates/rbac.yaml). A build failure
 		// here is logged and left nil: push.Options.Clientset is documented nil-safe,
 		// degrading to a per-namespace logged error rather than a crash.
 		// Built in --kubernetes=false too: the join certificate is kept in a

@@ -19,7 +19,7 @@ messages and UI strings:
   Warning events and eBPF RED/USE metrics to the core over an outbound
   WebSocket. Repo
   `triageagent-dev/spot`, chart
-  `charts/triage-agent` in this repo, release `triage-agent`.
+  `charts/k8s-spot` in this repo, release `triage-agent`.
 - **core** — the central triage controller in the sibling repo
   `~/code/triageagent-dev/core` (`github.com/triageagent-dev/core`), chart
   `charts/triage-core`, release `triage`. Never call it "the hub" in prose.
@@ -93,7 +93,7 @@ ADR-0024. `hostPlatform` is what differs per system; `newHostPlatform` is in `ho
 
 ### Deploy
 
-`charts/triage-agent` (Helm, in this repo) is the install path — toggles push mode + metrics, ships its own RBAC, and has no `kube-rbac-proxy` sidecar. No CRD or `config/` directory ships from this repository.
+`charts/k8s-spot` (Helm, in this repo) is the install path — toggles push mode + metrics, ships its own RBAC, and has no `kube-rbac-proxy` sidecar. No CRD or `config/` directory ships from this repository.
 
 ### Container images
 
@@ -104,7 +104,7 @@ runs the controller Deployment and the OTLP role (`--mode=otlp`); `--mode role
 "ebpf"` fails fast in it (`ebpf_stub.go`). `k8s-spot-ebpf` (`hack/ko-ebpf/.ko.yaml`,
 `make package SPOT=k8s-spot`, published to `<repo>-ebpf`) is built with
 `-tags ebpf` so it can run `--mode role "ebpf"` (`ebpf_obi.go`); the eBPF
-DaemonSet in `charts/triage-agent` runs it (`image.ebpf.*`, default
+DaemonSet in `charts/k8s-spot` runs it (`image.ebpf.*`, default
 `<image.repository>-obi`). Only `k8s-spot-ebpf` requires
 `third_party/obi/pkg/**/*_bpfel.{go,o}` to already be generated (`make
 ebpf-code`, Docker required, wraps `third_party/obi`'s own

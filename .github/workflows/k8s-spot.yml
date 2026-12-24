@@ -370,6 +370,14 @@ jobs:
             ./cmd/triage-agent > "$RUNNER_TEMP/ko-ref-obi.txt"
           REF="$(tail -n1 "$RUNNER_TEMP/ko-ref-obi.txt")"
           echo "digest_obi=${REF##*@}" >> "$GITHUB_OUTPUT"
+          # The Prometheus connector: its own module and image, the same version.
+          cd cloud/prometheus
+          KO_DOCKER_REPO="${KO_DOCKER_REPO}-prometheus" ko build --tags="$TAGS" --bare \
+            --platform=linux/amd64,linux/arm64 \
+            --image-label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            . > "$RUNNER_TEMP/ko-ref-prom.txt"
+          REF="$(tail -n1 "$RUNNER_TEMP/ko-ref-prom.txt")"
+          echo "digest_prom=${REF##*@}" >> "$GITHUB_OUTPUT"
 
       # Sign and attest by digest, never by tag: a tag can move.
       - name: Sign the image
@@ -382,6 +390,12 @@ jobs:
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot-ebpf
           DIGEST: ${{ steps.ko.outputs.digest_obi }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Sign the image of the Prometheus connector
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot-prometheus
+          DIGEST: ${{ steps.ko.outputs.digest_prom }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Attest image build provenance
@@ -399,7 +413,7 @@ jobs:
           push-to-registry: true
 
       # The Helm chart next to the image, on release tags only: the core's
-      # install command pulls oci://ghcr.io/<owner>/charts/triage-agent by
+      # install command pulls oci://ghcr.io/<owner>/charts/k8s-spot by
       # default. The packaged chart defaults to the image this job just
       # pushed; the chart in the repo keeps its placeholder.
       - name: Publish the Helm chart
@@ -412,13 +426,13 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#k8s-spot/v}"
           CHART="$RUNNER_TEMP/chart"
-          cp -R charts/triage-agent "$CHART"
+          cp -R charts/k8s-spot "$CHART"
           sed -i "s#^  repository: .*#  repository: ${IMAGE}#; s#^  tag: \"\".*#  tag: \"${VERSION}\"#" "$CHART/values.yaml"
           grep -q "^  repository: ${IMAGE}$" "$CHART/values.yaml"
           grep -q "^  tag: \"${VERSION}\"$" "$CHART/values.yaml"
           helm package "$CHART" --version "$VERSION" --app-version "$VERSION" -d "$RUNNER_TEMP"
           echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
-          helm push "$RUNNER_TEMP"/triage-agent-*.tgz "oci://ghcr.io/${OWNER,,}/charts"
+          helm push "$RUNNER_TEMP"/k8s-spot-*.tgz "oci://ghcr.io/${OWNER,,}/charts"
 
   release:
     needs: [program, ebpf, image]
@@ -499,8 +513,11 @@ jobs:
 
       # The host install script the core's install command points at
       # (core ADR-090), stamped with this release's version.
-      - name: Stamp install.sh
-        run: sed "s/@VERSION@/${GITHUB_REF_NAME#k8s-spot/}/" packaging/install.sh > dist/install.sh
+      - name: Stamp install.sh and the Prometheus connector's manifest
+        run: |
+          sed "s/@VERSION@/${GITHUB_REF_NAME#k8s-spot/}/" packaging/install.sh > dist/install.sh
+          sed "s#k8s-spot-prometheus:latest#k8s-spot-prometheus:${GITHUB_REF_NAME#k8s-spot/v}#" cloud/prometheus/deploy/promevents.yaml > dist/prometheus.yaml
+          grep -q "k8s-spot-prometheus:${GITHUB_REF_NAME#k8s-spot/v}" dist/prometheus.yaml
 
       - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2

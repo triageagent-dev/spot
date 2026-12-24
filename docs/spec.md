@@ -9,7 +9,7 @@ spot/
 │   ├── cloud/
 │   │   ├── gcp/               Google Cloud connector
 │   │   └── prometheus/        Prometheus connector
-│   ├── charts/triage-agent/   Helm chart
+│   ├── charts/k8s-spot/       Helm chart
 │   ├── packaging/             Linux server installer, deb, rpm
 │   ├── third_party/obi/       bundled eBPF code
 │   └── docs/
@@ -47,7 +47,7 @@ spot/
 | eBPF | `k8s-spot/redsource/`, `k8s-spot/cmd/triage-agent/ebpf_*.go` |
 | Linux server | `k8s-spot/hostunits/`, `k8s-spot/cmd/triage-agent/host*.go` |
 | Google Cloud events (Cloud Run, from source) | `k8s-spot/cloud/gcp/` |
-| Prometheus alerts (image `promevents`, by hand) | `k8s-spot/cloud/prometheus/` |
+| Prometheus alerts (image `k8s-spot-prometheus`) | `k8s-spot/cloud/prometheus/` |
 | Laptop installer | `lap-spot/linux/`, `lap-spot/windows/`, `lap-spot/macos/` |
 | What a laptop reads: disk, battery, crashes | `k8s-spot/hosthealth/`, `k8s-spot/winlive/` |
 | What a laptop sends | `k8s-spot/fleet/` |

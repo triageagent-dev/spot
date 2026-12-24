@@ -1,5 +1,5 @@
 apiVersion: v2
-name: triage-agent
+name: k8s-spot
 description: |
   The Triage Agent cluster agent. Observes workloads in a cluster, groups them
   into applications from workload labels and triageagent.dev/* annotations,
@@ -12,7 +12,7 @@ description: |
   The eBPF DaemonSet's agent container runs the same agent binary, with
   --mode repeated per role (ebpf, node-exporter, log-exporter), from the
   image built with -tags ebpf (image.ebpf.repository, default
-  <image.repository>-obi); the Deployment and the otlp role run the image
+  <image.repository>-ebpf); the Deployment and the otlp role run the image
   without it.
   ebpf.networkFlows.enabled turns on a SECOND topology-edge source (L4
   network flows, obi_network_flow_bytes_total) alongside the existing L7 RED
@@ -30,8 +30,8 @@ description: |
   endpoint is scraped only by the agent itself, so covering that process here
   does not duplicate anything in the customer's own telemetry backend.
 type: application
-version: 3.2.96
-appVersion: "3.2.96-fd2a2d0"
+version: 3.5.0
+appVersion: "3.5.0"
 keywords:
   - triage
   - agent

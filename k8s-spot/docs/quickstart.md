@@ -2,11 +2,11 @@
 
 ## Deploy to cluster (Helm)
 
-The chart is `charts/triage-agent` in this repo.
+The chart is `charts/k8s-spot` in this repo.
 
 ```bash
 git clone https://github.com/triageagent-dev/spot.git
-helm install triage-agent spot/k8s-spot/charts/triage-agent -n triage --create-namespace
+helm install triage-agent spot/k8s-spot/charts/k8s-spot -n triage --create-namespace
 ```
 
 Verify:
@@ -42,7 +42,7 @@ Upgrading an install that used `push.token` or `push.existingSecret`: set
 `core.caFingerprint`, upgrade, then approve the join as above.
 
 ```bash
-helm upgrade --install triage-agent spot/k8s-spot/charts/triage-agent -n triage \
+helm upgrade --install triage-agent spot/k8s-spot/charts/k8s-spot -n triage \
   --set core.host=<core-host> \
   --set core.clusterName=<cluster> \
   --set target.tenant=<tenant> \
@@ -62,8 +62,8 @@ set, in both cluster-mode and single-tenant deployments. Set
 `target.namespaces` to name namespaces up front instead of, or alongside,
 annotating them; an explicit list unions with the annotated set. With
 neither set, the agent observes and pushes nothing. Full option list in the
-[chart README](../charts/triage-agent/README.md#core-connection)
-and [values.yaml](../charts/triage-agent/values.yaml).
+[chart README](../charts/k8s-spot/README.md#core-connection)
+and [values.yaml](../charts/k8s-spot/values.yaml).
 
 # Dev Quick Start
 

@@ -39,7 +39,7 @@ Triage Agent is the per-cluster agent of the Triage System. It ships as three pa
 
 ```bash
 helm upgrade --install triage-agent \
-  oci://registry.invalid/example-shared-registry/charts/triage-agent \
+  oci://registry.invalid/example-shared-registry/charts/k8s-spot \
   -n triage --create-namespace \
   --set core.host=<core-host> \
   --set core.clusterName=<cluster> \

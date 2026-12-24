@@ -12,7 +12,8 @@ SPOT        RELEASE TAG       PACKAGE                          RUNS ON
 
 k8s-spot ── k8s-spot/v* ──┬── k8s-spot            image        cluster: k8s, otlp
                           ├── k8s-spot-ebpf       image        cluster: every node, eBPF
-                          ├── charts/triage-agent Helm chart   installs both images
+                          ├── charts/k8s-spot     Helm chart   installs both images
+                          ├── k8s-spot-prometheus image        cluster: Prometheus alerts
                           └── deb, rpm            GitHub       Linux server
 
 lap-spot ── lap-spot/v* ──┬── spot:lin-*          installer    Linux laptop

@@ -11,7 +11,7 @@ USE saturation and log metrics. Workload owners steer everything with
 ## Install
 
 ```bash
-helm install app charts/triage-agent -n triage --create-namespace
+helm install app charts/k8s-spot -n triage --create-namespace
 ```
 
 Applications are synthesized from workload labels and `triageagent.dev/*`
@@ -20,7 +20,7 @@ annotations. See [Virtual apps](#virtual-apps).
 ## Core connection
 
 ```bash
-helm upgrade --install app charts/triage-agent -n triage \
+helm upgrade --install app charts/k8s-spot -n triage \
   --set core.host=<core-host> \
   --set core.clusterName=<cluster> \
   --set 'target.namespaces={<namespace>}' \
@@ -49,7 +49,7 @@ unset, the chart's own default, the container gets no `--virtual-apps` flag
 and the binary's own default applies, which is `"on"`.
 
 ```bash
-helm upgrade --install app charts/triage-agent -n triage --reuse-values \
+helm upgrade --install app charts/k8s-spot -n triage --reuse-values \
   --set virtualApps=on
 ```
 
@@ -97,7 +97,7 @@ crosses `errorThreshold` (either counter independently qualifies) to triage as
 [ADR-0006](../../docs/adr/0006-log-based-metrics.md). Requires `core.host`.
 
 ```bash
-helm upgrade --install app charts/triage-agent -n triage --reuse-values \
+helm upgrade --install app charts/k8s-spot -n triage --reuse-values \
   --set logExporter.enabled=true \
   --set logMetrics.enabled=true
 ```
@@ -156,7 +156,7 @@ without a SPIFFE namespace, may publish for any namespace: use that for a
 Collector gateway that adds the namespace with `k8sattributes`.
 
 ```bash
-helm upgrade --install app charts/triage-agent -n triage --reuse-values \
+helm upgrade --install app charts/k8s-spot -n triage --reuse-values \
   --set otlp.enabled=true \
   --set otlp.clientCASecret=otel-client-ca \
   --set redMetrics.enabled=true --set topology.enabled=true
@@ -190,7 +190,7 @@ For a login, put an admin key (at least 16 bytes) in a Secret and name it:
 ```bash
 kubectl -n <ns> create secret generic triage-agent-ui \
   --from-literal=admin-key="$(openssl rand -base64 33)"
-helm upgrade triage-agent charts/triage-agent --reuse-values \
+helm upgrade triage-agent charts/k8s-spot --reuse-values \
   --set ui.listen=127.0.0.1:8088 --set ui.adminKey.existingSecret=triage-agent-ui
 ```
 
@@ -209,7 +209,7 @@ never unauthenticated: the chart refuses `api.listen` without
 ```bash
 printf 'prom * %s\ngrafana-shop shop %s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > tokens
 kubectl -n <ns> create secret generic triage-agent-api --from-file=tokens=tokens
-helm upgrade triage-agent charts/triage-agent --reuse-values \
+helm upgrade triage-agent charts/k8s-spot --reuse-values \
   --set api.listen=:9480 --set api.tokens.existingSecret=triage-agent-api
 ```
 

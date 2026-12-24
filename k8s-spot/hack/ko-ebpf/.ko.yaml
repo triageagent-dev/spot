@@ -5,7 +5,7 @@
 # Built with `-tags ebpf`: this is what makes `--mode role "ebpf"` real instead
 # of the fail-fast stub in ebpf_stub.go — see docs/todo/obi-embed.md. The
 # DaemonSet's own pod spec sets runAsUser: 0
-# (charts/triage-agent/templates/ebpf-daemonset.yaml), so the base image's
+# (charts/k8s-spot/templates/ebpf-daemonset.yaml), so the base image's
 # default user doesn't matter for it.
 #
 # Requires third_party/obi/pkg/**/*_bpfel.{go,o} to already be generated —

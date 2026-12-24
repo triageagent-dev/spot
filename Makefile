@@ -58,7 +58,8 @@ test-k8s-spot-ebpf: ebpf-code
 package-k8s-spot: ebpf-code linux-packages
 	cd k8s-spot && $(KO) ko build --push=false --oci-layout-path=$(OUT)/k8s-spot ./cmd/triage-agent
 	cd k8s-spot && $(KO) KO_CONFIG_PATH=hack/ko-ebpf ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-ebpf ./cmd/triage-agent
-	helm package k8s-spot/charts/triage-agent -d $(OUT)
+	cd k8s-spot/cloud/prometheus && $(KO) ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-prometheus .
+	helm package k8s-spot/charts/k8s-spot -d $(OUT)
 
 # The deb and rpm of a Linux server. Needs nfpm.
 linux-packages: ebpf-code

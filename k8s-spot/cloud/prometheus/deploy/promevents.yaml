@@ -58,11 +58,9 @@ spec:
     spec:
       serviceAccountName: triage-promevents
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: triage-ghcr-pull
       containers:
         - name: promevents
-          image: ghcr.io/triageagent-dev/promevents:latest
+          image: ghcr.io/triageagent-dev/k8s-spot-prometheus:latest
           env:
             - name: TRIAGE_EVENTS_URL
               value: http://triage-core-events.triage.svc.cluster.local:8086

@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-chart=charts/triage-agent
+chart=charts/k8s-spot
 helm lint "$chart"
 for values in "" hack/chart-test/typed-values.yaml; do
   echo "== render ${values:-defaults}"

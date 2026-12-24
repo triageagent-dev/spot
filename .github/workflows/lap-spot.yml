@@ -163,9 +163,39 @@ jobs:
           echo "$RESULTS"
           ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
 
-  # A Mac builds every kit: the Mac's key helper is Swift.
   publish:
-    needs: lap-spot
+    needs: [linux, windows]
+    if: startsWith(github.ref, 'refs/tags/lap-spot/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+
+      - name: Build and publish the kits
+        env:
+          KITS: lin/linux/amd64 lin/linux/arm64 win/windows/amd64 win/windows/arm64
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          go install github.com/google/go-containerregistry/cmd/crane@v0.20.6
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          echo "$TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin
+          VER="${GITHUB_REF_NAME#lap-spot/}-$(git rev-parse --short HEAD)"
+          make package SPOT=lap-spot VER="$VER" KITS="$KITS"
+          make publish-lap-spot SPOT=lap-spot VER="$VER" KITS="$KITS"
+
+  # A job of its own: the key helper of the Mac is Swift, and a Mac runner can be long in coming.
+  publish-mac:
+    needs: mac
     if: startsWith(github.ref, 'refs/tags/lap-spot/v')
     runs-on: macos-latest
     permissions:
@@ -183,6 +213,7 @@ jobs:
 
       - name: Build and publish the kits
         env:
+          KITS: mac/darwin/arm64 mac/darwin/amd64
           ACTOR: ${{ github.actor }}
           TOKEN: ${{ github.token }}
         run: |
@@ -190,5 +221,5 @@ jobs:
           export PATH="$(go env GOPATH)/bin:$PATH"
           echo "$TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin
           VER="${GITHUB_REF_NAME#lap-spot/}-$(git rev-parse --short HEAD)"
-          make package SPOT=lap-spot VER="$VER"
-          make publish-lap-spot SPOT=lap-spot VER="$VER"
+          make package SPOT=lap-spot VER="$VER" KITS="$KITS"
+          make publish-lap-spot SPOT=lap-spot VER="$VER" KITS="$KITS"
