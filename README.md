@@ -24,6 +24,7 @@ docs/        the specification of the whole
 Each type has its own workflow, README and release tag.
 
 - [Where to change what](docs/spec.md#where-to-change-what)
-- [Structure, packages, releases](docs/spec.md)
+- [Type, folder, workflow, package, version](docs/spec.md#packages)
+- [Specification](docs/spec.md)
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE) (Apache 2.0)

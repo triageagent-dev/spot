@@ -107,17 +107,34 @@ is that of the latest release.
 
 ## Packages
 
-All are in `ghcr.io/triageagent-dev`.
+Packages are in `ghcr.io/triageagent-dev`. The versions are those published on
+2026-12-24, some still under the name before this repository; the first release
+of a type publishes the package named here.
 
-| Type | Package | What it is |
-|---|---|---|
-| k8s-spot | `k8s-spot` | image: k8s, otlp |
-| | `k8s-spot-obi` | image with the eBPF instrumenter |
-| | `charts/triage-agent` | Helm chart |
-| lap-spot | `spot`, tags `lin-*`, `win-*`, `mac-*` | installer and program |
-| loop-spot | `loop-spot` | image |
-| | `charts/loop-spot` | Helm chart |
-| agy-spot | none here | private registry: the CLI has no licence to pass on |
+| Type | Sub-type | Folder | Workflow | Artifact | Package | Current version |
+|---|---|---|---|---|---|---|
+| k8s-spot | k8s, otlp | `k8s-spot/cmd/triage-agent` | `k8s-spot.yml` | image | `k8s-spot` | 3.3.8, as `agent` |
+| k8s-spot | ebpf | `k8s-spot/cmd/triage-agent`, `k8s-spot/redsource` | `k8s-spot.yml` | image with eBPF | `k8s-spot-obi` | 3.3.8, as `agent-obi` |
+| k8s-spot | k8s, otlp, ebpf | `k8s-spot/charts/triage-agent` | `k8s-spot.yml` | Helm chart | `charts/triage-agent` | 3.3.8 |
+| k8s-spot | lin-host | `k8s-spot/packaging` | `k8s-spot.yml` | deb, rpm, install.sh | GitHub release | 3.3.8, in `agent` |
+| k8s-spot | cloud/gcp | `k8s-spot/cloud/gcp` | `k8s-spot.yml`, tests only | Cloud Run function | none, deployed from source | no version |
+| k8s-spot | cloud/prometheus | `k8s-spot/cloud/prometheus` | `k8s-spot.yml`, tests only | image, built by hand | `promevents` | no version |
+| lap-spot | linux | `lap-spot/linux` | `lap-spot.yml` | installer and program | `spot`, tags `lin-*` | 3.4.0 |
+| lap-spot | windows | `lap-spot/windows` | `lap-spot.yml` | installer and program | `spot`, tags `win-*` | 3.4.1 |
+| lap-spot | mac | `lap-spot/macos` | `lap-spot.yml` | installer and program | `spot`, tags `mac-*` | 3.4.0 |
+| loop-spot | reflection, reasoning, rsi | `loop-spot/cmd/loop-spot`, `internal/agent` | `loop-spot.yml` | image | `loop-spot` | 0.9.11-56, as `spot` |
+| loop-spot | reflection, reasoning, rsi | `loop-spot/charts/loop-spot` | `loop-spot.yml` | Helm chart | `charts/loop-spot` | 0.9.11, as `charts/tria-spot` |
+| agy-spot | personal | `agy-spot/cmd/spot-agy`, `internal/agyspot` | `agy-spot.yml`, tests only | image, built by hand | private registry | 0.9.11-52 |
+
+The program of k8s-spot is built twice from the same code. `k8s-spot` has no
+eBPF; `k8s-spot-obi` is built with `-tags obi`. One tag publishes both with the same
+version, and the chart adds the second when `ebpf.enabled=true`.
+
+| When | What happens |
+|---|---|
+| Pull request | Tests of the folders that changed |
+| Merge to `main` | The same tests, nothing is published |
+| Tag `<type>/v<version>` | The packages of that type are published |
 
 A package is linked to this repository by the label
 `org.opencontainers.image.source` of its images.
