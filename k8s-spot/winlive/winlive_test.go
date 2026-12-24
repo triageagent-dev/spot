@@ -296,6 +296,37 @@ func TestReporter(t *testing.T) {
 	}
 }
 
+// An error that comes while another is being sent is taken at once, and is not lost.
+func TestReporterAddWhileSending(t *testing.T) {
+	now := time.Now()
+	w := Warning{App: "a", Reason: "ErrorLogged", Key: "x/1", Message: "m"}
+	var r *Reporter
+	var sent []string
+	r = NewReporter(func(got Warning) bool {
+		sent = append(sent, got.Message)
+		if len(sent) == 1 {
+			added := make(chan struct{})
+			go func() { r.Add(w); close(added) }()
+			select {
+			case <-added:
+			case <-time.After(5 * time.Second):
+				t.Error("Add waits for the send")
+			}
+		}
+		return true
+	})
+	r.now = func() time.Time { return now }
+	r.Add(w)
+	if _, pending := r.flush(); !pending {
+		t.Error("the error that came while sending is forgotten")
+	}
+	now = now.Add(repeatMin)
+	r.flush()
+	if !slices.Equal(sent, []string{"m", "m"}) {
+		t.Errorf("sent %q, want both", sent)
+	}
+}
+
 func TestWhile(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wanted atomic.Bool

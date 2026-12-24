@@ -374,6 +374,18 @@ func TestJoin_RevokedCertificateDroppedAndJoinsAgain(t *testing.T) {
 	if _, err := w.runOnce(ctx); !errors.Is(err, errJoinPending) {
 		t.Fatalf("next attempt: %v, want a new pending join", err)
 	}
+
+	// The core issues a new certificate and refuses that one too.
+	core.approved.Store(true)
+	if _, err := w.runOnce(ctx); !errors.Is(err, errJoinIssued) {
+		t.Fatalf("join after the refusal: %v, want issued", err)
+	}
+	connCtx, connCancel = context.WithTimeout(ctx, time.Second)
+	_, _ = w.runOnce(connCtx)
+	connCancel()
+	if !w.rejected.Load() {
+		t.Error("a second refusal in a row must back off to the maximum")
+	}
 }
 
 func TestJoin_UntrustedCoreRefused(t *testing.T) {
@@ -572,7 +584,9 @@ func TestJoinSecretStore_IdentitySurvivesNewPod(t *testing.T) {
 	if string(second.cert) != "cert" {
 		t.Fatalf("certificate not loaded from the Secret: %q", second.cert)
 	}
-	second.dropCert()
+	if err := second.dropCert(); err != nil {
+		t.Fatal(err)
+	}
 	sec, _ := cs.CoreV1().Secrets("triage").Get(context.Background(), "agent-join", metav1.GetOptions{})
 	if _, ok := sec.Data[joinCertFile]; ok {
 		t.Error("dropCert must remove the certificate from the Secret")

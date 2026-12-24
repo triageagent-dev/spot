@@ -121,7 +121,8 @@ func (r *Reporter) Run(ctx context.Context) error {
 }
 
 // flush sends what is due, oldest first. It reports how long until more may
-// be, and whether anything waits.
+// be, and whether anything waits. Only Run calls it. The lock is not held
+// while sending, so a slow send does not hold up Add.
 func (r *Reporter) flush() (wait time.Duration, pending bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -148,17 +149,26 @@ func (r *Reporter) flush() (wait time.Duration, pending bool) {
 	}
 	sort.Slice(due, func(i, j int) bool { return due[i].order < due[j].order })
 	for _, k := range due {
-		w := k.warning
-		if k.waiting > 1 {
-			w.Message = fmt.Sprintf("%s (%d times)", w.Message, k.waiting)
+		if r.tokens < 1 {
+			return min(wait, reportRetry), true
 		}
-		if r.tokens < 1 || !r.send(w) {
+		w, n := k.warning, k.waiting
+		if n > 1 {
+			w.Message = fmt.Sprintf("%s (%d times)", w.Message, n)
+		}
+		r.mu.Unlock()
+		sent := r.send(w)
+		r.mu.Lock()
+		if !sent {
 			return min(wait, reportRetry), true
 		}
 		r.tokens--
-		k.waiting = 0
+		k.waiting -= n // what came while sending waits as a repeat
 		k.gap = min(max(2*k.gap, repeatMin), repeatMax)
 		k.next = now.Add(k.gap)
+		if k.waiting > 0 {
+			wait, pending = min(wait, k.gap), true
+		}
 	}
 	return wait, pending
 }

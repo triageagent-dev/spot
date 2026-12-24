@@ -222,11 +222,12 @@ func (j *joinIdentity) saveScope(data []byte) error {
 	return j.store.write(joinScopeFile, data)
 }
 
-func (j *joinIdentity) dropCert() {
+// dropCert forgets the certificate, also when the store could not remove it.
+func (j *joinIdentity) dropCert() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	_ = j.store.write(joinCertFile, nil)
 	j.cert = nil
+	return j.store.write(joinCertFile, nil)
 }
 
 // renewGrace is how long after its expiry the saved certificate is still
