@@ -2454,9 +2454,10 @@ func TestATickOfAnActorCarriesTheIssueThatChanged(t *testing.T) {
 	h.stop()
 
 	h.core.setIssues(issue("a", "critical", 0))
+	// The tick is what starts an actor, so it is there before the first poll.
+	trig.say(triggers.Pending{Order: &triggers.Order{Reason: "tick"}})
 	h.start()
 	defer h.stop()
-	trig.say(triggers.Pending{Order: &triggers.Order{Reason: "tick"}})
 	h.waitIdle(2)
 	if in := h.file("stdin", 2); !strings.Contains(in, "Wake reason: tick") || !strings.Contains(in, `severity "warning" -> "critical"`) {
 		t.Fatalf("the tick must carry the change:\n%s", in)

@@ -179,7 +179,8 @@ func While(ctx context.Context, every time.Duration, wanted func() bool, run fun
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if wanted() {
+		// A run that ended with ctx is not followed by another.
+		if ctx.Err() == nil && wanted() {
 			runWhile(ctx, t.C, wanted, run)
 		}
 		select {
