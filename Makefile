@@ -19,7 +19,7 @@ KO     := VERSION=$(VER) GIT_COMMIT=$(COMMIT) BUILD_DATE=$(DATE) KO_DOCKER_REPO=
 help:
 	@echo "make build   SPOT=<spot>              build the program into bin/<spot>/"
 	@echo "make test    SPOT=<spot>              test it"
-	@echo "make package SPOT=<spot>              build its packages into bin/<spot>/, publish nothing"
+	@echo "make package SPOT=<spot>              build its packages into bin/<spot>/ (deb and rpm: k8s-spot/dist/), publish nothing"
 	@echo "make release SPOT=<spot> V=<version>  push the tag; GitHub builds and publishes the packages"
 	@echo
 	@echo "spots: $(SPOTS)"
@@ -53,7 +53,9 @@ test-k8s-spot:
 # On Linux only.
 test-k8s-spot-ebpf: ebpf-code
 	cd k8s-spot && go vet -tags ebpf ./cmd/triage-agent
-	cd k8s-spot && go test -race -tags ebpf ./cmd/triage-agent -run "^($$(grep -l '^//go:build ebpf' k8s-spot/cmd/triage-agent/*_test.go | xargs grep -ho '^func Test[A-Za-z0-9_]*' | sed 's/func //' | paste -sd'|' -))$$"
+	@cd k8s-spot; tests="$$(grep -l '^//go:build ebpf' cmd/triage-agent/*_test.go | xargs grep -ho '^func Test[A-Za-z0-9_]*' | sed 's/func //' | paste -sd'|' -)"; \
+	  test -n "$$tests" || { echo "no eBPF test found" >&2; exit 1; }; \
+	  echo "go test -race -tags ebpf -run $$tests"; go test -v -race -tags ebpf ./cmd/triage-agent -run "^($$tests)$$"
 
 package-k8s-spot: ebpf-code linux-packages
 	cd k8s-spot && $(KO) ko build --push=false --oci-layout-path=$(OUT)/k8s-spot ./cmd/triage-agent

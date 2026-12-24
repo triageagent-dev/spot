@@ -46,12 +46,11 @@ merge only test. Only a tag publishes.
 
 | Spot | Folder | Workflow | Published now |
 |---|---|---|---|
-| k8s-spot | [k8s-spot](k8s-spot) | [k8s-spot.yml](.github/workflows/k8s-spot.yml) | 3.3.8, as `agent` and `agent-obi` |
-| lap-spot | [lap-spot](lap-spot), program in [k8s-spot](k8s-spot) | [lap-spot.yml](.github/workflows/lap-spot.yml) | Linux and Mac 3.4.0, Windows 3.4.1 |
-| loop-spot | [loop-spot](loop-spot), [internal](internal) | [loop-spot.yml](.github/workflows/loop-spot.yml) | 0.9.11, as `spot` and `charts/tria-spot` |
+| k8s-spot | [k8s-spot](k8s-spot) | [k8s-spot.yml](.github/workflows/k8s-spot.yml) | 3.5.2 |
+| lap-spot | [lap-spot](lap-spot), program in [k8s-spot](k8s-spot) | [lap-spot.yml](.github/workflows/lap-spot.yml) | 3.5.0 |
+| loop-spot | [loop-spot](loop-spot), [internal](internal) | [loop-spot.yml](.github/workflows/loop-spot.yml) | 0.10.1 |
 | agy-spot | [agy-spot](agy-spot), [internal/agyspot](internal/agyspot) | [agy-spot.yml](.github/workflows/agy-spot.yml) | private |
 
-The first release from this repository publishes the names in the diagram.
 [Where to change what](docs/spec.md#where-to-change-what) lists the folders by feature.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE) (Apache 2.0)
