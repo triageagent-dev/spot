@@ -35,7 +35,7 @@ const (
 )
 
 // zeroConfig is its configuration. Strings of JSON are strings of TOML too.
-func (p *agy) zeroConfig(base, self string) string {
+func (p *agy) zeroConfig(base string) string {
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	var b strings.Builder
 	fmt.Fprintf(&b, "provider = \"gateway\"\nmodel = %s\n", q(p.spec.Model))
@@ -44,7 +44,7 @@ func (p *agy) zeroConfig(base, self string) string {
 	}
 	b.WriteString("no_context_files = true\nenable-exa-mcp = false\nenable-context7-mcp = false\nenable-grepapp-mcp = false\n")
 	fmt.Fprintf(&b, "\n[custom_providers.gateway]\nprovider_type = \"gemini\"\nbase_url = %s\napi_key_env = \"GEMINI_API_KEY\"\n", q(base))
-	fmt.Fprintf(&b, "\n[mcp_servers.%s]\ncommand = %s\nargs = [%s, %s]\ntool_timeout_secs = 600\n", mcpServer, q(self), q(BridgeArg), q(base+"/mcp"))
+	fmt.Fprintf(&b, "\n[mcp_servers.%s]\nurl = %s\ntool_timeout_secs = 600\n", mcpServer, q(base+"/mcp"))
 	return b.String()
 }
 
@@ -55,12 +55,6 @@ func (p *agy) zeroConfig(base, self string) string {
 // command may connect to is the sandbox's own network rules.
 func zeroArgs() []string {
 	return []string{"--acp", "--no-session", "--no-hooks", "--yolo", "--tools", "bash,read,write,edit,list_dir,grep,find_files"}
-}
-
-// zeroForget removes what zerostack would read from the workspace at its start and
-// trust like its own configuration: a command of an earlier request can write it.
-func (s *Server) zeroForget() error {
-	return os.RemoveAll(filepath.Join(s.o.Dir, ".zerostack"))
 }
 
 type rpc struct {

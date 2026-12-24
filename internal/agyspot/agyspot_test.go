@@ -22,10 +22,6 @@ import (
 
 // The test binary stands in for agy when it is started as one.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == BridgeArg {
-		_ = Bridge(os.Args[2], os.Stdin, os.Stdout)
-		return
-	}
 	if slices.Contains(os.Args, "--agent") {
 		fakeAgy()
 		return
