@@ -92,7 +92,7 @@ jobs:
           docker run --rm --entrypoint /home/agent/.local/bin/agy "$image" --version
           # The path the agent's commands get.
           path="$(sed -n 's/.*bin:\(\/opt[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
-          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'set -e; id -u; for t in git python3 curl gcc; do command -v $t; done'
+          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl python3 uv gcc make node; do command -v $t || { missing="$missing $t"; find / -xdev -name "$t*" \( -type f -o -type l \) -perm -u+x 2>/dev/null | head -5; }; done; echo "missing:$missing"; test -z "$missing"'
           docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
           for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
           docker logs spot
