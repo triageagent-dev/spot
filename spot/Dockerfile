@@ -5,7 +5,7 @@ ADD --checksum=sha256:245b0d8bcaacf137439d452b6daab41bc16c5e794044966fcc0935e954
 RUN tar -xzf /z.tar.gz -C /tmp && install -m 0755 /tmp/zerostack-x86_64-unknown-linux-musl /zerostack
 
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pip python3-venv && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq procps quickjs sqlite3 && rm -rf /var/lib/apt/lists/*
 COPY --from=zerostack /zerostack /usr/local/bin/zerostack
 # zerostack is not ours: its licence, and where its source is.
 RUN test -s /usr/share/common-licenses/GPL-3 && mkdir -p /usr/share/doc/zerostack && \
