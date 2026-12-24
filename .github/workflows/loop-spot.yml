@@ -178,7 +178,8 @@ jobs:
           export VERSION GIT_COMMIT BUILD_DATE
           tags="$VERSION"
           case "$VERSION" in *-*) ;; *) tags="$VERSION,latest" ;; esac
-          ko build --bare --platform=linux/amd64,linux/arm64 --tags="$tags" \
+          . .github/retry.sh
+          retry ko build --bare --platform=linux/amd64,linux/arm64 --tags="$tags" \
             --image-label org.opencontainers.image.source=https://github.com/triageagent-dev/spot \
             --image-label org.opencontainers.image.licenses=Apache-2.0 ./loop-spot/cmd/loop-spot
 
@@ -186,7 +187,8 @@ jobs:
         run: |
           helm lint loop-spot/charts/loop-spot
           helm package loop-spot/charts/loop-spot --version "${VERSION#loop-spot/v}" --app-version "${VERSION#loop-spot/v}" --destination dist
-          helm push "dist/loop-spot-${VERSION#loop-spot/v}.tgz" oci://ghcr.io/triageagent-dev/charts
+          . .github/retry.sh
+          retry helm push "dist/loop-spot-${VERSION#loop-spot/v}.tgz" oci://ghcr.io/triageagent-dev/charts
 
       - name: GitHub release
         env:
