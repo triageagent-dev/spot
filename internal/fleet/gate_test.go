@@ -320,3 +320,29 @@ func TestEvents_EveryLaptopNeedsAttentionIsNotDown(t *testing.T) {
 		t.Fatalf("status = %q", status)
 	}
 }
+
+// A spot that sleeps between reports tells the group's state when a report
+// comes, not at the minute's tick it does not live to see; with no further
+// report it tells nothing more.
+func TestGate_AReportTellsTheStateAtOnce(t *testing.T) {
+	told := make(chan Attention, 10)
+	g := NewGate(GateOptions{State: func(a Attention) { told <- a }})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = g.Start(ctx) }()
+	defer func() { cancel(); <-done }()
+	g.Observe(Report{Host: "lap-1", Parts: []Part{{Name: "Data", Kind: "Volume", Note: "2 GB free"}}})
+	select {
+	case a := <-told:
+		if a.Of != 1 || a.Need != 1 {
+			t.Fatalf("attention = %+v", a)
+		}
+	case <-time.After(3 * gateChangedEvery):
+		t.Fatal("the state was not told after a report")
+	}
+	select {
+	case a := <-told:
+		t.Fatalf("told again with no report: %+v", a)
+	case <-time.After(2 * gateChangedEvery):
+	}
+}
