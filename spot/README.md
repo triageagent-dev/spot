@@ -17,3 +17,7 @@ version.
 
 A tag `spot/v*` publishes `ghcr.io/triageagent-dev/spot`. The tests in
 `.github/workflows/spot.yml` start the built image and use its tools.
+
+[codetest](codetest) gives a running spot coding tasks with the real model and checks
+the work with tests the spot does not see. It needs Docker and an identity that may
+call Vertex AI, so it runs in Google Cloud and not on GitHub.

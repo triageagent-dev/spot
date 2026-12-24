@@ -264,6 +264,18 @@ func (p *engine) instruct(body io.Reader) (io.Reader, int64, error) {
 	if _, own := q["systemInstruction"]; own {
 		q["systemInstruction"], _ = json.Marshal(content("", part{Text: p.spec.System + "\n\nYou work in the directory " + p.s.o.Dir + ". `write` makes a new file, `edit` changes one, after `read`. " + sandboxTools}))
 	}
+	if p.s.o.Effort != "" {
+		// zerostack has a setting for this and does not pass it on, and without it
+		// the model may think for minutes about a small thing.
+		conf := map[string]json.RawMessage{}
+		if raw, ok := q["generationConfig"]; ok {
+			if err := json.Unmarshal(raw, &conf); err != nil {
+				return nil, 0, err
+			}
+		}
+		conf["thinkingConfig"], _ = json.Marshal(map[string]string{"thinkingLevel": strings.ToUpper(p.s.o.Effort)})
+		q["generationConfig"], _ = json.Marshal(conf)
+	}
 	out, err := json.Marshal(q)
 	return bytes.NewReader(out), int64(len(out)), err
 }

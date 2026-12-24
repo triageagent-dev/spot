@@ -36,7 +36,13 @@ func TestZerostack(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		var q struct {
 			System struct{ Parts []part } `json:"systemInstruction"`
-			Tools  []struct {
+			Config struct {
+				Most  int `json:"maxOutputTokens"`
+				Think struct {
+					Level string `json:"thinkingLevel"`
+				} `json:"thinkingConfig"`
+			} `json:"generationConfig"`
+			Tools []struct {
 				Google *struct{}               `json:"googleSearch"`
 				Decl   []struct{ Name string } `json:"functionDeclarations"`
 			}
@@ -48,6 +54,9 @@ func TestZerostack(t *testing.T) {
 			}
 		}
 		_ = json.Unmarshal(raw, &q)
+		if q.Config.Think.Level != "LOW" {
+			t.Errorf("a model request without the effort: %+v", q.Config)
+		}
 		say := func(p string) {
 			out := `{"candidates":[{"content":{"role":"model","parts":[` + p + `]},"finishReason":"STOP","index":0,"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://a.example","title":"A"}}]}}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,"candidatesTokenCount":10,"totalTokenCount":110},"modelVersion":"m-1","responseId":"r"}`
 			if strings.Contains(r.URL.Path, "stream") {
