@@ -281,9 +281,12 @@ func content(role string, parts ...part) map[string]any {
 	return c
 }
 
-// searchAsk keeps a search to what was asked: without it the model writes an essay,
-// which takes up to three times as long, for another model to read.
-const searchAsk = "Search the web and report what the question needs: the facts, names, numbers and dates found, in at most 150 words, no introduction. Say so when the sources do not answer it."
+// searchAsk is what a search is asked beside the question. Without it the model writes
+// an essay for another model to read, and names an older version as the latest one
+// more often. The day is said, because the model does not know it.
+func searchAsk(day time.Time) string {
+	return "Search the web, read what you find and answer the question from it. Today is " + day.UTC().Format(time.DateOnly) + ". Prefer the newest and the official source; compare the dates of what you find before you name a latest version. Answer in at most 150 words with the facts, names, numbers and dates, no introduction. Say so when the sources do not answer it."
+}
 
 // zeroTools are the functions zerostack gets beside the caller's.
 func (p *agy) zeroTools(m *server.MCPServer) {
@@ -296,7 +299,7 @@ func (p *agy) zeroTools(m *server.MCPServer) {
 	if p.spec.Search {
 		m.AddTool(mcp.NewTool(searchTool, mcp.WithDescription("Searches the web and answers from what it read, with the sources."), mcp.WithString("query", mcp.Required())),
 			func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				return text(p.askModel(ctx, map[string]any{"systemInstruction": content("", part{Text: searchAsk}), "contents": []any{content("user", part{Text: r.GetString("query", "")})}, "tools": []any{map[string]any{"googleSearch": map[string]any{}}}}))
+				return text(p.askModel(ctx, map[string]any{"systemInstruction": content("", part{Text: searchAsk(time.Now())}), "contents": []any{content("user", part{Text: r.GetString("query", "")})}, "tools": []any{map[string]any{"googleSearch": map[string]any{}}}}))
 			})
 	}
 	m.AddTool(mcp.NewTool(viewTool, mcp.WithDescription("Looks at a picture or a PDF file and answers a question about it."), mcp.WithString("path", mcp.Required()), mcp.WithString("question", mcp.Required())),
