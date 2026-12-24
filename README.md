@@ -50,7 +50,7 @@ merge only test. Only a tag publishes.
 | k8s-spot | [k8s-spot](k8s-spot) | [k8s-spot.yml](.github/workflows/k8s-spot.yml) | 3.5.3 |
 | lap-spot | [lap-spot](lap-spot), program in [k8s-spot](k8s-spot) | [lap-spot.yml](.github/workflows/lap-spot.yml) | 3.5.1 |
 | loop-spot | [loop-spot](loop-spot), [internal](internal) | [loop-spot.yml](.github/workflows/loop-spot.yml) | 0.10.1 |
-| spot | [spot](spot), [internal/personal](internal/personal) | [spot.yml](.github/workflows/spot.yml) | not yet |
+| spot | [spot](spot), [internal/personal](internal/personal) | [spot.yml](.github/workflows/spot.yml) | 1.0.0 |
 
 [Where to change what](docs/spec.md#where-to-change-what) lists the folders by feature.
 
