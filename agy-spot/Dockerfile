@@ -5,8 +5,8 @@ FROM ghcr.io/astral-sh/uv:python3.14-bookworm@sha256:8086831b22f375c042af4bfd046
 
 FROM docker.io/sbx/antigravity:1.6.4@sha256:fc5dc1192c8f2a25162213ef30e45fe78366b88305e18c44529a77cee9d0283a
 USER 0
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip python3-venv gcc g++ libc6-dev && rm -rf /var/lib/apt/lists/*
-COPY --from=uv /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip python3-venv && rm -rf /var/lib/apt/lists/*
+COPY --from=uv /usr/local/bin/uv /usr/local/bin/
 COPY spot-agy /usr/local/bin/spot-agy
 WORKDIR /
 ENTRYPOINT ["/usr/local/bin/spot-agy"]
