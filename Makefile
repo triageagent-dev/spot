@@ -142,7 +142,7 @@ package-loop-spot:
 	$(KO) ko build --push=false --oci-layout-path=$(OUT)/image ./loop-spot/cmd/loop-spot
 	helm package loop-spot/charts/loop-spot -d $(OUT)
 
-# ---- agy-spot: Docker's public image of the Antigravity CLI with tools and spot-agy added
+# ---- agy-spot: zerostack, its tools and spot-agy (agy-spot/Dockerfile)
 
 AGY_IMAGE ?= agy-spot:$(VER)
 

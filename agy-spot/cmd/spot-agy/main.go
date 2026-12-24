@@ -1,6 +1,6 @@
-// Command spot-agy runs Google's Antigravity CLI as one person's agent in a
+// Command spot-agy runs zerostack as one person's agent in a
 // sandbox of its own (an Agent Substrate actor), driven by the core. It is
-// another program and another image than agy-spot, whose spots have no shell.
+// another program and another image than loop-spot, whose spots have no shell.
 package main
 
 import (
@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -39,9 +38,7 @@ func main() {
 
 func serve(log *slog.Logger) error {
 	listen := flag.String("listen", ":8080", "the address to serve on")
-	agy := flag.String("agy", "/home/agent/.local/bin/agy", "the agy binary")
-	zero := flag.String("zerostack", "", "the zerostack binary; it runs in the place of agy for the spots of --zerostack-for")
-	zeroFor := flag.String("zerostack-for", "", "the names of the spots that run zerostack, separated by commas; \"*\" for every one")
+	zero := flag.String("zerostack", "/usr/local/bin/zerostack", "the zerostack binary")
 	dir := flag.String("workspace", "/workspace", "the directory the agent works in, on a durable volume")
 	tenant := flag.String("tenant", "", "the workspace the spot is in, for the log and the traces")
 	name := flag.String("name", "", "the spot, for the log and the traces")
@@ -63,11 +60,8 @@ func serve(log *slog.Logger) error {
 		defer cancel()
 		_ = tel.Shutdown(sctx)
 	}()
-	if !slices.ContainsFunc(strings.Split(*zeroFor, ","), func(n string) bool { return n == "*" || n != "" && n == *name }) {
-		*zero = ""
-	}
 	s, err := agyspot.New(agyspot.Options{
-		Agy: *agy, Zerostack: *zero, Dir: *dir, CAFile: os.Getenv("SSL_CERT_FILE"), Effort: *effort, Gateway: *gateway, Project: *project, Region: *region,
+		Zerostack: *zero, Dir: *dir, CAFile: os.Getenv("SSL_CERT_FILE"), Effort: *effort, Gateway: *gateway, Project: *project, Region: *region,
 		Models: strings.FieldsFunc(*models, func(r rune) bool { return r == ',' || r == ' ' }), Log: log, Trace: tel,
 	})
 	if err != nil {

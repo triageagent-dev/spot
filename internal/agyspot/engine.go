@@ -1,7 +1,6 @@
 package agyspot
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -34,7 +33,7 @@ const stateDir = ".spot"
 
 const maxStepText = 4000
 
-// spec is what an agy is started with. Two requests with the same one can use
+// spec is what an engine is started with. Two requests with the same one can use
 // the same kind of process.
 type spec struct {
 	Model     string     `json:"model"`
@@ -49,41 +48,12 @@ func (s spec) key() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// agent is the agent file agy runs: the core's words as the system prompt and
-// the tools named one by one, so none of agy's own (its browser, its pictures,
-// its schedule, agents of its own) is offered.
-func (s spec) agent() string {
-	tools := []string{"run_command", "command_status", "view_file", "write_to_file", "replace_file_content", "list_dir", "grep_search"}
-	if s.Search {
-		tools = append(tools, "search_web")
-	}
-	var b strings.Builder
-	b.WriteString("---\nname: spot\ndescription: The person's own assistant.\ntools:\n")
-	for _, t := range tools {
-		b.WriteString("  - " + t + "\n")
-	}
-	b.WriteString("excludeDefaultComponents: true\nmainAgent: true\nsubagent: false\ncommandExecutionPolicy: eager\n---\n# System Prompt\n")
-	b.WriteString(s.System + "\n")
-	return b.String()
-}
-
-// servers is agy's MCP configuration: the caller's functions, each offered to
-// the model from the start and not looked up first.
-func (s spec) servers(url string) string {
-	tools := map[string]any{}
-	for _, f := range s.Functions {
-		tools[f.Name] = map[string]bool{"eager": true}
-	}
-	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{mcpServer: map[string]any{"serverUrl": url, "timeoutSeconds": 600, "tools": tools}}})
-	return string(b)
-}
-
 // mcpServer is the name of the server of the caller's functions.
 const mcpServer = "core"
 
-// agy is one running process and what it reaches: the model through this
+// engine is one running zerostack and what it reaches: the model through this
 // program, and the caller's functions as an MCP server.
-type agy struct {
+type engine struct {
 	s     *Server
 	spec  spec
 	home  string
@@ -102,7 +72,7 @@ type agy struct {
 	turn  *turn
 	calls map[string]*call // waiting for the caller, by id
 	timer *time.Timer
-	// Of zerostack alone: its session, and ready closed when that is open.
+	// Its session, and ready closed when that is open.
 	session string
 	ready   chan struct{}
 	use     usage
@@ -115,20 +85,13 @@ type call struct {
 	result chan string
 }
 
-// agySettings are the rules agy runs under. What works in the sandbox is allowed;
-// what is not named (a page it opens itself, a browser, a tool a later version
-// brings) would have to be asked for, and with nobody at a screen agy refuses it.
-// They are the second wall: where a command may connect to is the sandbox's own
-// network rules, which hold whatever runs in it.
-const agySettings = `{"modelProvider":"gemini","permissions":{"allow":["command(*)","read_file(*)","write_file(*)","mcp(` + mcpServer + `/*)"],"deny":["read_url(*)","execute_url(*)"]}}`
-
-// launch starts an agy that waits for a prompt.
-func (s *Server) launch(sp spec) (*agy, error) {
-	home, err := os.MkdirTemp("", "agy-")
+// launch starts an engine that waits for a prompt.
+func (s *Server) launch(sp spec) (*engine, error) {
+	home, err := os.MkdirTemp("", "engine-")
 	if err != nil {
 		return nil, err
 	}
-	p := &agy{s: s, spec: sp, home: home, gone: make(chan struct{}), ready: make(chan struct{}), calls: map[string]*call{}}
+	p := &engine{s: s, spec: sp, home: home, gone: make(chan struct{}), ready: make(chan struct{}), calls: map[string]*call{}}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		_ = os.RemoveAll(home)
@@ -142,26 +105,19 @@ func (s *Server) launch(sp spec) (*agy, error) {
 	p.web = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = p.web.Serve(ln) }()
 
+	self, err := os.Executable()
+	if err != nil {
+		p.close()
+		return nil, err
+	}
 	shell := filepath.Join(s.o.Dir, ".home")
 	files := map[string]string{
-		".gemini/antigravity-cli/settings.json": agySettings,
-		".gemini/config/agents/spot.md":         sp.agent(),
-		// agy's own home holds the conversation and goes with it. The home of a
+		".config/zerostack/config.toml": p.zeroConfig(base, self),
+		// The engine's own home holds the conversation and goes with it. The home of a
 		// command is in the workspace, so what it installs stays.
 		"env.sh":   "export HOME='" + shell + "'\n",
 		".bashrc":  ". '" + home + "/env.sh'\n",
 		".profile": ". '" + home + "/env.sh'\n",
-	}
-	if s.o.Zerostack != "" {
-		self, err := os.Executable()
-		if err != nil {
-			p.close()
-			return nil, err
-		}
-		files[".config/zerostack/config.toml"] = p.zeroConfig(base, self)
-	}
-	if len(sp.Functions) > 0 {
-		files[".gemini/config/mcp_config.json"] = sp.servers(base + "/mcp")
 	}
 	for name, text := range files {
 		f := filepath.Join(home, name)
@@ -177,20 +133,12 @@ func (s *Server) launch(sp spec) (*agy, error) {
 		p.close()
 		return nil, err
 	}
-	args := []string{"--no-server", "--agent", "spot", "--model", sp.Model, "--input-format", "stream-json", "--output-format", "stream-json"}
-	if s.o.Effort != "" {
-		args = append(args, "--effort", s.o.Effort)
+	if err := s.zeroForget(); err != nil {
+		p.close()
+		return nil, err
 	}
-	bin := s.o.Agy
-	if s.o.Zerostack != "" {
-		bin, args = s.o.Zerostack, zeroArgs()
-		if err := s.zeroForget(); err != nil {
-			p.close()
-			return nil, err
-		}
-	}
-	cmd := exec.Command(bin, args...)
-	cmd.Dir, cmd.Env = s.o.Dir, environ(home, shell, base, s.o.CAFile)
+	cmd := exec.Command(s.o.Zerostack, zeroArgs()...)
+	cmd.Dir, cmd.Env = s.o.Dir, environ(home, shell, s.o.CAFile)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
 	var errs tail
@@ -210,24 +158,24 @@ func (s *Server) launch(sp spec) (*agy, error) {
 	p.cmd = cmd
 	p.mu.Unlock()
 	go func() {
-		p.follow(out)
+		p.zeroFollow(out)
 		err := cmd.Wait()
 		close(p.gone)
 		if p.fail("the agent ended before it answered") {
-			s.o.Log.Error("agy ended in a turn", "err", err, "stderr", errs.String())
+			s.o.Log.Error("the engine ended in a turn", "err", err, "stderr", errs.String())
 		}
 	}()
 	return p, nil
 }
 
-// environ is all the environment agy and its commands get.
-func environ(home, shell, base, ca string) []string {
+// environ is all the environment the engine and its commands get.
+func environ(home, shell, ca string) []string {
 	env := []string{
 		"HOME=" + home, "BASH_ENV=" + home + "/env.sh", "SHELL=/bin/bash", "LANG=C.UTF-8", "TERM=dumb", "PAGER=cat", "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0",
 		"PIP_BREAK_SYSTEM_PACKAGES=1", "PIP_USER=1", "PIP_DISABLE_PIP_VERSION_CHECK=1", "NPM_CONFIG_PREFIX=" + shell + "/.npm-global",
 		"PATH=" + shell + "/.local/bin:" + shell + "/.npm-global/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		// agy asks for a key; the credential is put on behind this program.
-		"GOOGLE_GEMINI_BASE_URL=" + base, "GEMINI_API_KEY=" + injected.Token,
+		// It asks for a key; the credential is put on behind this program.
+		"GEMINI_API_KEY=" + injected.Token,
 	}
 	if ca != "" {
 		for _, k := range []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "PIP_CERT", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS"} {
@@ -259,7 +207,7 @@ func (t *tail) String() string {
 	return string(t.b)
 }
 
-func (p *agy) alive() bool {
+func (p *engine) alive() bool {
 	select {
 	case <-p.gone:
 		return false
@@ -269,7 +217,7 @@ func (p *agy) alive() bool {
 }
 
 // close ends the process with all it started, and forgets the conversation.
-func (p *agy) close() {
+func (p *engine) close() {
 	if p == nil {
 		return
 	}
@@ -286,32 +234,20 @@ func (p *agy) close() {
 	})
 }
 
-func (p *agy) say(text string) error {
-	if p.s.o.Zerostack != "" {
-		return p.zeroSay(text)
-	}
-	b, err := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": text}})
-	if err != nil {
-		return err
-	}
-	_, err = p.in.Write(append(b, '\n'))
-	return err
-}
-
-func (p *agy) on(t *turn) {
+func (p *engine) on(t *turn) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.turn, p.told = t, p.use
 }
 
-func (p *agy) current() *turn {
+func (p *engine) current() *turn {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.turn
 }
 
 // fail ends the turn that runs, if one does, and says whether it did.
-func (p *agy) fail(why string) bool {
+func (p *engine) fail(why string) bool {
 	t := p.current()
 	if t == nil {
 		return false
@@ -325,101 +261,23 @@ func (p *agy) fail(why string) bool {
 	return true
 }
 
-func (p *agy) total() usage {
+func (p *engine) total() usage {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.use
 }
 
 // spent is what the current turn used.
-func (p *agy) spent() usage {
+func (p *engine) spent() usage {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.use.minus(p.told)
 }
 
-func (p *agy) renew(budget int64) {
+func (p *engine) renew(budget int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.budget, p.base = budget, p.use
-}
-
-// event is one line agy writes.
-type event struct {
-	Event string `json:"event"`
-	Step  struct {
-		State string `json:"state"`
-		Tool  string `json:"tool_name"`
-		Info  struct {
-			Parameters json.RawMessage `json:"parameters"`
-			Output     json.RawMessage `json:"output"`
-			Error      json.RawMessage `json:"error"`
-		} `json:"tool_info"`
-	} `json:"step_update"`
-	Result struct {
-		Status   string `json:"status"`
-		Response string `json:"response"`
-		Error    string `json:"error"`
-	} `json:"result"`
-}
-
-// follow reads agy's events until it ends.
-func (p *agy) follow(out io.Reader) {
-	if p.s.o.Zerostack != "" {
-		p.zeroFollow(out)
-		return
-	}
-	r := bufio.NewReaderSize(out, 1<<20)
-	for {
-		line, err := r.ReadBytes('\n')
-		var e event
-		if t := p.current(); t != nil && len(line) > 0 && json.Unmarshal(line, &e) == nil {
-			switch {
-			case e.Event == "result" && e.Result.Status == "SUCCESS":
-				t.add(step{Type: "model_output", Content: []textPart{{Type: "text", Text: strings.TrimSpace(e.Result.Response)}}})
-				t.end(statusDone, "")
-			case e.Event == "result":
-				t.end(statusFailed, clip(e.Result.Error, 300))
-			case e.Event == "step_update" && e.Step.State == "DONE" && e.Step.Tool != "" && !p.isFunction(e.Step.Tool):
-				p.did(t, e)
-			}
-		}
-		if err != nil {
-			return
-		}
-	}
-}
-
-// isFunction says whether a tool of agy's is one of the caller's functions, which
-// the caller books itself.
-func (p *agy) isFunction(tool string) bool {
-	if tool == "call_mcp_tool" {
-		return true
-	}
-	for _, f := range p.spec.Functions {
-		if tool == f.Name || strings.HasSuffix(tool, mcpServer+"_"+f.Name) {
-			return true
-		}
-	}
-	return false
-}
-
-// did books a tool agy ran itself.
-func (p *agy) did(t *turn, e event) {
-	bad := len(e.Step.Info.Error) > 0 && string(e.Step.Info.Error) != "null"
-	p.trace.Tool(e.Step.Tool, "", nil).End("", bad)
-	if e.Step.Tool != "run_command" {
-		t.add(step{Type: e.Step.Tool + "_call", Arguments: e.Step.Info.Parameters})
-		return
-	}
-	var in struct{ CommandLine string }
-	_ = json.Unmarshal(e.Step.Info.Parameters, &in)
-	args, _ := json.Marshal(map[string]string{"language": "bash", "code": clip(in.CommandLine, maxStepText)})
-	var text string
-	if json.Unmarshal(e.Step.Info.Output, &text) != nil {
-		text = string(e.Step.Info.Output)
-	}
-	t.add(step{Type: "code_execution_call", Arguments: args}, step{Type: "code_execution_result", Result: clip(text, maxStepText), IsError: bad})
 }
 
 func clip(s string, n int) string {
@@ -431,7 +289,7 @@ func clip(s string, n int) string {
 
 // functions is the MCP server of the caller's functions. A call ends the turn
 // with requires_action and waits for the result the next one brings.
-func (p *agy) functions() http.Handler {
+func (p *engine) functions() http.Handler {
 	m := server.NewMCPServer(mcpServer, "1", server.WithToolCapabilities(false))
 	for _, f := range p.spec.Functions {
 		schema := f.Parameters
@@ -450,13 +308,11 @@ func (p *agy) functions() http.Handler {
 			return mcp.NewToolResultText(text), nil
 		})
 	}
-	if p.s.o.Zerostack != "" {
-		p.zeroTools(m)
-	}
+	p.zeroTools(m)
 	return server.NewStreamableHTTPServer(m, server.WithStateLess(true))
 }
 
-func (p *agy) ask(ctx context.Context, name string, args json.RawMessage) (string, error) {
+func (p *engine) ask(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	c := &call{step: step{ID: "call-" + newID(), Type: "function_call", Name: name, Arguments: args}, result: make(chan string, 1)}
 	p.mu.Lock()
 	if p.turn == nil {
@@ -482,7 +338,7 @@ func (p *agy) ask(ctx context.Context, name string, args json.RawMessage) (strin
 
 // handOver ends the turn with the calls that wait. A call made while the caller
 // works on earlier ones comes with the turn after it (see give).
-func (p *agy) handOver() {
+func (p *engine) handOver() {
 	p.mu.Lock()
 	p.timer = nil
 	t := p.turn
@@ -497,8 +353,8 @@ func (p *agy) handOver() {
 	}
 }
 
-// waiting says whether agy waits for results of the caller.
-func (p *agy) waiting() bool {
+// waiting says whether the engine waits for results of the caller.
+func (p *engine) waiting() bool {
 	t := p.current()
 	if t == nil {
 		return false
@@ -508,7 +364,7 @@ func (p *agy) waiting() bool {
 	return t.status == statusAction
 }
 
-func (p *agy) check(results map[string]string) error {
+func (p *engine) check(results map[string]string) error {
 	if len(results) == 0 {
 		return errors.New("the interaction waits for the results of its functions")
 	}
@@ -522,7 +378,7 @@ func (p *agy) check(results map[string]string) error {
 	return nil
 }
 
-func (p *agy) give(results map[string]string) {
+func (p *engine) give(results map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for id, text := range results {
@@ -536,13 +392,13 @@ func (p *agy) give(results map[string]string) {
 	}
 }
 
-// modelPath is a model request as agy makes it.
+// modelPath is a model request as the engine makes it.
 var modelPath = regexp.MustCompile(`^/v1(?:beta|alpha)?/models/([A-Za-z0-9.-]+):(generateContent|streamGenerateContent|countTokens)$`)
 
 // model passes a model request on to Vertex AI through the gateway, counts what
-// it cost and holds the request to its budget. What else agy asks for on this
+// it cost and holds the request to its budget. What else it asks for on this
 // address (news, counters) has no answer.
-func (p *agy) model(w http.ResponseWriter, r *http.Request) {
+func (p *engine) model(w http.ResponseWriter, r *http.Request) {
 	m := modelPath.FindStringSubmatch(r.URL.Path)
 	if m == nil || r.Method != http.MethodPost {
 		http.NotFound(w, r)
@@ -565,13 +421,10 @@ func (p *agy) model(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("alt") == "sse" {
 		u += "?alt=sse"
 	}
-	body, size := io.Reader(r.Body), r.ContentLength
-	if p.s.o.Zerostack != "" {
-		var err error
-		if body, size, err = p.instruct(r.Body); err != nil {
-			refuse(w, http.StatusBadRequest, "unreadable request")
-			return
-		}
+	body, size, err := p.instruct(r.Body)
+	if err != nil {
+		refuse(w, http.StatusBadRequest, "unreadable request")
+		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, u, body)
 	if err != nil {

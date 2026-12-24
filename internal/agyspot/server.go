@@ -1,7 +1,7 @@
-// Package agyspot runs Google's Antigravity CLI (agy) as one person's agent in a
+// Package agyspot runs zerostack, a small open source agent, as one person's agent in a
 // sandbox of its own, an Agent Substrate actor.
 //
-// agy reads prompts on its standard input and writes events on its standard
+// zerostack takes prompts on its standard input and tells of them on its standard
 // output; it listens on no port. This package is what stands between it and the
 // core: it serves the part of the Gemini Interactions API the core speaks to a
 // managed agent, so the core drives this sandbox as it drives that one.
@@ -11,9 +11,9 @@
 //	GET  /interactions/{id}          its state; answers at its end, or after a while
 //	POST /interactions/{id}/cancel   stops it
 //
-// Every request gets an agy of its own: the chat comes with the request, so what
+// Every request gets an engine of its own: the chat comes with the request, so what
 // a person deleted there is gone here too, and no conversation grows for ever.
-// One agy is always started ahead and waits (see Server.warm); the platform keeps
+// One is always started ahead and waits (see Server.warm); the platform keeps
 // it, in memory, while the actor is suspended.
 //
 // It checks no caller: the platform's router lets only the core reach an actor.
@@ -64,9 +64,7 @@ const (
 
 // Options configure New.
 type Options struct {
-	// Agy is the path of the agy binary.
-	Agy string
-	// Zerostack is the path of zerostack, which then runs in the place of agy.
+	// Zerostack is the path of the zerostack binary.
 	Zerostack string
 	// Dir is the workspace, on a durable volume.
 	Dir string
@@ -95,9 +93,9 @@ type Server struct {
 	mu     sync.Mutex
 	turns  map[string]*turn
 	order  []string
-	busy   *agy // the process a request is on
-	ahead  *agy // the process that waits for the next request
-	closed bool // no process may be kept any more
+	busy   *engine // the process a request is on
+	ahead  *engine // the process that waits for the next request
+	closed bool    // no process may be kept any more
 }
 
 // runner is what this program says of itself with every answer, so the caller
@@ -107,30 +105,33 @@ type runner struct {
 	Provider string `json:"provider"`
 }
 
-// agyVersion asks the binary itself; without an answer only its name is known.
-func agyVersion(bin string) string {
+// engineVersion asks the binary itself; without an answer only its name is known.
+func engineVersion(bin string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	home, err := os.MkdirTemp("", "agy-version-")
+	home, err := os.MkdirTemp("", "engine-version-")
 	if err != nil {
-		return "agy"
+		return engineName
 	}
 	defer func() { _ = os.RemoveAll(home) }()
 	cmd := exec.CommandContext(ctx, bin, "--version")
 	cmd.Env = []string{"HOME=" + home}
 	out, err := cmd.Output()
 	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	first = strings.TrimPrefix(first, engineName+" ")
 	if err != nil || first == "" {
-		return "agy"
+		return engineName
 	}
-	return "agy " + clip(first, 40)
+	return engineName + " " + clip(first, 40)
 }
+
+const engineName = "zerostack"
 
 // turn is one interaction: from a prompt, or the results of functions, to an
 // answer or to calls for the caller.
 type turn struct {
 	id   string
-	p    *agy
+	p    *engine
 	done chan struct{}
 
 	mu     sync.Mutex
@@ -169,9 +170,9 @@ func (u usage) minus(o usage) usage {
 // paid is what a budget counts: cached input is left out, as in the caller's books.
 func (u usage) paid() int64 { return u.Input - u.Cached + u.Output }
 
-// New prepares the workspace and starts an agy like the last one that was used.
+// New prepares the workspace and starts an engine like the last one that was used.
 func New(o Options) (*Server, error) {
-	if o.Agy == "" || o.Dir == "" || o.Gateway == "" || o.Project == "" || len(o.Models) == 0 {
+	if o.Zerostack == "" || o.Dir == "" || o.Gateway == "" || o.Project == "" || len(o.Models) == 0 {
 		return nil, errors.New("agyspot: the binary, a workspace, a gateway, a project and a model are needed")
 	}
 	if o.Region == "" {
@@ -189,10 +190,7 @@ func New(o Options) (*Server, error) {
 		}
 	}
 	s := &Server{o: o, env: strings.TrimSpace(string(id)), client: &http.Client{Timeout: 5 * time.Minute}, turns: map[string]*turn{}}
-	s.runner = runner{Version: agyVersion(o.Agy), Provider: "gemini"} // the one agy is started with (launch)
-	if o.Zerostack != "" {
-		s.runner.Version = "zerostack " + strings.TrimPrefix(strings.TrimPrefix(agyVersion(o.Zerostack), "agy "), "zerostack ")
-	}
+	s.runner = runner{Version: engineVersion(o.Zerostack), Provider: "gemini"}
 	if raw, err := os.ReadFile(s.specFile()); err == nil {
 		var sp spec
 		if json.Unmarshal(raw, &sp) == nil && slices.Contains(o.Models, sp.Model) {
@@ -204,12 +202,12 @@ func New(o Options) (*Server, error) {
 
 func (s *Server) specFile() string { return filepath.Join(s.o.Dir, stateDir, "agent.json") }
 
-// warm starts the agy the next request will likely want: one with the same
+// warm starts the engine the next request will likely want: one with the same
 // instructions, tools and model as this one had.
 func (s *Server) warm(sp spec) {
 	p, err := s.launch(sp)
 	if err != nil {
-		s.o.Log.Error("agy did not start ahead", "err", err)
+		s.o.Log.Error("the engine did not start ahead", "err", err)
 		return
 	}
 	s.mu.Lock()
@@ -225,7 +223,7 @@ func (s *Server) warm(sp spec) {
 
 // take gives a process for sp: the one that waits when it is of that kind and
 // still runs, else a new one.
-func (s *Server) take(sp spec) (*agy, bool, error) {
+func (s *Server) take(sp spec) (*engine, bool, error) {
 	s.mu.Lock()
 	p := s.ahead
 	s.ahead = nil
@@ -324,10 +322,10 @@ func (q request) sandbox(mine string) error {
 	return nil
 }
 
-// fileTypes are the attachments agy can look at, and the end of their names.
+// fileTypes are the attachments the engine can look at, and the end of their names.
 var fileTypes = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "application/pdf": ".pdf"}
 
-// input is the request as a prompt and the results of functions. agy takes text
+// input is the request as a prompt and the results of functions. It takes text
 // alone, so a picture or a document is put in the workspace and named.
 func (s *Server) input(q request) (text string, results map[string]string, err error) {
 	if json.Unmarshal(q.Input, &text) == nil {
@@ -378,7 +376,7 @@ func (s *Server) spec(q request) (spec, error) {
 		switch t.Type {
 		case "google_search":
 			sp.Search = true
-		case "url_context": // agy opens no page itself; its search answers with what it read
+		case "url_context": // no page is opened here; the search answers with what it read
 		case "function":
 			sp.Functions = append(sp.Functions, t.function)
 		}
@@ -441,7 +439,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	left.close()
 	p, waited, err := s.take(sp)
 	if err != nil {
-		s.o.Log.Error("agy did not start", "err", err)
+		s.o.Log.Error("the engine did not start", "err", err)
 		refuse(w, http.StatusInternalServerError, "the agent did not start")
 		return
 	}
@@ -459,14 +457,14 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	p.budget = q.Config.Budget
 	_, p.trace = s.o.Trace.StartTurn(context.Background(), "request", "")
 	t := s.begin(p)
-	if err := p.say(text); err != nil {
+	if err := p.zeroSay(text); err != nil {
 		p.fail("the agent ended before it was asked")
 	}
 	s.o.Log.Info("turn", "id", t.id, "waited_for_it", waited, "ready_after", time.Since(began).Round(time.Millisecond).String())
 	s.answer(w, r, t)
 }
 
-// goOn gives the results of functions to the agy that waits for them.
+// goOn gives the results of functions to the engine that waits for them.
 func (s *Server) goOn(w http.ResponseWriter, r *http.Request, q request, results map[string]string) {
 	s.mu.Lock()
 	prev := s.turns[q.Previous]
@@ -489,7 +487,7 @@ func (s *Server) goOn(w http.ResponseWriter, r *http.Request, q request, results
 }
 
 // begin books a turn of p and follows it to its end.
-func (s *Server) begin(p *agy) *turn {
+func (s *Server) begin(p *engine) *turn {
 	t := &turn{id: "turn-" + newID(), p: p, done: make(chan struct{}), status: statusRunning}
 	p.on(t)
 	s.mu.Lock()
@@ -507,7 +505,7 @@ func (s *Server) begin(p *agy) *turn {
 		if t.status == statusAction {
 			return
 		}
-		// The request is over, and with it its agy.
+		// The request is over, and with it its engine.
 		s.mu.Lock()
 		if s.busy == p {
 			s.busy = nil
