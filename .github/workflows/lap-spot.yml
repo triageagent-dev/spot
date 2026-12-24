@@ -1,0 +1,195 @@
+name: lap-spot
+
+# The laptop spot on Linux, Windows and Mac: one job per system. A tag lap-spot/v* publishes the kits.
+on:
+  push:
+    branches: ["main"]
+    tags: ["lap-spot/v*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lap-spot-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  # What a change can touch. A tag, or a push whose previous commit is unknown,
+  # changes everything. A job skipped here is not required: the last job passes.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      linux: ${{ steps.diff.outputs.linux }}
+      windows: ${{ steps.diff.outputs.windows }}
+      mac: ${{ steps.diff.outputs.mac }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          say() { for k in linux windows mac; do echo "$k=${!k}" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in linux windows mac; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          case "$GITHUB_EVENT_NAME" in
+            push) from="$BEFORE" ;;
+            pull_request) from="$BASE" ;;
+            *) all; exit 0 ;;
+          esac
+          if [ "$GITHUB_REF_TYPE" = tag ] || ! git cat-file -e "${from}^{commit}" 2>/dev/null; then
+            all; exit 0
+          fi
+          linux=false windows=false mac=false
+          while IFS= read -r f; do
+            case "$f" in
+              .github/workflows/lap-spot.yml|lap-spot/Makefile|lap-spot/*.go) linux=true windows=true mac=true ;;
+              lap-spot/linux/*) linux=true ;;
+              lap-spot/windows/*) windows=true ;;
+              lap-spot/macos/*) mac=true ;;
+              k8s-spot/cloud/*|k8s-spot/charts/*|k8s-spot/docs/*|k8s-spot/third_party/*|*.md) ;;
+              k8s-spot/*) linux=true windows=true mac=true ;;
+            esac
+          done < <(git diff --name-only "$from" "$GITHUB_SHA")
+          say
+
+  linux:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: true
+
+      - name: The installers refuse before they change anything
+        run: go test ./lap-spot
+
+      - name: The built spot reads this machine
+        working-directory: k8s-spot
+        run: |
+          go build -o triage-spot ./cmd/triage-agent
+          ./triage-spot --mode=host --host-health-check | tee check.json
+          jq -e '.reading.volumes | length > 0' check.json
+
+  windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: k8s-spot
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: true
+
+      - name: Test
+        run: go test ./hosthealth ./servicetable
+
+      - name: The built spot reads this machine
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go build -o triage-spot.exe ./cmd/triage-agent
+          # A Windows computer watches only the services marked for it, and a
+          # runner has none marked: name one that every runner has, so the
+          # selection is read from the real service manager.
+          $out = .\triage-spot.exe --mode=host --host-health-check --host-units=winmgmt
+          if ($LASTEXITCODE -ne 0) { throw 'the health check failed' }
+          $report = ($out -join "`n") | ConvertFrom-Json
+          $report.reading.errors
+          if (@($report.services) -notcontains 'winmgmt') { throw 'the named service was not selected' }
+          if (@($report.reading.volumes).Count -eq 0) { throw 'no drive read' }
+
+      - name: The installed service runs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ..\lap-spot\windows\install.ps1 -Binary "$PWD\triage-spot.exe"
+          Start-Sleep -Seconds 60
+          $log = "$env:ProgramData\triage-spot\agent.log"
+          Get-Content $log
+          if ((Get-Service triage-spot).Status -ne 'Running') { throw 'the service is not running' }
+          if (-not (Select-String -Quiet -Path $log -Pattern 'health check')) { throw 'no health check ran' }
+          Stop-Service triage-spot
+          ..\lap-spot\windows\uninstall.ps1 -Purge
+
+  mac:
+    needs: changes
+    if: needs.changes.outputs.mac == 'true'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: k8s-spot
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: true
+
+      - name: The built spot reads this machine
+        run: |
+          go build -o triage-spot ./cmd/triage-agent
+          sudo ./triage-spot --mode=host --host-health-check | tee check.json
+          jq -e '.reading.volumes | length > 0' check.json
+
+  # The one check a pull request must pass: a skipped job counts as passed.
+  lap-spot:
+    needs: [changes, linux, windows, mac]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job that ran passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
+
+  # A Mac builds every kit: the Mac's key helper is Swift.
+  publish:
+    needs: lap-spot
+    if: startsWith(github.ref, 'refs/tags/lap-spot/v')
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+
+      - name: Build and publish the kits
+        working-directory: lap-spot
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          go install github.com/google/go-containerregistry/cmd/crane@v0.20.6
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          echo "$TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin
+          VER="${GITHUB_REF_NAME#lap-spot/}-$(git rev-parse --short HEAD)"
+          make kits VER="$VER"
+          make publish VER="$VER"

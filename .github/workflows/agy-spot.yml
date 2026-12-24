@@ -1,0 +1,96 @@
+name: agy-spot
+
+# The spot that runs the Antigravity CLI: personal. Nothing is published here: the CLI comes with no licence to pass on, so its image goes to a private registry by hand (make push-agy).
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agy-spot-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  # What a change can touch. A tag, or a push whose previous commit is unknown,
+  # changes everything. A job skipped here is not required: the last job passes.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      agy: ${{ steps.diff.outputs.agy }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          say() { for k in agy; do echo "$k=${!k}" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in agy; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          case "$GITHUB_EVENT_NAME" in
+            push) from="$BEFORE" ;;
+            pull_request) from="$BASE" ;;
+            *) all; exit 0 ;;
+          esac
+          if [ "$GITHUB_REF_TYPE" = tag ] || ! git cat-file -e "${from}^{commit}" 2>/dev/null; then
+            all; exit 0
+          fi
+          agy=false
+          while IFS= read -r f; do
+            case "$f" in
+              .github/workflows/agy-spot.yml|agy-spot/*|go.mod|go.sum) agy=true ;;
+              internal/agyspot/*|internal/injected/*|internal/llm/*|internal/telemetry/*|internal/tracectx/*) agy=true ;;
+            esac
+          done < <(git diff --name-only "$from" "$GITHUB_SHA")
+          say
+
+  go:
+    needs: changes
+    if: needs.changes.outputs.agy == 'true'
+    name: Go build, vet, fmt, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Build
+        run: go build ./agy-spot/...
+
+      - name: Vet
+        run: go vet ./agy-spot/... ./internal/agyspot
+
+      - name: gofmt (fails if any file is unformatted)
+        run: |
+          fmt_out="$(gofmt -l agy-spot internal/agyspot)"
+          if [ -n "$fmt_out" ]; then
+            echo "The following files are not gofmt-formatted:"
+            echo "$fmt_out"
+            exit 1
+          fi
+
+      - name: Test
+        run: go test -race ./agy-spot/... ./internal/agyspot
+
+  # The one check a pull request must pass: a skipped job counts as passed.
+  agy-spot:
+    needs: [changes, go]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job that ran passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'

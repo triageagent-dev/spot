@@ -51,8 +51,8 @@ This repository contains two:
 
 | Path | Module | Notes |
 |---|---|---|
-| `.` | `github.com/triageagent-dev/spot-kits` | the controller |
-| `gcpevents/` | `github.com/triageagent-dev/spot-kits/gcpevents` | a Cloud Run function, deployed from source |
+| `.` | `github.com/triageagent-dev/spot` | the controller |
+| `gcpevents/` | `github.com/triageagent-dev/spot/k8s-spot/cloud/gcp` | a Cloud Run function, deployed from source |
 
 `gcpevents` is separate so that `gcloud functions deploy --source ./gcpevents`
 builds only the function. The consequence is that the root module's `./...` does

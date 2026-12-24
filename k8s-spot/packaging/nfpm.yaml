@@ -11,7 +11,7 @@ description: |
   Triage agent for a Linux host. Runs as a systemd service, discovers the
   host's systemd units as virtual apps and streams their state and metrics
   to the Triage core over an outbound WebSocket.
-homepage: https://github.com/triageagent-dev/spot-kits
+homepage: https://github.com/triageagent-dev/spot
 license: Apache-2.0
 contents:
   - src: ${BINARY}

@@ -125,7 +125,7 @@ func ConnectBearer(ctx context.Context, url string, bearer func(context.Context)
 	}
 	init := mcp.InitializeRequest{}
 	init.Params.ProtocolVersion = mcp.ProtocolVersion20251125
-	init.Params.ClientInfo = mcp.Implementation{Name: "tria-spot", Version: "1"}
+	init.Params.ClientInfo = mcp.Implementation{Name: "loop-spot", Version: "1"}
 	if _, err := cl.Initialize(ctx, init); err != nil {
 		_ = cl.Close()
 		return nil, fmt.Errorf("initialize: %w", err)

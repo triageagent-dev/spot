@@ -11,7 +11,7 @@ import (
 // into the core's memory cell, which the spot reads at start.
 func template(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("../../prompts/instruction.md")
+	b, err := os.ReadFile("../../loop-spot/prompts/instruction.md")
 	if err != nil {
 		t.Fatal(err)
 	}

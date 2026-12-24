@@ -466,7 +466,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
     <tr><td class="k">Model</td><td><code>--llm-auth injected</code>: the Anthropic client sends a fixed placeholder <code>x-api-key</code> to <code>https://api.anthropic.com</code> (or <code>--llm-base-url</code>) and the environment is not read. The egress policy of the actor has a rule for that host whose effect replaces the header with the key of a Secret (<code>ate-secret://&hellip;</code>), and only a request that carries the header is changed; the spot never holds the key. Anthropic provider only. Or <code>--llm-auth federation</code> with <code>--anthropic-identity-token-from-core</code>, which needs no key anywhere: at every exchange the spot asks the core for an identity token (<code>GET /v2/messenger/spot/link/identity-token</code> with its access token from hello), a short-lived JWT the core signs that says which spot of which workspace it is, and exchanges it at Anthropic for a short-lived access token it keeps in memory. The core signs one only for the audiences its policy names (<code>spots.identity</code>), and Anthropic checks it with the core's public keys, so one federation rule serves every spot. A task actor has no link and cannot use this mode. The key, vertex and file-token modes stay for the deployment runtime.</td></tr>
     <tr><td class="k">TLS</td><td>An <code>https</code> rule is intercepted by the egress gateway, which mints its certificates from its own CA. The template mounts a <code>systemInfo</code> volume with the trust bundle (<code>egress-mitm.ate.dev</code> and <code>system-roots.ate.dev</code>) at <code>/run/ate/egress-trust-bundle</code> and sets <code>SSL_CERT_FILE</code> to it, the one environment variable of the container and no credential. In-cluster names must be fully qualified (<code>&hellip;.svc.cluster.local</code>): the DNS relay forwards the name as asked, and no search domain completes it.</td></tr>
     <tr><td class="k">No credential</td><td>The actor holds no model key, no token file and no enrollment key. With <code>--actor-identity</code> (the core’s ADR-128) it holds no identity token either: every request to the gateway carries a placeholder bearer that the egress replaces with the platform’s token of the actor, the gateway asks the core who the actor is, and the identity token the core signs for the model goes from the core to the gateway only. Without it, with federation or <code>--llm-auth=gateway</code>, it holds, in memory and for minutes, the identity token the core signed (and with federation the access token that bought), and mounts no Secret or ConfigMap: connectors are given inline (<code>--connectors-json</code>), what ego checks on a request is put there by the egress policy, and the one-time enrollment key a spot needs for its first join (the core refuses a spot without one) is put on the join request by the egress too: the spot sends <code>X-Triage-Enroll-Key</code> with a placeholder (<code>--enroll-key-injected</code>) and the policy replaces it from a Secret. The one thing the actor keeps is its own key and certificate on <code>/state</code>.</td></tr>
-    <tr><td class="k">Install</td><td>The manifests in <code>deploy/substrate/</code> (one ActorTemplate and one EgressPolicy, with <code>&lt;placeholders&gt;</code>) are applied with the substrate CLI: <code>kubectl ate create actor-template -f</code>, <code>create actor &lt;actor-name&gt; -a &lt;atespace&gt; --template &lt;atespace&gt;/&lt;template-name&gt;</code>, <code>create egress-policy &lt;actor-name&gt; -a &lt;atespace&gt; -f</code>. The actor name is the core’s (it returns it with the spot key). The template names the image by digest, the flags, <code>/state</code> as a durable directory, the wake-up probe, the volume snapshot and the limits. The policy has one rule per destination the spot uses, the one for the model API replacing <code>x-api-key</code> with the key of a Secret (http for in-cluster names, https for the rest, hostnames only). The Helm chart installs the deployment runtime only.</td></tr>
+    <tr><td class="k">Install</td><td>The manifests in <code>loop-spot/deploy/substrate/</code> (one ActorTemplate and one EgressPolicy, with <code>&lt;placeholders&gt;</code>) are applied with the substrate CLI: <code>kubectl ate create actor-template -f</code>, <code>create actor &lt;actor-name&gt; -a &lt;atespace&gt; --template &lt;atespace&gt;/&lt;template-name&gt;</code>, <code>create egress-policy &lt;actor-name&gt; -a &lt;atespace&gt; -f</code>. The actor name is the core’s (it returns it with the spot key). The template names the image by digest, the flags, <code>/state</code> as a durable directory, the wake-up probe, the volume snapshot and the limits. The policy has one rule per destination the spot uses, the one for the model API replacing <code>x-api-key</code> with the key of a Secret (http for in-cluster names, https for the rest, hostnames only). The Helm chart installs the deployment runtime only.</td></tr>
   </table></div>
 </section>
 
@@ -593,7 +593,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
 
 <section id="s7">
   <div class="sechead"><span class="ord">07</span><h2>Flags</h2></div>
-  <p>Flags only. No credential is a flag value or an environment variable. <code>tria-spot version</code> prints the build.</p>
+  <p>Flags only. No credential is a flag value or an environment variable. <code>loop-spot version</code> prints the build.</p>
   <h3>Core and tools</h3>
   <div class="tablewrap"><table>
     <tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
@@ -1039,7 +1039,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
 
 <section id="s16">
   <div class="sechead"><span class="ord">16</span><h2>Chart</h2></div>
-  <p><code>charts/tria-spot</code> renders nothing unless <code>spot.enabled=true</code>. The chart fails to render when a required value is missing.</p>
+  <p><code>loop-spot/charts/loop-spot</code> renders nothing unless <code>spot.enabled=true</code>. The chart fails to render when a required value is missing.</p>
   <div class="tablewrap"><table>
     <tr><th>Part</th><th>Content</th></tr>
     <tr><td class="k">workload</td><td>Deployment, 1 replica, <code>Recreate</code>, read-only root, non-root, all capabilities dropped, runtime seccomp; a ServiceAccount; 100m/128Mi requested, 500m/512Mi limit.</td></tr>
@@ -1065,7 +1065,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
   </table></div>
 
   <h3>Lint</h3>
-  <p><code>make chart-lint</code> runs <code>helm lint</code> and <code>helm template</code> with the flag off (must render nothing) and with every values file in <code>charts/tria-spot/ci</code> (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (<code>spot.replicas: 0</code>), connectors. It checks that:</p>
+  <p><code>make chart-lint</code> runs <code>helm lint</code> and <code>helm template</code> with the flag off (must render nothing) and with every values file in <code>loop-spot/charts/loop-spot/ci</code> (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (<code>spot.replicas: 0</code>), connectors. It checks that:</p>
   <ul>
     <li>the pod has no <code>env</code>, no rule names Secrets, no ClusterRole renders, and the ServiceAccount token is not mounted;</li>
     <li>nothing in the pod is loosened for a shell, and each mode mounts and opens only its own;</li>
@@ -1104,7 +1104,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
 mkdir -p /tmp/spot/state &amp;&amp; umask 077
 printf '%s' "$CORE_TOKEN" &gt; /tmp/spot/core-token          # a token for a tenant identity
 printf '%s' "$ANTHROPIC_KEY" &gt; /tmp/spot/anthropic-key
-./bin/tria-spot --tenant &lt;tenant&gt; \
+./bin/loop-spot --tenant &lt;tenant&gt; \
   --core-mcp-url https://&lt;core-host&gt;/mcp \
   --core-token-file /tmp/spot/core-token --anthropic-key-file /tmp/spot/anthropic-key \
   --state-dir /tmp/spot/state \
@@ -1116,7 +1116,7 @@ printf '%s' "$ANTHROPIC_KEY" &gt; /tmp/spot/anthropic-key
   <div class="sechead"><span class="ord">19</span><h2>Layout</h2></div>
   <div class="tablewrap"><table>
     <tr><th>Directory</th><th>Purpose</th></tr>
-    <tr><td class="k"><code>cmd/tria-spot</code></td><td>Entrypoint: flags, wiring, <code>version</code></td></tr>
+    <tr><td class="k"><code>loop-spot/cmd/loop-spot</code></td><td>Entrypoint: flags, wiring, <code>version</code></td></tr>
     <tr><td class="k"><code>internal/config</code></td><td>Flags, validation, connectors file</td></tr>
     <tr><td class="k"><code>internal/llm</code></td><td>The model client (Anthropic SDK: key, federation, Vertex; Google GenAI SDK: key, Vertex), a scripted fake</td></tr>
     <tr><td class="k"><code>internal/tools</code></td><td>The model&rsquo;s tools: core, ego, connectors over MCP, <code>schedule_next</code>, <code>finish</code></td></tr>
@@ -1130,7 +1130,7 @@ printf '%s' "$ANTHROPIC_KEY" &gt; /tmp/spot/anthropic-key
     <tr><td class="k"><code>internal/corecli</code></td><td>The supervisor&rsquo;s own MCP client (<code>list_open_issues</code>, heartbeat, rooms)</td></tr>
     <tr><td class="k"><code>internal/edges</code></td><td>Edge detection between issue snapshots</td></tr>
     <tr><td class="k"><code>internal/ledger</code></td><td><code>/state/supervisor</code>: daily usage (in memory, written through), room cursors, status</td></tr>
-    <tr><td class="k"><code>charts/tria-spot</code></td><td>Helm chart</td></tr>
+    <tr><td class="k"><code>loop-spot/charts/loop-spot</code></td><td>Helm chart</td></tr>
     <tr><td class="k"><code>docs/adr</code></td><td>The decision records of this repo</td></tr>
   </table></div>
 </section>

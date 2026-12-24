@@ -1,4 +1,4 @@
-[![CI](https://github.com/triageagent-dev/spot-kits/actions/workflows/ci.yaml/badge.svg)](https://github.com/triageagent-dev/spot-kits/actions/workflows/ci.yaml)
+[![CI](https://github.com/triageagent-dev/spot/actions/workflows/k8s-spot.yml/badge.svg)](https://github.com/triageagent-dev/spot/actions/workflows/k8s-spot.yml)
 
 # Triage Agent
 
@@ -75,7 +75,7 @@ Scope observation by annotating namespaces with `triageagent.dev/tenant`, or by 
 **With a one-time agent key** (core ADR-090), one command does all of the steps below and needs no approval. The core returns it, filled in, when a host key is minted:
 
 ```bash
-curl -fsSL https://github.com/triageagent-dev/spot-kits/releases/latest/download/install.sh | sudo sh -s -- \
+curl -fsSL https://github.com/triageagent-dev/spot/releases/latest/download/install.sh | sudo sh -s -- \
   --core <core-host> --ca SHA256:<fp> --tenant <tenant-id> --name <cluster-name> --key tak_<id>_<secret>
 ```
 
@@ -86,7 +86,7 @@ It installs the release's deb or rpm after checking its SHA-256, writes `/etc/tr
 ```bash
 # 1. Download the binary for your architecture (amd64 or arm64) and check it.
 ARCH=amd64
-BASE=https://github.com/triageagent-dev/spot-kits/releases/latest/download
+BASE=https://github.com/triageagent-dev/spot/releases/latest/download
 curl -fLO "$BASE/triage-agent_linux_$ARCH"
 curl -fLO "$BASE/triage-agent_linux_sha256sums.txt"
 sha256sum --ignore-missing -c triage-agent_linux_sha256sums.txt
@@ -120,9 +120,9 @@ The core's agent CA fingerprint comes from `triagectl agent list`. `/etc/triage-
 
 ## Hardware health, Windows and macOS
 
-`--mode=host` also runs on Windows (a service) and macOS (a launchd daemon). On all three systems the disks, volumes, battery, memory, processor, graphics and the system itself are virtual apps. Every 15 minutes the agent reads the hardware and the faults of the last week, keeps a daily history on the computer, and sends a warning for what is failing and for what a trend says will fail. `make windows-kit` and `make macos-kit` build zips with installers; see `docs/windows.md`, `docs/macos.md` and `docs/adr/0024-host-health-windows-macos.md`. On Linux, NVMe wear needs `CAP_SYS_ADMIN`, which the packaged unit does not grant.
+`--mode=host` also runs on Windows (a service) and macOS (a launchd daemon). On all three systems the disks, volumes, battery, memory, processor, graphics and the system itself are virtual apps. Every 15 minutes the agent reads the hardware and the faults of the last week, keeps a daily history on the computer, and sends a warning for what is failing and for what a trend says will fail. `make windows-kit` and `make macos-kit` build zips with installers; see `../lap-spot/docs/windows.md`, `../lap-spot/docs/macos.md` and `docs/adr/0024-host-health-windows-macos.md`. On Linux, NVMe wear needs `CAP_SYS_ADMIN`, which the packaged unit does not grant.
 
-A laptop of a fleet can report over OTLP instead of holding a connection to the core (`--export-otlp-endpoint`). The core signs its certificate: with `--export-otlp-core` and a devices key of the workspace (`--export-otlp-token-file`) it enrols at `/events/devices/enroll` and renews at `/events/devices/renew`; the key is made in the computer's hardware where it can be and never leaves it. See `docs/windows.md` and `docs/macos.md`.
+A laptop of a fleet can report over OTLP instead of holding a connection to the core (`--export-otlp-endpoint`). The core signs its certificate: with `--export-otlp-core` and a devices key of the workspace (`--export-otlp-token-file`) it enrols at `/events/devices/enroll` and renews at `/events/devices/renew`; the key is made in the computer's hardware where it can be and never leaves it. See `../lap-spot/docs/windows.md` and `../lap-spot/docs/macos.md`.
 
 ## Local TUI and monitoring API
 
@@ -139,7 +139,7 @@ Every file attached to a release (binaries, deb and rpm packages, the SHA-256 su
 ```sh
 cosign verify-blob \
   --bundle triage-agent_linux_amd64.sigstore.json \
-  --certificate-identity-regexp '^https://github.com/triageagent-dev/spot-kits/\.github/workflows/ci\.yaml@refs/tags/v.*$' \
+  --certificate-identity-regexp '^https://github.com/triageagent-dev/spot/\.github/workflows/k8s-spot\.yml@refs/tags/v.*$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   triage-agent_linux_amd64
 ```
@@ -147,10 +147,10 @@ cosign verify-blob \
 The container image is signed by digest and carries a build-provenance attestation:
 
 ```sh
-cosign verify ghcr.io/triageagent-dev/spot-kits@sha256:<digest> \
-  --certificate-identity-regexp '^https://github.com/triageagent-dev/spot-kits/\.github/workflows/ci\.yaml@.*$' \
+cosign verify ghcr.io/triageagent-dev/k8s-spot@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/triageagent-dev/spot/\.github/workflows/k8s-spot\.yml@.*$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/triageagent-dev/spot-kits@sha256:<digest> --repo triageagent-dev/spot-kits
+gh attestation verify oci://ghcr.io/triageagent-dev/k8s-spot@sha256:<digest> --repo triageagent-dev/spot
 ```
 
 ## Development

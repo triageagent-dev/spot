@@ -15,7 +15,7 @@ set -eu
 
 # Stamped by the release job; a script run from a checkout passes --version.
 VERSION="@VERSION@"
-REPO="https://github.com/triageagent-dev/spot-kits/releases/download"
+REPO="https://github.com/triageagent-dev/spot/releases/download"
 
 CORE="" CA="" TENANT="" NAME="" KEY="" COLLECTORS="--log-metrics-enabled --use-metrics-enabled"
 
@@ -51,7 +51,7 @@ aarch64 | arm64) DEB_ARCH=arm64 RPM_ARCH=aarch64 ;;
 *) die "unsupported architecture $(uname -m)" ;;
 esac
 
-TAG="v${VERSION#v}"
+TAG="k8s-spot/v${VERSION#v}"
 PKGVER="${VERSION#v}"
 if command -v dpkg >/dev/null 2>&1; then
 	PKG="triage-agent_${PKGVER}_${DEB_ARCH}.deb"

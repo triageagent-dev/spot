@@ -3,8 +3,9 @@
 /cover.out
 *.test
 .DS_Store
-/charts/tria-spot/charts/
+/loop-spot/charts/loop-spot/charts/
 
 # Manifests, values and notes for real installs (cluster, tenant and host names). Never committed.
 /data/
-/cmd/spot-agy/kodata/
+/agy-spot/cmd/spot-agy/kodata/
+/lap-spot/bin/

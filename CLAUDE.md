@@ -4,7 +4,7 @@ Guidance for agents working in this repo.
 
 ## What this is
 
-`tria-spot` is the supervisor, the agent loop, the image and the chart for the
+`loop-spot` is the supervisor, the agent loop, the image and the chart for the
 spot (the core's ADR-095, and ADR-098 in `docs/adr`): an always-on teammate for one
 workspace of the Triage core, running as its own Go agent loop over the
 Anthropic Go SDK or the Google GenAI Go SDK, with tools taken from the core's MCP server and connectors.
@@ -17,7 +17,7 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
   `refactor:`, `test:`, `chore:`). Do NOT add `Co-Authored-By` trailers.
 - **Tests before commit.** Run `make check` (gofmt, `go vet`, golangci-lint if
   installed, `go test -race`, `helm lint` and `helm template` with every
-  `charts/tria-spot/ci/*-values.yaml`). Never commit a failing tree.
+  `loop-spot/charts/loop-spot/ci/*-values.yaml`). Never commit a failing tree.
 - **Push only when asked.** The remote `origin` is the public repository
   `triageagent-dev/spot`. Never push unasked, and never
   push a branch other than the one asked for. The image is built with ko only
@@ -41,10 +41,10 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
   `internal/tools`; the spot has no shell, no filesystem tools and no cluster
   RBAC.** Do not add a tool that runs a command, reads or writes a file, or
   fetches a URL.
-  The one program with a shell is another one and another image, `cmd/spot-agy`
+  The one program with a shell is another one and another image, `agy-spot/cmd/spot-agy`
   (`internal/agyspot`, the core's ADR-132): a personal spot's sandbox, for one
   person, that runs Google's Antigravity CLI and reaches no workspace, no cluster
-  and no core. Keep the two apart: `tria-spot` never imports `internal/agyspot`.
+  and no core. Keep the two apart: `loop-spot` never imports `internal/agyspot`.
 - **Model auth modes: key, federation, vertex, injected, gateway.** In federation mode
   never let `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_IDENTITY_TOKEN` or `ANTHROPIC_PROFILE` stay set: they outrank
@@ -62,7 +62,7 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
   (`core.verbs`) as the bound. Never make it the default.
 - **The system prompt is not in the image.** It is a memory cell of the core
   (kind `spot_system_identity`, id `--instruction-cell`), read once at start;
-  without it the spot does not run. The source text is `prompts/instruction.md`
+  without it the spot does not run. The source text is `loop-spot/prompts/instruction.md`
   and `make prompt-cell` renders the cell. Never embed it back.
 - **The prefix stays stable.** The tool list (sorted by name) and the system
   prompt are the cached prefix of every request. Nothing that changes between

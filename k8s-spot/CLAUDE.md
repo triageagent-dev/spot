@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is the per-cluster agent of the Triage Agent project — a Kubernetes controller that derives "virtual apps" from workload labels and annotations (`triageagent.dev/virtual-app`, `virtual-app-group`, `virtual-app-identity`, `tier`, `weight`, `domain`, `description`, `triage`, namespace key `triageagent.dev/tenant`), runs an OBI eBPF instrumenter plus log and resource metrics collectors, and pushes all of it to the core over an outbound WebSocket.
 
-The only remote is `origin`, https://github.com/triageagent-dev/spot-kits. Do
+The only remote is `origin`, https://github.com/triageagent-dev/spot. Do
 not add another remote or push without being asked.
 
 ## Terminology: core vs agent
@@ -18,7 +18,7 @@ messages and UI strings:
   from workload labels and annotations and streams their state, Kubernetes
   Warning events and eBPF RED/USE metrics to the core over an outbound
   WebSocket. Repo
-  `triageagent-dev/spot-kits`, chart
+  `triageagent-dev/spot`, chart
   `charts/triage-agent` in this repo, release `triage-agent`.
 - **core** — the central triage controller in the sibling repo
   `~/code/triageagent-dev/core` (`github.com/triageagent-dev/core`), chart

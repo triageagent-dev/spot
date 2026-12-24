@@ -30,7 +30,7 @@ import (
 	"github.com/triageagent-dev/spot/k8s-spot/winlive"
 )
 
-// windowsServiceName is the name packaging/windows/install.ps1 registers.
+// windowsServiceName is the name lap-spot/windows/install.ps1 registers.
 const windowsServiceName = "triage-spot"
 
 // servicePoll is how often the service list is read; Windows sends no change

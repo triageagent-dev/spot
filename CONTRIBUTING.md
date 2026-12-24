@@ -27,11 +27,11 @@ when it is installed.
 
 ```bash
 make check    # everything below
-make build    # bin/tria-spot
+make build    # bin/loop-spot
 ```
 
 `make check` runs `gofmt -l .` (must print nothing), `go vet ./...`, `golangci-lint run ./...` if the binary is
-installed, `go test -race ./...`, and `helm lint` plus `helm template` with every `charts/tria-spot/ci/*-values.yaml`.
+installed, `go test -race ./...`, and `helm lint` plus `helm template` with every `loop-spot/charts/loop-spot/ci/*-values.yaml`.
 
 ## Building the image
 

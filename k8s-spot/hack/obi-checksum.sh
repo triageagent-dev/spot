@@ -10,7 +10,7 @@
 #   hack/obi-checksum.sh --write   recompute and store it
 set -euo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "$0")/.."
 
 dir=third_party/obi
 file=$dir/CHECKSUM

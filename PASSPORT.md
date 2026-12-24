@@ -1,14 +1,14 @@
-# Application Passport — tria-spot
+# Application Passport — loop-spot
 
 ## 1. Identity
 
 | Field | Value |
 | --- | --- |
-| Component | tria-spot |
+| Component | loop-spot |
 | Description | Always-on agent for one workspace of the Triage core: a supervisor wakes its own Go agent loop in turns, the loop calls a model (Anthropic or Gemini) and runs tools taken from MCP servers (the core, ego, connectors) |
 | Repository | github.com/triageagent-dev/spot (public) |
 | Image registry | ghcr.io/triageagent-dev/spot |
-| Chart registry | oci://ghcr.io/triageagent-dev/charts/tria-spot |
+| Chart registry | oci://ghcr.io/triageagent-dev/loop-spot/charts/loop-spot |
 | Version | commit 7fac342 (no release tag yet); chart 0.1.0, appVersion 0.1.0 |
 | Owner | Repository maintainer (CODEOWNERS) |
 | License | Apache-2.0 |
@@ -34,7 +34,7 @@
 
 | Field | Value |
 | --- | --- |
-| Form | Container image + Helm chart (`charts/tria-spot`, renders nothing unless `spot.enabled=true`) |
+| Form | Container image + Helm chart (`loop-spot/charts/loop-spot`, renders nothing unless `spot.enabled=true`) |
 | Language | Go 1.27 (toolchain go1.27.3) |
 | Build tool | ko (no Dockerfile, no Docker); CGO disabled, trimpath, stripped |
 | Base image | gcr.io/distroless/static@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99 |
@@ -88,7 +88,7 @@
 | Model credential | `/secrets/anthropic/<key>` or `/secrets/gemini/<key>` Secret file (key mode); `/var/run/secrets/anthropic.com/token` projected token (federation); ServiceAccount annotation for Workload Identity (vertex) |
 | Telemetry credential | `/secrets/otel/<key>` Secret file, mode 0440 |
 | Connector credentials | None held by the spot |
-| Connector list | ConfigMap at `/etc/tria-spot/connectors/connectors.json`: names, URLs, tool names, hints |
+| Connector list | ConfigMap at `/etc/loop-spot/connectors/connectors.json`: names, URLs, tool names, hints |
 | Pod environment variables | None rendered by the chart |
 | Filesystem scope | `/state/supervisor` (usage counter, room cursors, session flag, status.json), `/tmp` |
 | Google Cloud | Vertex AI caller role on the bound Google service account (vertex mode, operator-provided) |

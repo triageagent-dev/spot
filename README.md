@@ -2,6 +2,22 @@
 
 # spot
 
+Every spot of the [Triage core](https://triageagent.dev) in one repository. A
+spot joins the core, does its job and reports back.
+
+| Type | Sub-types | Folder | Release tag |
+|---|---|---|---|
+| **k8s-spot** | k8s, otlp, ebpf, lin-host, cloud (gcp, prometheus) | [k8s-spot](k8s-spot) | `k8s-spot/v*` |
+| **lap-spot** | linux, windows, mac | [lap-spot](lap-spot) | `lap-spot/v*` |
+| **loop-spot** | reflection, reasoning, rsi | [loop-spot](loop-spot) | `loop-spot/v*` |
+| **agy-spot** | personal | [agy-spot](agy-spot) | none, built by hand |
+
+Each type has a workflow of its own in `.github/workflows` and runs only when its
+code changes. `lap-spot` is the program of `k8s-spot` in host mode with an
+installer for each system. `loop-spot` and `agy-spot` share `internal/`.
+
+# loop-spot
+
 An always-on teammate for one workspace of the [Triage core](https://triageagent.dev).
 
 The spot runs in a pod, wakes when the core reports something or someone
@@ -12,7 +28,7 @@ works only through tools. It has no shell, no filesystem and no cluster RBAC.
 ## Install
 
 ```sh
-helm install my-spot oci://ghcr.io/triageagent-dev/charts/tria-spot \
+helm install my-spot oci://ghcr.io/triageagent-dev/loop-spot/charts/loop-spot \
   --namespace spots --create-namespace --values values.yaml
 ```
 
@@ -43,7 +59,7 @@ spot key in the core (label `my-spot`), you put it in the Secret
 in `/state`. The core's `spot-instruction` cell must exist first (`make
 prompt-cell`). Every other credential is a file from a Secret. Egress is an
 allow list. Each
-setting is explained in [values.yaml](charts/tria-spot/values.yaml).
+setting is explained in [values.yaml](loop-spot/charts/loop-spot/values.yaml).
 
 ## Schedule
 
@@ -59,7 +75,7 @@ temporal` fails to render. See the specification.
 `--runtime substrate` (the core's ADR-107) runs the spot as an actor: it is
 suspended while it is idle and holds no credential of any kind. The model auth
 is `injected` (the spot sends a placeholder key and the egress policy puts the real one on the request from a Secret), the core identity is the
-certificate, and the install is the two manifests in `deploy/substrate/` (an
+certificate, and the install is the two manifests in `loop-spot/deploy/substrate/` (an
 ActorTemplate and an EgressPolicy) applied with the substrate CLI; the Helm
 chart installs the deployment runtime only. The spot serves `/readyz` and
 `/frame` on port 80, talks to the core in requests and reports when it is idle.
@@ -67,7 +83,7 @@ See the specification.
 
 ## A personal spot with the Antigravity CLI
 
-`cmd/spot-agy` is another program with an image of its own: a personal spot's
+`agy-spot/cmd/spot-agy` is another program with an image of its own: a personal spot's
 sandbox on Agent Substrate that runs Google's Antigravity CLI (`agy`), with its
 shell, files, web search and page reading. The core drives it over the part of
 the Gemini Interactions API it speaks to a managed agent (`internal/agyspot`) and

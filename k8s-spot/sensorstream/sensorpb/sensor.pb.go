@@ -950,7 +950,7 @@ const file_triageagent_sensor_v1_sensor_proto_rawDesc = "" +
 	"\x03Ack\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq2j\n" +
 	"\rSensorService\x12Y\n" +
-	"\x06Stream\x12$.triageagent.sensor.v1.StreamRequest\x1a%.triageagent.sensor.v1.StreamResponse(\x010\x01BEZCgithub.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb;sensorpbb\x06proto3"
+	"\x06Stream\x12$.triageagent.sensor.v1.StreamRequest\x1a%.triageagent.sensor.v1.StreamResponse(\x010\x01BIZGgithub.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb;sensorpbb\x06proto3"
 
 var (
 	file_triageagent_sensor_v1_sensor_proto_rawDescOnce sync.Once

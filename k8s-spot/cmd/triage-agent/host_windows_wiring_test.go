@@ -141,7 +141,7 @@ func TestWindowsHostSendsComponentsAndFindings(t *testing.T) {
 
 func TestSimulatedFindingsAreMarked(t *testing.T) {
 	o := windowsLikeOptions(t)
-	o.healthFile = filepath.Join("..", "..", "packaging", "windows", "sample-failing.json")
+	o.healthFile = filepath.Join("..", "..", "..", "lap-spot", "windows", "sample-failing.json")
 	if err := o.validate(); err != nil {
 		t.Fatal(err)
 	}

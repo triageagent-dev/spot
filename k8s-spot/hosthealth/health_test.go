@@ -72,7 +72,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestSampleReadingGivesFindings(t *testing.T) {
-	s, err := File(filepath.Join("..", "packaging", "windows", "sample-failing.json"))(context.Background())
+	s, err := File(filepath.Join("..", "..", "lap-spot", "windows", "sample-failing.json"))(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

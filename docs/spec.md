@@ -107,7 +107,7 @@ The core keeps the spot’s schedule (the core’s ADR-106): the spot decides wh
 | Model | `--llm-auth injected`: the Anthropic client sends a fixed placeholder `x-api-key` to `https://api.anthropic.com` (or `--llm-base-url`) and the environment is not read. The egress policy of the actor has a rule for that host whose effect replaces the header with the key of a Secret (`ate-secret://…`), and only a request that carries the header is changed; the spot never holds the key. Anthropic provider only. Or `--llm-auth federation` with `--anthropic-identity-token-from-core`, which needs no key anywhere: at every exchange the spot asks the core for an identity token (`GET /v2/messenger/spot/link/identity-token` with its access token from hello), a short-lived JWT the core signs that says which spot of which workspace it is, and exchanges it at Anthropic for a short-lived access token it keeps in memory. The core signs one only for the audiences its policy names (`spots.identity`), and Anthropic checks it with the core's public keys, so one federation rule serves every spot. A task actor has no link and cannot use this mode. The key, vertex and file-token modes stay for the deployment runtime. |
 | TLS | An `https` rule is intercepted by the egress gateway, which mints its certificates from its own CA. The template mounts a `systemInfo` volume with the trust bundle (`egress-mitm.ate.dev` and `system-roots.ate.dev`) at `/run/ate/egress-trust-bundle` and sets `SSL_CERT_FILE` to it, the one environment variable of the container and no credential. In-cluster names must be fully qualified (`….svc.cluster.local`): the DNS relay forwards the name as asked, and no search domain completes it. |
 | No credential | The actor holds no model key, no token file and no enrollment key. With `--actor-identity` (the core's ADR-128) it holds no identity token either: every request to the gateway carries a placeholder bearer that the egress replaces with the platform's token of the actor, the gateway asks the core who the actor is, and the identity token the core signs for the model goes from the core to the gateway only. Without it, with federation or `--llm-auth=gateway`, it holds, in memory and for minutes, the identity token the core signed (and with federation the access token that bought), and mounts no Secret or ConfigMap: connectors are given inline (`--connectors-json`), what ego checks on a request is put there by the egress policy, and the one-time enrollment key a spot needs for its first join (the core refuses a spot without one) is put on the join request by the egress too: the spot sends `X-Triage-Enroll-Key` with a placeholder (`--enroll-key-injected`) and the policy replaces it from a Secret. The one thing the actor keeps is its own key and certificate on `/state`. |
-| Install | The manifests in `deploy/substrate/` (one ActorTemplate and one EgressPolicy, with `<placeholders>`) are applied with the substrate CLI: `kubectl ate create actor-template -f`, `create actor <actor-name> -a <atespace> --template <atespace>/<template-name>`, `create egress-policy <actor-name> -a <atespace> -f`. The actor name is the core’s (it returns it with the spot key). The template names the image by digest, the flags, `/state` as a durable directory, the wake-up probe, the volume snapshot and the limits. The policy has one rule per destination the spot uses, the one for the model API replacing `x-api-key` with the key of a Secret (http for in-cluster names, https for the rest, hostnames only). The Helm chart installs the deployment runtime only. |
+| Install | The manifests in `loop-spot/deploy/substrate/` (one ActorTemplate and one EgressPolicy, with `<placeholders>`) are applied with the substrate CLI: `kubectl ate create actor-template -f`, `create actor <actor-name> -a <atespace> --template <atespace>/<template-name>`, `create egress-policy <actor-name> -a <atespace> -f`. The actor name is the core’s (it returns it with the spot key). The template names the image by digest, the flags, `/state` as a durable directory, the wake-up probe, the volume snapshot and the limits. The policy has one rule per destination the spot uses, the one for the model API replacing `x-api-key` with the key of a Secret (http for in-cluster names, https for the rest, hostnames only). The Helm chart installs the deployment runtime only. |
 
 ## The model
 
@@ -197,7 +197,7 @@ The model is offered tools named `<server>__<tool>`, sorted, with the server’s
 
 ## Flags
 
-Flags only. No credential is a flag value or an environment variable. `tria-spot version` prints the build.
+Flags only. No credential is a flag value or an environment variable. `loop-spot version` prints the build.
 
 ### Core and tools
 
@@ -249,7 +249,7 @@ Flags only. No credential is a flag value or an environment variable. `tria-spot
 |---|---|---|
 | `--max-steps` | `40` | model requests per wake |
 | `--recall-first` | `true` | hold every tool but the memory and room reads until the spot has searched its notes in the wake |
-| `--instruction-cell` | `spot-instruction` | id of the core’s memory cell (kind `spot_system_identity`) that holds the system prompt template; read once at start with `get_memory_cell` and retried for two minutes, after which the spot exits. `make prompt-cell` prints the cell from `prompts/instruction.md` |
+| `--instruction-cell` | `spot-instruction` | id of the core’s memory cell (kind `spot_system_identity`) that holds the system prompt template; read once at start with `get_memory_cell` and retried for two minutes, after which the spot exits. `make prompt-cell` prints the cell from `loop-spot/prompts/instruction.md` |
 | `--post-gate` | `true` | hold say_in_workspace and comment_on_issue until the spot has read the core's memory about its subject and written a note in the wake |
 | `--fence-results` | `true` | wrap every core and connector tool result in a data tag with a random id, so text from outside is marked as data and cannot close the tag |
 | `--max-turn-tokens` | `150000` | billable tokens per wake (input without cache reads, output, cache writes); past it the model is told to wrap up; 0 = none |
@@ -464,7 +464,7 @@ Logs carry what happened, never what was said.
 
 ## Chart
 
-`charts/tria-spot` renders nothing unless `spot.enabled=true`. The chart fails to render when a required value is missing.
+`loop-spot/charts/loop-spot` renders nothing unless `spot.enabled=true`. The chart fails to render when a required value is missing.
 
 | Part | Content |
 |---|---|
@@ -492,7 +492,7 @@ Egress only; nothing in. It allows cluster DNS, the model API, the core, the con
 
 ### Lint
 
-`make chart-lint` runs `helm lint` and `helm template` with the flag off (must render nothing) and with every values file in `charts/tria-spot/ci` (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (`spot.replicas: 0`), connectors. It checks that:
+`make chart-lint` runs `helm lint` and `helm template` with the flag off (must render nothing) and with every values file in `loop-spot/charts/loop-spot/ci` (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (`spot.replicas: 0`), connectors. It checks that:
 
 - the pod has no `env`, no rule names Secrets, no ClusterRole renders, and the ServiceAccount token is not mounted;
 - nothing in the pod is loosened for a shell, and each mode mounts and opens only its own;
@@ -533,7 +533,7 @@ make build
 mkdir -p /tmp/spot/state && umask 077
 printf '%s' "$CORE_TOKEN" > /tmp/spot/core-token          # a token for a tenant identity
 printf '%s' "$ANTHROPIC_KEY" > /tmp/spot/anthropic-key
-./bin/tria-spot --tenant <tenant> \
+./bin/loop-spot --tenant <tenant> \
   --core-mcp-url https://<core-host>/mcp \
   --core-token-file /tmp/spot/core-token --anthropic-key-file /tmp/spot/anthropic-key \
   --state-dir /tmp/spot/state \
@@ -546,21 +546,21 @@ The spot reaches no cluster unless `--connectors-file` names a connector. `Ctrl-
 
 | Directory | Purpose |
 |---|---|
-| `cmd/tria-spot` | Entrypoint: flags, wiring, `version` |
+| `loop-spot/cmd/loop-spot` | Entrypoint: flags, wiring, `version` |
 | `internal/config` | Flags, validation, connectors file |
 | `internal/llm` | The model client (Anthropic SDK: key, federation, Vertex; Google GenAI SDK: key, Vertex), a scripted fake |
 | `internal/tools` | The model’s tools: core, ego, connectors over MCP, `schedule_next`, `finish` |
 | `internal/mcptools` | The MCP session the tools use (raw `tools/list` and `tools/call`) |
 | `internal/agent` | One turn: the loop (`RunLoop`, which does no I/O), steps, injection, results, the tasks the turn asked for |
 | `internal/telemetry` | Spans to ego over OTLP/HTTP |
-| `internal/prompt` | Renders the system prompt from its template (read from the core at start; the source is `prompts/instruction.md`) and builds turn prompts |
+| `internal/prompt` | Renders the system prompt from its template (read from the core at start; the source is `loop-spot/prompts/instruction.md`) and builds turn prompts |
 | `internal/supervisor` | The wake loop, edges, the wakes the core asks for, ceilings, heartbeat, status; the lanes and the tasks, and the table of what the spot has in hand that the core’s controls act on |
 | `internal/schedule` | The `schedule_next` request, clamped; the next wake and the promise after a turn |
 | `internal/triggers` | The core’s websocket trigger stream |
 | `internal/corecli` | The supervisor’s own MCP client (`list_open_issues`, heartbeat, rooms) |
 | `internal/edges` | Edge detection between issue snapshots |
 | `internal/ledger` | `/state/supervisor`: daily usage (in memory, written through), room cursors, status |
-| `charts/tria-spot` | Helm chart |
+| `loop-spot/charts/loop-spot` | Helm chart |
 | `docs/adr` | The decision records of this repo |
 
 ## Verified and not verified

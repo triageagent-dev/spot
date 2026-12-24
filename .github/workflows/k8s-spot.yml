@@ -1,0 +1,523 @@
+name: k8s-spot
+
+# The cluster infra spot: k8s, otlp, ebpf and lin-host are one program; each cloud connector is a module of its own. A tag k8s-spot/v* releases it.
+on:
+  push:
+    branches: ["main"]
+    tags: ["k8s-spot/v*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-spot-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  # What a change can touch. A tag, or a push whose previous commit is unknown,
+  # changes everything. A job skipped here is not required: the last job passes.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      gcp: ${{ steps.diff.outputs.gcp }}
+      prometheus: ${{ steps.diff.outputs.prometheus }}
+      chart: ${{ steps.diff.outputs.chart }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          say() { for k in code gcp prometheus chart; do echo "$k=${!k}" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in code gcp prometheus chart; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          case "$GITHUB_EVENT_NAME" in
+            push) from="$BEFORE" ;;
+            pull_request) from="$BASE" ;;
+            *) all; exit 0 ;;
+          esac
+          if [ "$GITHUB_REF_TYPE" = tag ] || ! git cat-file -e "${from}^{commit}" 2>/dev/null; then
+            all; exit 0
+          fi
+          code=false gcp=false prometheus=false chart=false
+          while IFS= read -r f; do
+            case "$f" in
+              .github/workflows/k8s-spot.yml) code=true gcp=true prometheus=true chart=true ;;
+              k8s-spot/cloud/gcp/*) gcp=true ;;
+              k8s-spot/cloud/prometheus/*) prometheus=true ;;
+              k8s-spot/charts/*|k8s-spot/hack/chart-test/*) chart=true ;;
+              k8s-spot/docs/*|*.md) ;;
+              k8s-spot/*) code=true ;;
+            esac
+          done < <(git diff --name-only "$from" "$GITHUB_SHA")
+          say
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: k8s-spot
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - run: make obi-verify
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: true
+
+      # The build without -tags obi (the image for the controller and the OTLP
+      # role, the default image) must not link OBI at all, so it builds without the
+      # generated eBPF bindings. Every file that imports OBI carries the obi tag.
+      - name: The plain build links no OBI
+        run: |
+          if go list -deps ./cmd/triage-agent | grep -q '^go.opentelemetry.io/obi'; then
+            echo "the build without -tags obi imports OBI:"
+            go list -deps ./cmd/triage-agent | grep '^go.opentelemetry.io/obi' | head
+            exit 1
+          fi
+
+      # third_party/obi is a vendored, checked-in copy of OBI's source; its
+      # bpf2go-generated Go bindings (*_bpfel.{go,o}, gitignored per
+      # third_party/obi/.gitignore) are not committed, so this checkout
+      # starts without them. The -tags obi build and vet need them (without
+      # generation they fail with "undefined: BpfTcpLargeBufferT" etc.).
+      # `git rev-parse HEAD:third_party/obi` hashes exactly the
+      # committed (patched) vendor tree — go.mod/go.sum/*.c/*.h included, the
+      # gitignored generated output excluded by construction — so the cache
+      # key changes only when there is actually something new to generate.
+      - name: Hash the vendored OBI tree
+        id: obi-tree
+        run: echo "hash=$(git rev-parse HEAD:k8s-spot/third_party/obi)" >> "$GITHUB_OUTPUT"
+
+      # Restores prior codegen output keyed on that hash. On a hit, `make
+      # obi-generate` below is skipped entirely (no Docker pull needed). On a
+      # miss (OBI version bump, or the very first run), `make obi-generate`
+      # both generates AND populates the cache for every run after this one —
+      # third_party/obi's own Makefile also tracks these via *_bpfel.go.d, so
+      # even a same-key rerun without cache would no-op on the second call.
+      - name: Cache OBI eBPF codegen
+        id: obi-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.go
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.o
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.go.d
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.go
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.o
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.go.d
+          key: obi-codegen-${{ steps.obi-tree.outputs.hash }}
+
+      # Docker-only, and only actually runs on a cache miss — see `make
+      # obi-generate` (Makefile) and hack/build-obi.sh for the same
+      # step run locally. ubuntu-latest ships Docker Engine preinstalled and
+      # running; the generator image (ghcr.io/open-telemetry/obi-generator,
+      # pinned in third_party/obi/Makefile's GEN_IMG) is public — no login,
+      # no secret, needed to pull it.
+      - name: Generate OBI eBPF bindings
+        if: steps.obi-cache.outputs.cache-hit != 'true'
+        run: make obi-generate
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      # The tests gate a merge: they build a fake Kubernetes client, so they
+      # need no cluster and no downloaded test binaries.
+      - name: Test
+        run: go test -race ./...
+
+      # The files that import OBI carry the obi tag, so the tests above leave
+      # them out; this run vets the tagged build and runs the tests of those
+      # files (it needs the bindings generated above). The other tests of the
+      # package assume the stub eBPF role (host mode, for one, then registers a
+      # real one on linux), so they run in the plain build only.
+      - name: Vet and test with -tags obi
+        run: |
+          go vet -tags obi ./cmd/triage-agent
+          TESTS=$(grep -l '^//go:build obi' cmd/triage-agent/*_test.go | xargs grep -h -o '^func Test[A-Za-z0-9_]*' | sed 's/func //' | paste -sd'|' -)
+          go test -race -tags obi -run "^(${TESTS})$" ./cmd/triage-agent
+
+      # Host mode's hardware reading calls the kernel and journalctl.
+      - name: The agent reads this machine
+        run: |
+          go run ./cmd/triage-agent --mode=host --host-health-check | tee check.json
+          jq -e '.reading.volumes | length > 0' check.json
+
+      # third_party/obi is its own module (the root's `./...` does not reach
+      # it), and this repo patches its HTTP/2 and gRPC decoding, so that
+      # package's tests run here too. They need the generated bindings above.
+      - name: Test the vendored OBI HTTP/2 decoding
+        working-directory: k8s-spot/third_party/obi
+        run: go test -race ./pkg/ebpf/common/ ./pkg/internal/ebpf/bhpack/
+
+  cloud-gcp:
+    needs: changes
+    if: needs.changes.outputs.gcp == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: k8s-spot/cloud/gcp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/cloud/gcp/go.mod
+          cache: true
+          cache-dependency-path: k8s-spot/cloud/gcp/go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test ./...
+
+  cloud-prometheus:
+    needs: changes
+    if: needs.changes.outputs.prometheus == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: k8s-spot/cloud/prometheus
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/cloud/prometheus/go.mod
+          cache: false
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -race ./...
+
+  chart:
+    needs: changes
+    if: needs.changes.outputs.chart == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: k8s-spot
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: false
+
+      - name: Install kubeconform
+        run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
+
+      - name: Render and validate the chart
+        run: hack/chart-test/run.sh
+
+  # The one check a pull request must pass: a skipped job counts as passed.
+  k8s-spot:
+    needs: [changes, test, cloud-gcp, cloud-prometheus, chart]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job that ran passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
+
+  image:
+    needs: [test, changes]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/k8s-spot/v')
+    permissions:
+      contents: read
+      packages: write
+      # keyless cosign signing and build-provenance attestation (OIDC)
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: k8s-spot
+    steps:
+      # Full history and tags: the image version below counts commits since the
+      # last tag, as the Makefile does.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: true
+
+      # .ko.yaml builds with -tags obi, so this job needs the same generated
+      # eBPF bindings as the test job above (same comments apply). The cache
+      # key matches that job's, so this restores what it already generated
+      # instead of pulling the generator image again.
+      - name: Hash the vendored OBI tree
+        id: obi-tree
+        run: echo "hash=$(git rev-parse HEAD:k8s-spot/third_party/obi)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache OBI eBPF codegen
+        id: obi-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.go
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.o
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.go.d
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.go
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.o
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.go.d
+          key: obi-codegen-${{ steps.obi-tree.outputs.hash }}
+
+      - name: Generate OBI eBPF bindings
+        if: steps.obi-cache.outputs.cache-hit != 'true'
+        run: make obi-generate
+
+      - uses: ko-build/setup-ko@d006021bd0c28d1ce33a07e7943d48b079944c8d # v0.9
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Build and push
+        id: ko
+        env:
+          KO_DOCKER_REPO: ghcr.io/${{ github.repository_owner }}/k8s-spot
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          # Every image carries v<major>.<minor>.<commits since the last tag>-<sha>,
+          # the version `make ko-push` gives it (Makefile VER), next to the bare sha.
+          LAST_TAG=$(git describe --tags --abbrev=0 --match 'k8s-spot/v*' 2>/dev/null || true)
+          BASE="${LAST_TAG#k8s-spot/v}"
+          BASE="${BASE:-2.3.0}"
+          COMMITS=$(git rev-list ${LAST_TAG:+$LAST_TAG..}HEAD --count)
+          VER="v${BASE%.*}.${COMMITS}-${SHA}"
+          TAGS="$SHA,$VER"
+          # .ko.yaml stamps these into the binary via -ldflags, and ko fails the
+          # build outright if any is unset ("template: map has no entry for key
+          # VERSION") — they are required, not optional. An untagged build stamps
+          # its version so the image still identifies itself.
+          export GIT_COMMIT="$SHA"
+          export BUILD_DATE="$(date -u '+%Y-%m-%d')"
+          export VERSION="$VER"
+          if [[ "$GITHUB_REF" == refs/tags/k8s-spot/v* ]]; then
+            export VERSION="${GITHUB_REF_NAME#k8s-spot/v}"
+            MAJOR_MINOR="${VERSION%.*}"
+            MAJOR="${MAJOR_MINOR%.*}"
+            TAGS="$TAGS,v$VERSION,$VERSION,$MAJOR_MINOR,$MAJOR"
+          fi
+          TAGS="$TAGS,latest"
+          ko build \
+            --tags="$TAGS" \
+            --bare \
+            --platform=linux/amd64,linux/arm64 \
+            --image-label org.opencontainers.image.revision=$(git rev-parse HEAD) \
+            --image-label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            ./cmd/triage-agent > "$RUNNER_TEMP/ko-ref.txt"
+          # ko prints the pushed reference, <repo>@sha256:<digest>, on stdout.
+          REF="$(tail -n1 "$RUNNER_TEMP/ko-ref.txt")"
+          echo "digest=${REF##*@}" >> "$GITHUB_OUTPUT"
+          # The image with OBI (hack/ko-obi/.ko.yaml, -tags obi) for the eBPF
+          # DaemonSet: <repo>-obi, same tags. The image above is built without
+          # OBI (.ko.yaml) and runs the controller and the OTLP role.
+          KO_CONFIG_PATH=hack/ko-obi KO_DOCKER_REPO="${KO_DOCKER_REPO}-obi" ko build \
+            --tags="$TAGS" \
+            --bare \
+            --platform=linux/amd64,linux/arm64 \
+            --image-label org.opencontainers.image.revision=$(git rev-parse HEAD) \
+            --image-label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            ./cmd/triage-agent > "$RUNNER_TEMP/ko-ref-obi.txt"
+          REF="$(tail -n1 "$RUNNER_TEMP/ko-ref-obi.txt")"
+          echo "digest_obi=${REF##*@}" >> "$GITHUB_OUTPUT"
+
+      # Sign and attest by digest, never by tag: a tag can move.
+      - name: Sign the image
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot
+          DIGEST: ${{ steps.ko.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Sign the image with OBI
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot-obi
+          DIGEST: ${{ steps.ko.outputs.digest_obi }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest image build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/k8s-spot
+          subject-digest: ${{ steps.ko.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest build provenance of the image with OBI
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/k8s-spot-obi
+          subject-digest: ${{ steps.ko.outputs.digest_obi }}
+          push-to-registry: true
+
+      # The Helm chart next to the image, on release tags only: the core's
+      # install command pulls oci://ghcr.io/<owner>/charts/triage-agent by
+      # default. The packaged chart defaults to the image this job just
+      # pushed; the chart in the repo keeps its placeholder.
+      - name: Publish the Helm chart
+        if: startsWith(github.ref, 'refs/tags/k8s-spot/v')
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#k8s-spot/v}"
+          CHART="$RUNNER_TEMP/chart"
+          cp -R charts/triage-agent "$CHART"
+          sed -i "s#^  repository: .*#  repository: ${IMAGE}#; s#^  tag: \"\".*#  tag: \"${VERSION}\"#" "$CHART/values.yaml"
+          grep -q "^  repository: ${IMAGE}$" "$CHART/values.yaml"
+          grep -q "^  tag: \"${VERSION}\"$" "$CHART/values.yaml"
+          helm package "$CHART" --version "$VERSION" --app-version "$VERSION" -d "$RUNNER_TEMP"
+          echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          helm push "$RUNNER_TEMP"/triage-agent-*.tgz "oci://ghcr.io/${OWNER,,}/charts"
+
+  release:
+    needs: [test, image]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/k8s-spot/v')
+    permissions:
+      contents: write
+      # keyless cosign signing and build-provenance attestation (OIDC)
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: k8s-spot
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: true
+
+      # Every build of ./cmd/triage-agent needs the generated eBPF bindings:
+      # the untagged files (ebpf_config.go, ebpf_metrics.go) import OBI
+      # packages that reference them, not only the -tags obi host build.
+      # Same cache and key as the test and image jobs above.
+      - name: Hash the vendored OBI tree
+        id: obi-tree
+        run: echo "hash=$(git rev-parse HEAD:k8s-spot/third_party/obi)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache OBI eBPF codegen
+        id: obi-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.go
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.o
+            k8s-spot/third_party/obi/pkg/**/*_bpfel.go.d
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.go
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.o
+            k8s-spot/third_party/obi/pkg/**/*_bpfeb.go.d
+          key: obi-codegen-${{ steps.obi-tree.outputs.hash }}
+
+      - name: Generate OBI eBPF bindings
+        if: steps.obi-cache.outputs.cache-hit != 'true'
+        run: make obi-generate
+
+      - name: Build release binaries
+        run: |
+          mkdir -p dist
+          VERSION="${GITHUB_REF_NAME#k8s-spot/}"
+          LDFLAGS="-s -w -X main.version=${VERSION} -X main.gitCommit=$(git rev-parse --short HEAD) -X main.buildDate=$(date -u '+%Y-%m-%d')"
+          for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${platform%/*}"; arch="${platform#*/}"
+            out="dist/triage-agent-${os}-${arch}"
+            # Build the PACKAGE (`./cmd/triage-agent`), not `main.go` alone —
+            # naming just main.go compiles only that one file and fails with
+            # "undefined: runEBPF" etc. the moment `go build` reaches
+            # anything the package's other files (modeflag.go,
+            # ebpf_stub.go) define.
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -ldflags "$LDFLAGS" -o "$out" ./cmd/triage-agent
+          done
+          cd dist && sha256sum triage-agent-* > checksums.txt
+
+      # Writes dist/triage-agent_linux_{amd64,arm64} and
+      # dist/triage-agent_linux_sha256sums.txt. VER is the tag, as above.
+      - name: Build host binaries (-tags obi)
+        run: make host-binaries VER="${GITHUB_REF_NAME#k8s-spot/}"
+
+      # A failing nfpm or package build fails the release: a release that
+      # silently lacks its deb or rpm is a broken release.
+      - name: Install nfpm
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.3
+
+      - name: Build deb and rpm packages
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          make packages VER="${GITHUB_REF_NAME#k8s-spot/}"
+          cd dist && sha256sum *.deb *.rpm >> triage-agent_linux_sha256sums.txt
+
+      # The host install script the core's install command points at
+      # (core ADR-090), stamped with this release's version.
+      - name: Stamp install.sh
+        run: sed "s/@VERSION@/${GITHUB_REF_NAME#k8s-spot/}/" packaging/install.sh > dist/install.sh
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      # Provenance for every release artifact (binaries, packages, sums).
+      - name: Attest release build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: k8s-spot/dist/*
+
+      # Keyless signing: one <file>.sigstore.json bundle per artifact, uploaded
+      # with the release. See "Verifying a release" in README.md.
+      - name: Sign release artifacts
+        run: |
+          for f in dist/*; do
+            cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f"
+          done
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          generate_release_notes: true
+          files: k8s-spot/dist/*
+          # Only this type is "latest": the install address in the core points there.
+          make_latest: true

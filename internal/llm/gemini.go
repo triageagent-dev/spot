@@ -528,7 +528,7 @@ func (gc *geminiCache) use(ctx context.Context, c *genai.Client, model string, c
 			return false
 		}
 		made, err := c.Caches.Create(ctx, model, &genai.CreateCachedContentConfig{
-			TTL: geminiCacheTTL, DisplayName: "tria-spot-prefix",
+			TTL: geminiCacheTTL, DisplayName: "loop-spot-prefix",
 			SystemInstruction: cfg.SystemInstruction, Tools: cfg.Tools,
 		})
 		if err != nil || made == nil || made.Name == "" {

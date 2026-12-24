@@ -22,7 +22,7 @@ import (
 )
 
 // On a Mac the key is made by the Secure Enclave. The enclave is reached
-// through a small program installed beside the spot (packaging/macos/enclave),
+// through a small program installed beside the spot (lap-spot/macos/enclave),
 // since its interface is Swift's. The enclave hands back the key sealed to
 // itself; that sealed form is kept in a file under Dir with the public key,
 // and opens on no other Mac.

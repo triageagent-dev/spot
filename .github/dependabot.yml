@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /
+    directories: ["/", "/k8s-spot", "/k8s-spot/cloud/gcp", "/k8s-spot/cloud/prometheus"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
