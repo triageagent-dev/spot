@@ -19,7 +19,7 @@ builds:
   main: ./cmd/triage-agent
   flags:
   - -tags
-  - obi
+  - ebpf
   env:
   - CGO_ENABLED=0
   # Mirrors the Makefile's LDFLAGS (and the sibling triageagent-dev/core .ko.yaml).

@@ -59,7 +59,10 @@ appVersion. The controller and the OTLP role run image.repository, built
 without OBI.
 */}}
 {{- define "triage-agent.ebpfImage" -}}
-{{- $repo := .Values.image.ebpf.repository | default (printf "%s-ebpf" .Values.image.repository) -}}
+{{- /* A release made before the rename keeps image.repository .../agent in its
+     values: the image with eBPF beside that one is agent-obi. */ -}}
+{{- $suffix := ternary "obi" "ebpf" (hasSuffix "/agent" .Values.image.repository) -}}
+{{- $repo := .Values.image.ebpf.repository | default (printf "%s-%s" .Values.image.repository $suffix) -}}
 {{- $tag := .Values.image.ebpf.tag | default .Values.image.tag | default (printf "v%s" .Chart.AppVersion) -}}
 {{- printf "%s:%s" $repo $tag -}}
 {{- end -}}
