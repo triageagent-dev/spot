@@ -10,8 +10,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/obi"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 // hostRED is host mode's RED and topology role: the embedded OBI over the

@@ -17,8 +17,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	"github.com/triageagent-dev/agent/otlpreceiver"
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/otlpreceiver"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 // otlpCertCommand is `triage-agent otlp-cert`: it issues a client certificate

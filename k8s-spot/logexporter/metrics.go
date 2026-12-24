@@ -5,7 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // OTLP metric names this exporter emits and logmetrics.Collector reads

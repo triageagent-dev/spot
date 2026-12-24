@@ -35,6 +35,9 @@
        omits --virtual-apps from the container args entirely and the
        binary's own flag default applies. */}}
 {{- $virtualApps := .Values.virtualApps }}
+{{- if (.Values.otlp | default dict).enroll }}
+{{- fail "otlp.enroll is gone: the receiver no longer enrols laptops; they enrol with the core. Remove the value." }}
+{{- end }}
 {{- if not (include "triage-agent.kubernetesWatch" .) }}
 {{- if not $core.enabled }}
 {{- fail "kubernetes.watch=false needs core.host: an agent that watches nothing only forwards OTLP and sensor metrics to the core" }}
@@ -233,6 +236,18 @@ spec:
             {{- with .Values.otlp.allowedServiceAccounts }}
             - --otlp-allowed-service-accounts={{ join "," . }}
             {{- end }}
+            {{- with (.Values.otlp.behindLoadBalancer | default dict) }}
+            {{- if .healthPort }}
+            - --health-addr=:{{ .healthPort | int }}
+            {{- end }}
+            {{- if .clientCertHeader }}
+            {{- if not .from }}
+            {{- fail "otlp.behindLoadBalancer.clientCertHeader needs otlp.behindLoadBalancer.from: the header counts only from the load balancer's addresses" }}
+            {{- end }}
+            - --otlp-client-cert-header={{ .clientCertHeader }}
+            - --otlp-client-cert-from={{ join "," .from }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.otlp.forwarders }}
             - --otlp-forwarders={{ join "," . }}
             {{- end }}
@@ -404,6 +419,11 @@ spec:
             - name: otlp-grpc
               containerPort: {{ include "triage-agent.otlpPort" . }}
               protocol: TCP
+            {{- with ((.Values.otlp.behindLoadBalancer | default dict).healthPort) }}
+            - name: health
+              containerPort: {{ . | int }}
+              protocol: TCP
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if $apiOn }}
@@ -439,6 +459,17 @@ spec:
             - name: join-state
               mountPath: /data/join
             {{- end }}
+          {{- end }}
+          {{- with ((.Values.otlp | default dict).behindLoadBalancer | default dict).healthPort }}
+          {{- /* Ready once the replica holds the computers the others hold,
+                 so a rollout does not stop the replicas that know them
+                 before the new one does. */}}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+            failureThreshold: 3
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

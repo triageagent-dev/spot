@@ -30,11 +30,11 @@ import (
 
 	"github.com/go-logr/logr"
 
-	"github.com/triageagent-dev/agent/baseline"
-	"github.com/triageagent-dev/agent/internal/agentmetrics"
-	"github.com/triageagent-dev/agent/internal/ledger"
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/baseline"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/agentmetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // Sender is the subset of *push.Pusher the collector needs, plus SendUseSummary —

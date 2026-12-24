@@ -251,6 +251,9 @@ func (w *connWorker) runOnce(ctx context.Context) (connected bool, err error) {
 	if p.opts.Host {
 		extraCaps = append(extraCaps, "host")
 	}
+	if p.computersSink.Load() != nil {
+		extraCaps = append(extraCaps, CapabilityComputers)
+	}
 	hello := certHello(extraCaps...)
 	if err := p.writeFrame(conn, hello); err != nil {
 		cancel()
@@ -290,7 +293,12 @@ func (w *connWorker) runOnce(ctx context.Context) (connected bool, err error) {
 		}
 	}
 
+	// From here a queued frame stays queued for this connection: the queues
+	// were drained above, before the replay.
+	p.epoch.Add(1)
+	p.live.Store(true)
 	err = w.writeLoop(connCtx, conn, mux)
+	p.live.Store(false)
 	cancel()
 	wg.Wait()
 	return connected, err
@@ -417,6 +425,10 @@ func (w *connWorker) readLoop(ctx context.Context, cancel context.CancelFunc, co
 				w.saveScope(false)
 				w.log.V(1).Info("workspace namespace scope from the core", "namespaces", f.Limits.Namespaces)
 				w.log.V(1).Info("event caps from the core", "eventsPerDay", f.Limits.EventsPerDay)
+			}
+		case KindComputers:
+			if sink := w.p.computersSink.Load(); sink != nil && f.Computers != nil {
+				(*sink)(f.Computers.Tenant, f.Computers.Computers, f.Computers.Last)
 			}
 		default:
 			w.log.V(2).Info("ignoring hub frame", "kind", f.Kind)

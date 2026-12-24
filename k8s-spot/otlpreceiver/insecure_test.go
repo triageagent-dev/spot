@@ -21,7 +21,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/peer"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 func fromAddr(ip string) context.Context {

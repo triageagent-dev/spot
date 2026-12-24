@@ -14,8 +14,8 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/usemetrics"
 )
 
 // Host mode USE (docs/adr/0018-linux-host-mode.md, phase 3): the same series

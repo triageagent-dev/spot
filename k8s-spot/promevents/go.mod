@@ -1,6 +1,6 @@
 // promevents runs as its own small Deployment, so it is its own module:
 // building it does not build the triage-agent it lives beside.
-module github.com/triageagent-dev/agent/promevents
+module github.com/triageagent-dev/spot/k8s-spot/promevents
 
 go 1.27.3
 

@@ -6,7 +6,7 @@ package push
 import (
 	"fmt"
 
-	"github.com/triageagent-dev/agent/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
 )
 
 // The core refuses a whole frame over one entry it cannot place: a service

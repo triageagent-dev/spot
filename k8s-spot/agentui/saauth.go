@@ -17,7 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 )
 
 // SAAudience is the audience of the ServiceAccount token an API caller

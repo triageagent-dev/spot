@@ -137,6 +137,71 @@ test: ## Run unit tests
 bin/triage-agent: $(wildcard cmd/triage-agent/*.go) ## Build the controller binary
 	go build -ldflags "$(LDFLAGS)" -o bin/triage-agent ./cmd/triage-agent
 
+# The Windows spot with its installer (docs/windows.md), one zip per
+# architecture in dist/. Staged under bin/, so dist/ holds only files a
+# release uploads.
+WINDOWS_ARCHES ?= amd64 arm64
+
+.PHONY: windows-kit
+windows-kit: ## Build the Windows spot and zip it with its installer into dist/
+	@set -e; mkdir -p dist; for arch in $(WINDOWS_ARCHES); do \
+	  stage=bin/windows/$$arch; rm -rf $$stage; mkdir -p $$stage; \
+	  CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -ldflags "$(LDFLAGS)" -o $$stage/triage-spot.exe ./cmd/triage-agent; \
+	  cp packaging/windows/*.ps1 packaging/windows/sample-failing.json $$stage/; \
+	  cp docs/windows.md $$stage/README.md; \
+	  rm -f dist/triage-spot-windows-$$arch.zip; \
+	  (cd $$stage && zip -q ../../../dist/triage-spot-windows-$$arch.zip *); \
+	  echo "dist/triage-spot-windows-$$arch.zip"; \
+	done
+
+MACOS_ARCHES ?= arm64 amd64
+
+.PHONY: macos-kit
+macos-kit: ## Build the macOS spot and zip it with its installer into dist/
+	@set -e; mkdir -p dist; for arch in $(MACOS_ARCHES); do \
+	  stage=bin/macos/$$arch; rm -rf $$stage; mkdir -p $$stage; \
+	  CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch go build -ldflags "$(LDFLAGS)" -o $$stage/triage-spot ./cmd/triage-agent; \
+	  cp packaging/macos/*.sh packaging/windows/sample-failing.json $$stage/; \
+	  cp docs/macos.md $$stage/README.md; \
+	  rm -f dist/triage-spot-macos-$$arch.zip; \
+	  (cd $$stage && zip -q ../../../dist/triage-spot-macos-$$arch.zip *); \
+	  echo "dist/triage-spot-macos-$$arch.zip"; \
+	done
+
+# The kits a computer installs from: one OCI artifact per system and
+# architecture in the public package KITS, tagged <os>-<version>-<arch> and
+# <os>-latest-<arch>, each one layer holding the spot and its installer. The
+# install commands of the app fetch them with curl or PowerShell alone.
+KITS ?= ghcr.io/triageagent-dev/spot-kits
+KIT_TARGETS ?= lin/linux/amd64 lin/linux/arm64 win/windows/amd64 win/windows/arm64 mac/darwin/arm64 mac/darwin/amd64
+
+.PHONY: kits
+kits: ## Build every kit into bin/kits/<os>-<arch>.tar
+	@set -e; rm -rf bin/kits; for t in $(KIT_TARGETS); do \
+	  os=$${t%%/*}; rest=$${t#*/}; goos=$${rest%%/*}; arch=$${rest#*/}; \
+	  stage=bin/kits/$$os-$$arch; mkdir -p $$stage; \
+	  case $$os in \
+	    lin) out=triage-agent; cp packaging/linux/*.sh packaging/systemd/triage-agent.service $$stage/ ;; \
+	    win) out=triage-spot.exe; cp packaging/windows/*.ps1 packaging/windows/sample-failing.json $$stage/; cp docs/windows.md $$stage/README.md ;; \
+	    mac) out=triage-spot; cp packaging/macos/*.sh packaging/windows/sample-failing.json $$stage/; cp docs/macos.md $$stage/README.md; \
+	      case $$arch in amd64) sw=x86_64 ;; *) sw=$$arch ;; esac; \
+	      swiftc -O -target $$sw-apple-macos11 -o $$stage/triage-spot-enclave packaging/macos/enclave/main.swift ;; \
+	  esac; \
+	  CGO_ENABLED=0 GOOS=$$goos GOARCH=$$arch go build -ldflags "$(LDFLAGS)" -o $$stage/$$out ./cmd/triage-agent; \
+	  (cd $$stage && COPYFILE_DISABLE=1 tar -cf ../$$os-$$arch.tar .); \
+	  echo "bin/kits/$$os-$$arch.tar"; \
+	done
+
+.PHONY: publish-kits
+publish-kits: kits ## Publish every kit to KITS under its version tag and as latest
+	@set -e; case "$(VER)" in *-dirty) echo "commit first: a kit names its commit"; exit 1 ;; esac; \
+	for t in $(KIT_TARGETS); do \
+	  os=$${t%%/*}; arch=$${t##*/}; \
+	  crane append --oci-empty-base -f bin/kits/$$os-$$arch.tar -t "$(KITS):$$os-$(VER)-$$arch" >/dev/null 2>&1; \
+	  crane tag "$(KITS):$$os-$(VER)-$$arch" "$$os-latest-$$arch" >/dev/null 2>&1; \
+	  echo "$(KITS):$$os-$(VER)-$$arch $$(crane digest "$(KITS):$$os-latest-$$arch")"; \
+	done
+
 # Run against the configured Kubernetes cluster in ~/.kube/config
 .PHONY: runbg
 runbg: bin/triage-agent ## Run controller in background, logs to triage-agent.log

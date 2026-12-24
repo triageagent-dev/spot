@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // ===========================================================================

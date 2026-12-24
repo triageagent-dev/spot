@@ -21,7 +21,7 @@ import (
 	"google.golang.org/grpc/tap"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/triageagent-dev/agent/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
 )
 
 // Backpressure. The receiver holds nothing of what it forwards, so what

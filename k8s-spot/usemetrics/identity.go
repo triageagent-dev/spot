@@ -11,8 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // IdentityResolver resolves a pod to the service identity its samples are

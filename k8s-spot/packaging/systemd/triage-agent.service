@@ -1,6 +1,6 @@
 [Unit]
 Description=Triage agent (Linux host mode)
-Documentation=https://github.com/triageagent-dev/agent
+Documentation=https://github.com/triageagent-dev/spot-kits
 After=network-online.target
 Wants=network-online.target
 

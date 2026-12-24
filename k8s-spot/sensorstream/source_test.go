@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 // pinnedHub is a hub that pins its serving certificate as the otlp role's

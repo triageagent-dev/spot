@@ -10,7 +10,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 )
 
 func TestNamespaceSetAndAllowed(t *testing.T) {

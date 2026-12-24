@@ -3,7 +3,7 @@ package redsource
 import (
 	"testing"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // flowPoint builds one obi.network.flow.bytes series with the OBI profile's

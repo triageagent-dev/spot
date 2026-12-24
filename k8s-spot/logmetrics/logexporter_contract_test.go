@@ -5,8 +5,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/triageagent-dev/agent/logexporter"
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/logexporter"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // logExporterSet builds one (namespace, service) pair's counters exactly the

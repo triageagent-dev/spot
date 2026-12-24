@@ -10,8 +10,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/triageagent-dev/agent/internal/ledger"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 type fakeLink struct{ apps []*push.VirtualApp }

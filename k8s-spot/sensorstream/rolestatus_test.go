@@ -6,7 +6,7 @@ import (
 
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 type statusSource struct{ msg string }

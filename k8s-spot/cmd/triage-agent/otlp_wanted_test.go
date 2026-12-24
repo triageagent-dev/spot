@@ -6,7 +6,7 @@ package main
 import (
 	"testing"
 
-	"github.com/triageagent-dev/agent/otlpreceiver"
+	"github.com/triageagent-dev/spot/k8s-spot/otlpreceiver"
 )
 
 // The receiver drops a metric no collector reads at intake, so every name the

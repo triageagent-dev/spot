@@ -17,7 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 )
 
 var off = map[string]string{annotationkeys.Triage: "false"}

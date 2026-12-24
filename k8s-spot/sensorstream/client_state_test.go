@@ -6,7 +6,7 @@ package sensorstream
 import (
 	"testing"
 
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 // TestClientState_CarriesTheIntake: the otlp role's intake option is read at

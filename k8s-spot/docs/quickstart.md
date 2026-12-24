@@ -5,8 +5,8 @@
 The chart is `charts/triage-agent` in this repo.
 
 ```bash
-git clone https://github.com/triageagent-dev/agent.git
-helm install triage-agent agent/charts/triage-agent -n triage --create-namespace
+git clone https://github.com/triageagent-dev/spot-kits.git
+helm install triage-agent spot-kits/charts/triage-agent -n triage --create-namespace
 ```
 
 Verify:
@@ -42,7 +42,7 @@ Upgrading an install that used `push.token` or `push.existingSecret`: set
 `core.caFingerprint`, upgrade, then approve the join as above.
 
 ```bash
-helm upgrade --install triage-agent agent/charts/triage-agent -n triage \
+helm upgrade --install triage-agent spot-kits/charts/triage-agent -n triage \
   --set core.host=<core-host> \
   --set core.clusterName=<cluster> \
   --set target.tenant=<tenant> \
@@ -70,8 +70,8 @@ and [values.yaml](../charts/triage-agent/values.yaml).
 ## Clone
 
 ```bash
-git clone https://github.com/triageagent-dev/agent.git
-cd agent
+git clone https://github.com/triageagent-dev/spot-kits.git
+cd spot-kits
 ```
 
 ## Run tests (no cluster required)

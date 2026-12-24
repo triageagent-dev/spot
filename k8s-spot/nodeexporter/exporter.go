@@ -36,8 +36,8 @@ import (
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/rest"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/usemetrics"
 )
 
 // Options configures the Exporter.

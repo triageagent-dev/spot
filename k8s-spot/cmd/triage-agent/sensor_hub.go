@@ -9,10 +9,12 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/credentials"
@@ -20,11 +22,11 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	"github.com/triageagent-dev/agent/internal/mesh"
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/otlpreceiver"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/mesh"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/otlpreceiver"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 type sensorHubOptions struct {
@@ -52,6 +54,10 @@ type sensorHubOptions struct {
 	otlpClientCA                                                                     string
 	// otlpClientCASecret names the Secret that holds the agent's own client CA.
 	otlpClientCASecret string
+	// otlpCertHeader and otlpCertFrom put the receiver behind a load balancer
+	// that checks client certificates itself (otlpreceiver.ProxyCert).
+	otlpCertHeader string
+	otlpCertFrom   []netip.Prefix
 	// otlpNamespaceInScope says whether a plain namespace is inside a
 	// tenant's workspace scope (push.Pusher.WorkspaceNamespaceInScope); nil
 	// allows every namespace.
@@ -206,17 +212,35 @@ func startOTLPReceiver(mgr manager.Manager, client kubernetes.Interface, cert tl
 			setupLog.Info("otlp receiver: a client certificate is optional (a sender without one needs an allowed token); a given one must chain to the client CA")
 		}
 		if len(o.otlpTenants) == 0 {
-			setupLog.Info("otlp receiver: no join tenants, so every client certificate that names a tenant (spiffe://<domain>/tenant/<name>) is refused")
+			setupLog.Info("otlp receiver: no join tenants, so every client certificate that names a tenant (spiffe://<domain>/tenant/<name> or triage:tenant/<name>) is refused")
 		} else {
-			setupLog.Info("otlp receiver: a client certificate with tenant URI SANs (spiffe://<domain>/tenant/<name>) publishes for those tenants, limited to the join tenants", "tenants", o.otlpTenants)
+			setupLog.Info("otlp receiver: a client certificate with tenant URI SANs (spiffe://<domain>/tenant/<name> or triage:tenant/<name>) publishes for those tenants, limited to the join tenants", "tenants", o.otlpTenants)
 		}
 		setupLog.Info("otlp receiver: a client certificate without a SPIFFE URI SAN (spiffe://<domain>/ns/<namespace>/sa/<name>) is a forwarder credential: its holder may publish for any namespace")
 	}
-	tc := otlpreceiver.ServerTLS(cert, pool, len(o.otlpAllowed) > 0)
+	var proxy *otlpreceiver.ProxyCert
+	if o.otlpCertHeader != "" {
+		if pool == nil || len(o.otlpCertFrom) == 0 {
+			setupLog.Error(nil, "--otlp-client-cert-header needs a client CA (--otlp-client-ca-secret or --otlp-client-ca-file) and --otlp-client-cert-from: the header counts only from the load balancer's addresses, and the certificate in it must chain to the client CA")
+			os.Exit(1)
+		}
+		proxy = &otlpreceiver.ProxyCert{Header: strings.ToLower(o.otlpCertHeader), From: o.otlpCertFrom, Roots: pool}
+		setupLog.Info("otlp receiver: a load balancer may hand on the sender's client certificate; the receiver verifies it against the client CA", "header", proxy.Header, "from", o.otlpCertFrom)
+	}
+	// The load balancer presents no client certificate of its own, so one is
+	// optional on the connection when a header may carry it.
+	tc := otlpreceiver.ServerTLS(cert, pool, len(o.otlpAllowed) > 0 || proxy != nil)
 	r := otlpreceiver.New(otlpreceiver.Options{
-		Addr: o.otlpListen,
-		TLS:  credentials.NewTLS(tc),
-		Auth: &otlpreceiver.TokenReviewAuth{Client: client, Allowed: o.otlpAllowed, Forwarders: o.otlpForwarders},
+		Addr:      o.otlpListen,
+		TLS:       credentials.NewTLS(tc),
+		Auth:      &otlpreceiver.TokenReviewAuth{Client: client, Allowed: o.otlpAllowed, Forwarders: o.otlpForwarders},
+		ProxyCert: proxy,
+		// The keeper of the computers exists only once the pusher does.
+		Finding: func(f otlpreceiver.Finding) {
+			if k := computerFindings.Load(); k != nil {
+				(*k).Finding(f)
+			}
+		},
 		Sink: hub.Ingest,
 		Log:  ctrl.Log,
 		TenantAllowed: func(tenant string) bool {
@@ -387,6 +411,15 @@ func sensorStatusesFromNodes(nodes []sensorstream.NodeStatus) []push.SensorStatu
 }
 
 // mustParseOTLPAllowed parses --otlp-allowed-service-accounts or exits.
+func mustParseProxyFrom(v string) []netip.Prefix {
+	out, err := otlpreceiver.ParseProxyFrom(v)
+	if err != nil {
+		setupLog.Error(err, "--otlp-client-cert-from")
+		os.Exit(1)
+	}
+	return out
+}
+
 func mustParseOTLPAllowed(v string) []string {
 	out, err := otlpreceiver.ParseAllowed(v)
 	if err != nil {
@@ -450,3 +483,7 @@ func joinedTenants(join []string, target string) []string {
 	}
 	return out
 }
+
+// computerFindings is where the receiver's findings go: the keeper of the
+// computers, set when an agent that watches no Kubernetes objects starts one.
+var computerFindings atomic.Pointer[*computerKeeper]

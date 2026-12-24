@@ -9,7 +9,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 const dlt = metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA

@@ -20,8 +20,8 @@ import (
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/redsource"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/redsource"
 )
 
 func kvs(pairs ...string) []*commonpb.KeyValue {

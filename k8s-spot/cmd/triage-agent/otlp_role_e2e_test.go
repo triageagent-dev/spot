@@ -21,9 +21,9 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/otlpreceiver"
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/otlpreceiver"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 func strKV(k, v string) *commonpb.KeyValue {

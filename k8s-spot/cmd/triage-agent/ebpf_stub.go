@@ -8,7 +8,7 @@ import (
 
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 // runEBPF's fallback when the binary was built without `-tags obi` (or off

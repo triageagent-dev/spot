@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 )
 
 func ns(name, tenant string) *corev1.Namespace {

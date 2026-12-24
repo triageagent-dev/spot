@@ -10,8 +10,8 @@ import (
 
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 // OTLPNodePrefix marks a hub entry that holds one OTLP source's metrics

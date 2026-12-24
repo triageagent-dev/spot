@@ -38,9 +38,8 @@ keywords:
   - controller
   - push
   - ebpf
-home: https://github.com/triageagent-dev/agent
+home: https://github.com/triageagent-dev/spot-kits
 sources:
-  - https://github.com/triageagent-dev/agent
-  - https://github.com/triageagent-dev/agent
+  - https://github.com/triageagent-dev/spot-kits
 maintainers:
   - name: Denys Vasyliev

@@ -8,10 +8,10 @@ import (
 	"github.com/go-logr/logr"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	"github.com/triageagent-dev/agent/agentui"
-	"github.com/triageagent-dev/agent/internal/mesh"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/agentui"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/mesh"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 // newUI builds the local TUI over pusher and attaches its store as the

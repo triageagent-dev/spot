@@ -10,10 +10,10 @@ import (
 
 	"github.com/go-logr/logr/funcr"
 
-	"github.com/triageagent-dev/agent/baseline"
-	"github.com/triageagent-dev/agent/internal/agentmetrics"
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/baseline"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/agentmetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // cpuDriver feeds one service's cumulative counters window by window.

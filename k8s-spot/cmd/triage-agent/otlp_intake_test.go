@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/triageagent-dev/agent/otlpreceiver"
-	"github.com/triageagent-dev/agent/sensorstream"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/otlpreceiver"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 func nodeWith(intake ...*sensorpb.OTLPIntake) sensorstream.NodeStatus {

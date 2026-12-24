@@ -24,7 +24,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // joinCore is the core's side of the join handshake, just enough for a test

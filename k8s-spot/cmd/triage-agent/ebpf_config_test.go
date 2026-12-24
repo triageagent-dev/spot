@@ -15,8 +15,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/netolly/flowdef"
 	"go.opentelemetry.io/obi/pkg/obi"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
-	"github.com/triageagent-dev/agent/redsource"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/redsource"
 )
 
 // TestObiEssentialsYAML_PodAnnotationExcludes: the env-built config keeps

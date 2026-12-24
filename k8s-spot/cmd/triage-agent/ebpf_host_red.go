@@ -23,8 +23,8 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/triageagent-dev/agent/hostunits"
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/hostunits"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 const (

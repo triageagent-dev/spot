@@ -23,7 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/triageagent-dev/agent/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
 )
 
 // The agent's own client CA for remote senders (docs/adr/0017-otlp-receiver.md).
@@ -197,6 +197,14 @@ func IssueClientCert(caCertPEM, caKeyPEM []byte, domain, cn string, tenants []st
 			return nil, nil, fmt.Errorf("invalid tenant name %q", t)
 		}
 	}
+	var uris []*url.URL
+	for _, t := range slices.Compact(slices.Sorted(slices.Values(tenants))) {
+		uris = append(uris, &url.URL{Scheme: "spiffe", Host: domain, Path: "/tenant/" + t})
+	}
+	return issueCert(caCertPEM, caKeyPEM, cn, uris, validity)
+}
+
+func issueCert(caCertPEM, caKeyPEM []byte, cn string, uris []*url.URL, validity time.Duration) (certPEM, keyPEM []byte, err error) {
 	pair, err := tls.X509KeyPair(caCertPEM, caKeyPEM)
 	if err != nil {
 		return nil, nil, fmt.Errorf("client CA: %w", err)
@@ -212,10 +220,6 @@ func IssueClientCert(caCertPEM, caKeyPEM []byte, domain, cn string, tenants []st
 	serial, err := randSerial()
 	if err != nil {
 		return nil, nil, err
-	}
-	var uris []*url.URL
-	for _, t := range slices.Compact(slices.Sorted(slices.Values(tenants))) {
-		uris = append(uris, &url.URL{Scheme: "spiffe", Host: domain, Path: "/tenant/" + t})
 	}
 	now := time.Now()
 	notAfter := now.Add(validity)

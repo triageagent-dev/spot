@@ -4,8 +4,8 @@ import (
 	"net"
 	"strings"
 
-	"github.com/triageagent-dev/agent/internal/remotens"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // obiUnresolvedOutgoing is the vendored OBI's own placeholder

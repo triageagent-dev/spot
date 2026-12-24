@@ -8,7 +8,7 @@ import (
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 
-	"github.com/triageagent-dev/agent/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
 )
 
 // Namespace attributes of a point. The first is the OpenTelemetry one; the

@@ -45,9 +45,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/triageagent-dev/agent/internal/ledger"
-	"github.com/triageagent-dev/agent/internal/remotens"
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // Default limits; each is an Options field and a flag.
@@ -104,8 +104,18 @@ type Authenticator interface {
 // maxSenders bounds the per-sender refusal counters and the intake ledger.
 const maxSenders = 1000
 
+// deviceCommonNamePrefix starts the common name of a computer's certificate,
+// and deviceURIScheme is the scheme of its URI SANs: the form the core signs
+// (triage:device/<name>, triage:tenant/<workspace>).
+const (
+	deviceCommonNamePrefix = "device:"
+	deviceURIScheme        = "triage"
+)
+
 // principalFromCert derives the sender of a verified client certificate. The
-// tenant URI SANs spiffe://<domain>/tenant/<name> make it a tenant sender
+// tenant URI SANs spiffe://<domain>/tenant/<name>, or triage:tenant/<name> in
+// a computer's certificate (signed by the core; the spiffe form is what earlier
+// computers hold until they renew), make it a tenant sender
 // (Principal.Tenants). Otherwise the namespace and name of a SPIFFE URI SAN
 // spiffe://<domain>/ns/<ns>/sa/<name> bind it to one namespace, and a
 // certificate with neither is a forwarder named by the common name, since a
@@ -115,22 +125,34 @@ const maxSenders = 1000
 func principalFromCert(c *x509.Certificate) (Principal, error) {
 	var tenants []string
 	for _, u := range c.URIs {
-		if u.Scheme != "spiffe" {
-			continue
+		switch u.Scheme {
+		case "spiffe":
+			parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+			if parts[0] != "tenant" {
+				continue
+			}
+			if u.Host == "" || len(parts) != 2 || !remotens.ValidTenant(parts[1]) {
+				return Principal{}, fmt.Errorf("client certificate %q has a malformed tenant URI SAN", c.Subject.CommonName)
+			}
+			tenants = append(tenants, parts[1])
+		case deviceURIScheme:
+			// The form of a computer's certificate: triage:tenant/<workspace>.
+			id, ok := strings.CutPrefix(u.Opaque, "tenant/")
+			if !ok {
+				continue
+			}
+			if u.Host != "" || !remotens.ValidTenant(id) {
+				return Principal{}, fmt.Errorf("client certificate %q has a malformed tenant URI SAN", c.Subject.CommonName)
+			}
+			tenants = append(tenants, id)
 		}
-		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-		if parts[0] != "tenant" {
-			continue
-		}
-		if u.Host == "" || len(parts) != 2 || !remotens.ValidTenant(parts[1]) {
-			return Principal{}, fmt.Errorf("client certificate %q has a malformed tenant URI SAN", c.Subject.CommonName)
-		}
-		tenants = append(tenants, parts[1])
 	}
 	if len(tenants) > 0 {
 		sort.Strings(tenants)
 		tenants = slices.Compact(tenants)
-		return Principal{Name: c.Subject.CommonName, Forwarder: true, Tenants: tenants}, nil
+		// A computer's name is its common name without the device: prefix.
+		name := strings.TrimPrefix(c.Subject.CommonName, deviceCommonNamePrefix)
+		return Principal{Name: name, Forwarder: true, Tenants: tenants}, nil
 	}
 	for _, u := range c.URIs {
 		if u.Scheme != "spiffe" || u.Host == "" {
@@ -160,7 +182,15 @@ type Options struct {
 	// Auth checks a bearer token. A sender whose client certificate the TLS
 	// layer verified (ClientCAs, mutual TLS) needs no token.
 	Auth Authenticator
-	Sink Sink
+	// ProxyCert, when set, takes a sender's certificate from a header a load
+	// balancer in front set (proxycert.go).
+	ProxyCert *ProxyCert
+	// Finding, when set, is told every warning a computer sends as a log
+	// record of the scope FindingScope: what its health check found, in its
+	// own words. Such a record is more than a count: it is why the computer
+	// is not well, and the core must read it as written.
+	Finding func(f Finding)
+	Sink    Sink
 	// TenantAllowed, when non-nil, says whether this agent serves a tenant a
 	// certificate names. A resource for any other tenant is refused with a
 	// reason, so a certificate cannot place data on a tenant the agent has no
@@ -447,6 +477,9 @@ func (r *Receiver) authenticate(ctx context.Context) (Principal, error) {
 			// mutual TLS: the client certificate chains to the client CA
 			return principalFromCert(ti.State.VerifiedChains[0][0])
 		}
+	}
+	if p, handled, err := r.opts.ProxyCert.principal(ctx, r.opts.now()); handled {
+		return p, err
 	}
 	md, _ := metadata.FromIncomingContext(ctx)
 	var token string

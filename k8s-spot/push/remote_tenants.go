@@ -13,7 +13,7 @@ package push
 import (
 	"time"
 
-	"github.com/triageagent-dev/agent/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
 )
 
 // remoteTenantTTL is how long a remote tenant stays active after its last
@@ -80,6 +80,15 @@ func unqualifyFrame(f *Frame, tenant string) {
 	case KindAppDelta:
 		if f.AppDelta != nil {
 			f.AppDelta = &AppDeltaPayload{Op: f.AppDelta.Op, App: stripApp(f.AppDelta.App)}
+		}
+	case KindK8sEvent:
+		// A warning of a computer that reports through the receiver is filed
+		// in the computer's qualified namespace; the core gets the plain one.
+		if f.K8sEvent != nil && f.K8sEvent.Event != nil && remotens.Strip(tenant, f.K8sEvent.Event.Namespace) != f.K8sEvent.Event.Namespace {
+			ev := *f.K8sEvent.Event
+			ev.Namespace = remotens.Strip(tenant, ev.Namespace)
+			ev.InvolvedObject.Namespace = remotens.Strip(tenant, ev.InvolvedObject.Namespace)
+			f.K8sEvent = &K8sEventPayload{Event: &ev}
 		}
 	case KindLogMetrics:
 		if f.LogMetrics != nil {

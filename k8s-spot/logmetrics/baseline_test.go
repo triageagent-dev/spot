@@ -7,9 +7,9 @@ import (
 
 	"github.com/go-logr/logr/funcr"
 
-	"github.com/triageagent-dev/agent/baseline"
-	"github.com/triageagent-dev/agent/internal/agentmetrics"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/baseline"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/agentmetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // feed runs one window per entry of lines (error lines in that window) for

@@ -11,12 +11,12 @@ import (
 	"golang.org/x/sync/errgroup"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	"github.com/triageagent-dev/agent/logexporter"
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/nodeexporter"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/sensorstream"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/logexporter"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/nodeexporter"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 // sensorRoleOptions carries the flag values the sensor roles read.

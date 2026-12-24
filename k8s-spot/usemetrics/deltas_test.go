@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // newDeltaTestCollector builds a bare Collector sufficient for computeDeltas —

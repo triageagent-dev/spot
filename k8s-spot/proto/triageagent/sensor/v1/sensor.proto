@@ -10,7 +10,7 @@ package triageagent.sensor.v1;
 import "google/protobuf/timestamp.proto";
 import "opentelemetry/proto/metrics/v1/metrics.proto";
 
-option go_package = "github.com/triageagent-dev/agent/sensorstream/sensorpb;sensorpb";
+option go_package = "github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb;sensorpb";
 
 service SensorService {
   // The sensor sends Hello first, then Snapshot and SensorState messages

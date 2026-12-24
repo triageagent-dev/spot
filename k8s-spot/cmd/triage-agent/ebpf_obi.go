@@ -20,9 +20,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/instrumenter"
 	"go.opentelemetry.io/obi/pkg/obi"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
 // ebpfSource is the ebpf role's metric source: what the embedded instrumenter

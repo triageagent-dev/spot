@@ -7,7 +7,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
 )
 
 // ScopeFilter returns the controller's own check of what an otlp-role sensor

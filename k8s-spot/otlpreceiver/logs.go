@@ -15,8 +15,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/triageagent-dev/agent/internal/ledger"
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // A Collector needs the count connector to turn log records into the
@@ -102,6 +102,13 @@ func (r *Receiver) acceptLogs(p Principal, rls []*logspb.ResourceLogs) (int64, [
 	reject := f.reject
 	var outs []forward
 
+	var found []Finding
+	defer func() {
+		for _, x := range found {
+			r.opts.Finding(x)
+		}
+	}()
+
 	r.mu.Lock()
 	r.exports++
 	in := r.intakeFor(sender)
@@ -122,6 +129,9 @@ func (r *Receiver) acceptLogs(p Principal, rls []*logspb.ResourceLogs) (int64, [
 		if attr(resource.GetAttributes(), nsAttr) == "" {
 			reject(n(), noNamespaceReason)
 			continue
+		}
+		if r.opts.Finding != nil {
+			found = append(found, findingsOf(resource, rl)...)
 		}
 		resource.Attributes = append(resource.Attributes, kv(replicaAttr, replica))
 		key := resourceKey(resource)

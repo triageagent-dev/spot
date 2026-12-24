@@ -6,10 +6,10 @@ package main
 import (
 	"sort"
 
-	"github.com/triageagent-dev/agent/otlpreceiver"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/sensorstream"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/otlpreceiver"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 // intakeTopNames is how many unread metric names per sender the sensor_state

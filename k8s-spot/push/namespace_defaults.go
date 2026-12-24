@@ -23,7 +23,7 @@ package push
 import (
 	"sync"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 )
 
 // annotationkeys.VirtualAppIdentity, on the NAMESPACE object, selects the

@@ -16,8 +16,8 @@ import (
 	"k8s.io/client-go/rest"
 	toolscache "k8s.io/client-go/tools/cache"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 

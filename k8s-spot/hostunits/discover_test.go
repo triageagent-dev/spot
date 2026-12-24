@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 type fakeBus struct {

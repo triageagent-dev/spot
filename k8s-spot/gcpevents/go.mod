@@ -1,7 +1,7 @@
 // gcpevents is deployed as a Cloud Run function from source, so it is its own
 // module: `gcloud functions deploy --source ./gcpevents` builds only this
 // directory, not the triage-agent it lives beside.
-module github.com/triageagent-dev/agent/gcpevents
+module github.com/triageagent-dev/spot/k8s-spot/gcpevents
 
 go 1.27.3
 

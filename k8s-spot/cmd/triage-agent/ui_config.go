@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/triageagent-dev/agent/agentui"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/agentui"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 // secretFlagWords mark a flag whose value must not reach the UI: a name

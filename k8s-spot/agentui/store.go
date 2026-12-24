@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // Event families. A source feeds the families it carries; the TUI filters the

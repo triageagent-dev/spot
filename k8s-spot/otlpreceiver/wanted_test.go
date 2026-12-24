@@ -11,7 +11,7 @@ import (
 	"github.com/go-logr/logr"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 func TestReadByCollectors(t *testing.T) {

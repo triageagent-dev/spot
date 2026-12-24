@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/triageagent-dev/agent/baseline"
-	"github.com/triageagent-dev/agent/internal/agentmetrics"
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/baseline"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/agentmetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // BaselineOptions configures the baseline arms (docs/todo/baseline-gates.md):

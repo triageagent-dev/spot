@@ -16,7 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	"github.com/triageagent-dev/agent/otlpreceiver"
+	"github.com/triageagent-dev/spot/k8s-spot/otlpreceiver"
 )
 
 // otlpQueuePoints is the most points the otlp role queues for the stream

@@ -11,7 +11,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/usemetrics"
 )
 
 // The kubelet's cAdvisor endpoint (/metrics/cadvisor), scraped by a

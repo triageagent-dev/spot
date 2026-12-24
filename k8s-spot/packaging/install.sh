@@ -15,7 +15,7 @@ set -eu
 
 # Stamped by the release job; a script run from a checkout passes --version.
 VERSION="@VERSION@"
-REPO="https://github.com/triageagent-dev/agent/releases/download"
+REPO="https://github.com/triageagent-dev/spot-kits/releases/download"
 
 CORE="" CA="" TENANT="" NAME="" KEY="" COLLECTORS="--log-metrics-enabled --use-metrics-enabled"
 

@@ -3,7 +3,7 @@ package usemetrics
 import (
 	"time"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // servicePair is one (namespace, service) identity — same shape as

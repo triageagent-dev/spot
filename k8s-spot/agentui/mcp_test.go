@@ -3,7 +3,7 @@ package agentui
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/triageagent-dev/agent/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
 	"net/http"
 	"net/http/httptest"
 	"strings"

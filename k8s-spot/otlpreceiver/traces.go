@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/triageagent-dev/agent/internal/ledger"
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // A Collector needs the spanmetrics connector to turn traces into the

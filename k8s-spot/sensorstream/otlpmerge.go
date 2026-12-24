@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // An OTLP source reaches the hub one export at a time: the otlp role and

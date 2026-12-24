@@ -10,8 +10,8 @@ import (
 	"github.com/go-logr/logr"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 
-	"github.com/triageagent-dev/agent/internal/mesh"
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/mesh"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // An OTLP source is a collector target like a sensor node, but not a

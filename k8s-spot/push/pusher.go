@@ -23,8 +23,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
-	"github.com/triageagent-dev/agent/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
 )
 
 // ValidateEndpoint checks the push endpoint scheme. wss:// (encrypted) is always
@@ -251,10 +251,18 @@ type Options struct {
 // dial/backoff state live on the *connWorker (per-connection); per-tenant
 // queues/counters live on the tenantMux (per-Pusher, spans reconnects).
 type Pusher struct {
+	// computersSink takes the computers the core holds for a receiver
+	// (SetComputersSink); nil asks for none.
+	computersSink atomic.Pointer[func(tenant string, computers []ComputerState, last bool)]
+
 	// remoteSeen maps a remote tenant to the time its data last arrived
 	// (remote_tenants.go).
 	remoteSeen sync.Map
 
+	// live is true while a connection has replayed its state and drains the
+	// queues; epoch numbers those connections (hostevent.go).
+	live  atomic.Bool
+	epoch atomic.Uint64
 	// eventCaps holds the daily event caps the core sent (event_caps.go).
 	eventCaps eventCaps
 

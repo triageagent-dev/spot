@@ -19,9 +19,9 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	"google.golang.org/grpc/credentials"
 
-	"github.com/triageagent-dev/agent/internal/mesh"
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/mesh"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
 )
 
 type fakeAuth struct{ node string }

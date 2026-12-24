@@ -5,7 +5,7 @@ import (
 
 	"github.com/go-logr/logr"
 
-	"github.com/triageagent-dev/agent/internal/ledger"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/ledger"
 )
 
 func TestDropMalformed_KeepsTheRestOfTheFrame(t *testing.T) {

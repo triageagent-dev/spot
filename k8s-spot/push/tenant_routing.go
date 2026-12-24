@@ -48,8 +48,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
-	"github.com/triageagent-dev/agent/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
 )
 
 // tenantForNamespace resolves which tenant's connection namespace ns's

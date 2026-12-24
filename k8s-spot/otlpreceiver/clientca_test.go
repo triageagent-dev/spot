@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -161,5 +163,31 @@ func TestIssueClientCert_Refusals(t *testing.T) {
 		if _, _, err := IssueClientCert(caCert, caKey, "", tc.cn, tc.tenants, time.Hour); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+// A certificate in the form earlier computers hold (spiffe tenant URI, plain
+// common name) is still read, so they renew with it; a malformed tenant in
+// the new form is refused like one in the old.
+func TestPrincipalFromCert_ReadsBothFormsOfADevice(t *testing.T) {
+	old := &x509.Certificate{Subject: pkix.Name{CommonName: "lap-1"}, URIs: []*url.URL{{Scheme: "spiffe", Host: "triage-agent", Path: "/tenant/ws-a"}}}
+	if p, err := principalFromCert(old); err != nil || p.Name != "lap-1" || !reflect.DeepEqual(p.Tenants, []string{"ws-a"}) {
+		t.Errorf("old form: %+v, %v", p, err)
+	}
+	both := &x509.Certificate{Subject: pkix.Name{CommonName: "device:lap-1"}, URIs: []*url.URL{
+		{Scheme: "spiffe", Host: "triage-agent", Path: "/tenant/ws-a"}, {Scheme: "triage", Opaque: "tenant/ws-a"}}}
+	if p, err := principalFromCert(both); err != nil || p.Name != "lap-1" || !reflect.DeepEqual(p.Tenants, []string{"ws-a"}) {
+		t.Errorf("both forms: %+v, %v", p, err)
+	}
+	for _, opaque := range []string{"tenant/Ws-A", "tenant/", "tenant/a/b"} {
+		c := &x509.Certificate{Subject: pkix.Name{CommonName: "device:lap-1"}, URIs: []*url.URL{{Scheme: "triage", Opaque: opaque}}}
+		if _, err := principalFromCert(c); err == nil {
+			t.Errorf("%q was taken", opaque)
+		}
+	}
+	// Only the tenant URI makes a sender of a workspace.
+	dev := &x509.Certificate{Subject: pkix.Name{CommonName: "device:lap-1"}, URIs: []*url.URL{{Scheme: "triage", Opaque: "device/lap-1"}}}
+	if p, _ := principalFromCert(dev); len(p.Tenants) != 0 {
+		t.Errorf("a device URI named a workspace: %+v", p)
 	}
 }

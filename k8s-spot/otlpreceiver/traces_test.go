@@ -13,7 +13,7 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 func span(name string, kind tracepb.Span_SpanKind, code tracepb.Status_StatusCode, dur uint64, attrs ...*commonpb.KeyValue) *tracepb.Span {

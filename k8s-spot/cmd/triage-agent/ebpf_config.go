@@ -16,7 +16,7 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/obi"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 )
 
 // applyOBILogLevel sets the level of OBI's logger from the config's

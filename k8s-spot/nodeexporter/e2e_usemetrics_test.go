@@ -20,10 +20,10 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/sensorstream/sensorpb"
-	"github.com/triageagent-dev/agent/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream/sensorpb"
+	"github.com/triageagent-dev/spot/k8s-spot/usemetrics"
 )
 
 // This file is the end-to-end regression guard for the USE-metrics OOM-kill

@@ -59,7 +59,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/triageagent-dev/agent/internal/annotationkeys"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 )
 
 // annotationkeys.Tenant is the Namespace-level annotation that pulls a

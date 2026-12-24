@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/triageagent-dev/agent/logexporter"
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/logexporter"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // delta is one (namespace, service) pair's counter movement for one sensor's

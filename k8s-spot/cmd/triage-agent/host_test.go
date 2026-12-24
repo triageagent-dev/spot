@@ -18,12 +18,12 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/gorilla/websocket"
 
-	"github.com/triageagent-dev/agent/hostunits"
-	"github.com/triageagent-dev/agent/logmetrics"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/redsource"
-	"github.com/triageagent-dev/agent/sensorstream"
-	"github.com/triageagent-dev/agent/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/hostunits"
+	"github.com/triageagent-dev/spot/k8s-spot/logmetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/redsource"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/usemetrics"
 )
 
 func TestHostModeSelected(t *testing.T) {
@@ -92,6 +92,22 @@ func validHostOptions() hostOptions {
 		joinCAFingerprint: "SHA256:0000000000000000000000000000000000000000000000000000000000000000",
 		hostname:          func() (string, error) { return "web-01", nil },
 		unitsBus:          func(context.Context) (hostunits.Bus, error) { return noUnits{}, nil },
+	}
+}
+
+// A computer that reports over OTLP has a lowercase name, whether or not it
+// enrols at a core.
+func TestAComputerOverOTLPHasALowercaseName(t *testing.T) {
+	for _, core := range []string{"", "core.example"} {
+		o := validHostOptions()
+		o.endpoint, o.standalone, o.cluster = "", true, "Lap-1"
+		o.export = exportFlags{endpoint: "receiver.example:4317", core: core}
+		if err := o.validate(); err != nil {
+			t.Fatal(err)
+		}
+		if o.cluster != "lap-1" {
+			t.Errorf("core %q: name %q, want lap-1", core, o.cluster)
+		}
 	}
 }
 

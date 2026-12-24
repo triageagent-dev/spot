@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 func buildSet(reg *seriesRegistry, self *selfMetrics) metricset.Set {

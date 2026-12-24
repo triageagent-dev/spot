@@ -9,8 +9,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/usemetrics"
 )
 
 const hostFixture = "testdata/host"

@@ -1,6 +1,6 @@
 package push
 
-import "github.com/triageagent-dev/agent/internal/annotationkeys"
+import "github.com/triageagent-dev/spot/k8s-spot/internal/annotationkeys"
 
 // Shared annotation key names for this package's tests, so fixtures across
 // many test files can build map[string]string{annotationTier: "2"} without

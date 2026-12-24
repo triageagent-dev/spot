@@ -17,17 +17,19 @@ import (
 	"golang.org/x/sync/errgroup"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	"github.com/triageagent-dev/agent/agentui"
-	"github.com/triageagent-dev/agent/hostunits"
+	"github.com/triageagent-dev/spot/k8s-spot/agentui"
+	"github.com/triageagent-dev/spot/k8s-spot/hosthealth"
+	"github.com/triageagent-dev/spot/k8s-spot/hostunits"
 
-	"github.com/triageagent-dev/agent/logexporter"
-	"github.com/triageagent-dev/agent/logmetrics"
-	"github.com/triageagent-dev/agent/metricset"
-	"github.com/triageagent-dev/agent/nodeexporter"
-	"github.com/triageagent-dev/agent/push"
-	"github.com/triageagent-dev/agent/redsource"
-	"github.com/triageagent-dev/agent/sensorstream"
-	"github.com/triageagent-dev/agent/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/logexporter"
+	"github.com/triageagent-dev/spot/k8s-spot/logmetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/nodeexporter"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
+	"github.com/triageagent-dev/spot/k8s-spot/redsource"
+	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
+	"github.com/triageagent-dev/spot/k8s-spot/usemetrics"
+	"github.com/triageagent-dev/spot/k8s-spot/winlive"
 )
 
 // Host mode (docs/adr/0018-linux-host-mode.md): the agent runs as one process
@@ -41,10 +43,6 @@ const modeHost = "host"
 
 // defaultHostNamespace is the synthetic namespace of a host.
 const defaultHostNamespace = "host"
-
-// defaultHostJoinStateDir is where a host keeps its join identity unless
-// --join-state-dir says otherwise; the systemd unit grants write access to it.
-const defaultHostJoinStateDir = "/var/lib/triage-agent/join"
 
 // hostJoinStateDir returns the join state directory a host uses: the flag
 // value when --join-state-dir was given, else defaultHostJoinStateDir. The
@@ -103,6 +101,27 @@ type hostOptions struct {
 	api            agentui.APIOptions // the monitoring API (ADR-0020); Addr empty is off
 	uiAdminKey     string             // --ui-admin-key or TRIAGE_AGENT_UI_ADMIN_KEY; host mode only
 	uiListen       string             // --ui-listen: the local TUI's loopback address; empty is off
+
+	// Hardware health (ADR-0024), where the platform reads it.
+	telemetry      string        // --host-telemetry: telemetryFull (also when empty) or telemetryCritical
+	healthInterval time.Duration // --host-health-interval
+	healthFile     string        // --host-health-file: a saved reading in place of the computer's
+	// platform is what differs on this operating system; the zero value is
+	// Linux with systemd.
+	platform hostPlatform
+	// export is set when the computer reports over OTLP, not to the core.
+	export exportFlags
+}
+
+// critical is telemetry cut to what a prognosis is made from.
+func (o hostOptions) critical() bool { return o.telemetry == telemetryCritical }
+
+// isServer is a computer that joined the core as a host and sends everything,
+// where services are otherwise watched by mark. Its services are its
+// applications, and its hardware is shown only when something is wrong with it.
+// A laptop (critical telemetry) is one application, made of its parts.
+func (o hostOptions) isServer() bool {
+	return o.platform.server != nil && o.endpoint != "" && !o.critical()
 }
 
 // hostClusterName returns the cluster name a host reports under: the flag
@@ -127,6 +146,25 @@ func hostClusterName(flagValue string, hostname func() (string, error)) (string,
 	return h, nil
 }
 
+// dnsLabel makes a namespace of a computer's name: lowercase letters, digits
+// and dashes, at most 63 of them, none at either end.
+func dnsLabel(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(s))
+	s = strings.Trim(s, "-")
+	if len(s) > 63 {
+		s = strings.TrimRight(s[:63], "-")
+	}
+	if s == "" {
+		return defaultHostNamespace
+	}
+	return s
+}
+
 // validate checks the flags host mode needs and fills the defaults.
 func (o *hostOptions) validate() error {
 	if o.endpoint == "" && !o.standalone {
@@ -149,8 +187,49 @@ func (o *hostOptions) validate() error {
 	if o.joinSecret != "" {
 		return errors.New("--join-secret needs Kubernetes; a host keeps its join identity in --join-state-dir")
 	}
+	cluster, err := hostClusterName(o.cluster, o.hostname)
+	if err != nil {
+		return err
+	}
+	// A Windows computer's name is uppercase, and the core joins agents
+	// under lowercase names only.
+	if o.platform.foldNames {
+		cluster = strings.ToLower(cluster)
+	}
+	o.cluster = cluster
+	// A computer that reports over OTLP has a lowercase name: the core signs
+	// a device's certificate for no other, and the name does not change when
+	// the computer comes to enrol there.
+	if o.export.endpoint != "" {
+		o.cluster = strings.ToLower(o.cluster)
+	}
 	if o.namespace == "" {
 		o.namespace = defaultHostNamespace
+		if o.platform.namespaceFromCluster {
+			o.namespace = dnsLabel(cluster)
+		}
+	}
+	if o.platform.foldNames {
+		for i := range o.units {
+			o.units[i] = strings.ToLower(o.units[i])
+		}
+	}
+	if len(o.logFiles) > 0 && o.platform.noJournal {
+		return errors.New("--host-log-files is not supported on this platform")
+	}
+	switch o.telemetry {
+	case "", telemetryFull, telemetryCritical:
+	default:
+		return fmt.Errorf("--host-telemetry=%s: want %s or %s", o.telemetry, telemetryFull, telemetryCritical)
+	}
+	if o.critical() && o.platform.health == nil {
+		return errors.New("--host-telemetry=critical needs a platform that reads hardware health")
+	}
+	if o.critical() && o.statusEvery <= 0 {
+		o.statusEvery = criticalStatusEvery
+	}
+	if o.healthFile != "" && o.platform.health == nil {
+		return errors.New("--host-health-file needs a platform that reads hardware health (Windows)")
 	}
 	if strings.ContainsAny(o.namespace, " \t,/") {
 		return fmt.Errorf("--host-namespace %q must be a single name without spaces, commas or slashes", o.namespace)
@@ -163,11 +242,6 @@ func (o *hostOptions) validate() error {
 	if _, err := logexporter.ParseHostLogFiles(o.logFiles); err != nil {
 		return err
 	}
-	cluster, err := hostClusterName(o.cluster, o.hostname)
-	if err != nil {
-		return err
-	}
-	o.cluster = cluster
 	if o.tick <= 0 {
 		o.tick = 15 * time.Second
 	}
@@ -185,6 +259,9 @@ type hostRuntime struct {
 	// transport, the sensor_state loop and the enabled collectors. Each is
 	// started on its own goroutine and ends with the context.
 	runnables []func(context.Context) error
+	// goodbye tells the core how the spot stops; nil when nothing reads the
+	// computer.
+	goodbye func(how string)
 }
 
 // hostRoles returns the sensor roles the host runs in-process, by role name.
@@ -197,18 +274,22 @@ type hostRuntime struct {
 func hostRoles(o hostOptions, units func() []string) (map[string]sensorstream.RoleSource, []func(context.Context) error) {
 	roles := map[string]sensorstream.RoleSource{}
 	var loops []func(context.Context) error
-	// USE from unit cgroups (phase 3).
-	roles[metricset.RoleNodeExporter] = nodeexporter.NewHost(nodeexporter.HostOptions{
-		NodeName: o.cluster, Namespace: o.namespace, CgroupRoot: o.cgroupRoot,
-		Units: units,
-	})
+	// USE from unit cgroups (phase 3), or what the platform reads instead.
+	if o.platform.use != nil {
+		roles[metricset.RoleNodeExporter] = o.platform.use(o, units)
+	} else {
+		roles[metricset.RoleNodeExporter] = nodeexporter.NewHost(nodeexporter.HostOptions{
+			NodeName: o.cluster, Namespace: o.namespace, CgroupRoot: o.cgroupRoot,
+			Units: units,
+		})
+	}
 	// RED and topology from OBI (phase 5); a build without -tags obi registers nothing.
-	if o.redMetrics || o.topology {
+	if (o.redMetrics || o.topology) && o.platform.requests == nil {
 		loops = append(loops, hostRED(roles, o, units)...)
 	}
 	// LOG from journald (phase 4), only when the LOG collector is on, so
 	// journalctl never runs for nothing.
-	if !o.logMetrics {
+	if !o.logMetrics || o.platform.noJournal {
 		return roles, loops
 	}
 	if files, err := logexporter.ParseHostLogFiles(o.logFiles); err == nil {
@@ -248,12 +329,87 @@ func buildHost(o hostOptions, log logr.Logger) (*hostRuntime, error) {
 	}
 	// Phase 2: systemd units are the host's virtual apps. Pusher.Start runs
 	// the source, and the sensor roles read the same selection from it.
-	units := hostunits.New(hostunits.Options{Globs: o.units, Log: log.WithName("hostunits"), Connect: o.unitsBus})
-	if err := pusher.SetAppSource(units); err != nil {
+	connect := o.unitsBus
+	if connect == nil {
+		connect = o.platform.services
+	}
+	if o.isServer() {
+		o.platform.server()
+	}
+	units := hostunits.New(hostunits.Options{Globs: o.units, Poll: o.platform.poll, Log: log.WithName("hostunits"), Connect: connect})
+	sources := []push.AppSource{units}
+	// watched is the selected services and the marked programs.
+	watched := units.Names
+	if o.platform.programs != nil {
+		var programs func() []string
+		watched, programs = watchList(units.Names, cached(programsEvery, o.platform.programs))
+		sources = append(sources, programSource{programs})
+	}
+	// Hardware health (ADR-0024): the components are applications beside the
+	// services, and what is failing is sent as their warnings.
+	// A computer that reports over OTLP hands its findings and its parts to
+	// the exporter.
+	send, link := pusher.SendHostEvent, pusher.HostLink
+	checkin, err := o.otlpExporter(log)
+	if err != nil {
 		return nil, err
+	}
+	if checkin != nil {
+		send, link = checkin.Send, checkin.Link
+	}
+	var health *hosthealth.Monitor
+	onFault := func() {}
+	if o.platform.health != nil {
+		var faults *faultyParts
+		toCore := send
+		if o.isServer() {
+			faults = newFaultyParts()
+			toCore = func(e push.HostEvent) bool { faults.warned(e.Name); return send(e) }
+		}
+		health = hosthealth.New(healthOptions(o, toCore, link, log))
+		if faults != nil {
+			faults.src = health
+			sources = append(sources, faults)
+		} else {
+			sources = append(sources, health)
+		}
+		onFault = health.Poke
 	}
 
 	roles, roleLoops := hostRoles(o, units.Names)
+	if o.platform.logs != nil || o.platform.requests != nil {
+		reporter := winlive.NewReporter(func(w winlive.Warning) bool {
+			kind := "Program"
+			if slices.Contains(units.Names(), w.App) {
+				kind = "Service"
+			}
+			return send(o.hostEvent(push.HostEvent{Kind: kind, Name: w.App, Reason: w.Reason,
+				Message: logexporter.Redact(w.Message)}))
+		})
+		roleLoops = append(roleLoops, pushedRoles(o, roles, liveSignals{watched, onFault, reportFor(o, health, reporter.Add)})...)
+		roleLoops = append(roleLoops, reporter.Run)
+	}
+	if o.critical() {
+		delete(roles, metricset.RoleNodeExporter) // nothing reads it
+	}
+	apps := sources[0]
+	if len(sources) > 1 {
+		apps = push.MultiAppSource(sources...)
+	}
+	if o.critical() {
+		c := computerSource{src: apps, name: o.cluster}
+		if o.platform.describe != nil {
+			c.what = o.platform.describe()
+		}
+		apps = c
+	}
+	if checkin != nil {
+		apps = checkin.Tap(apps)
+	}
+	if err := pusher.SetAppSource(apps); err != nil {
+		return nil, err
+	}
+
 	local := sensorstream.NewLocal(sensorstream.LocalOptions{
 		Node: o.cluster, Version: appVersion(), Roles: roles, Tick: o.tick,
 	})
@@ -266,12 +422,33 @@ func buildHost(o hostOptions, log logr.Logger) (*hostRuntime, error) {
 		rt.runnables = append(rt.runnables, r.Start)
 	}
 	rt.runnables = append(rt.runnables, roleLoops...)
+	if health != nil {
+		rt.runnables = append(rt.runnables, health.Run)
+		rt.goodbye = func(how string) {
+			health.Goodbye(how)
+			if checkin != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*goodbyeSent)
+				defer cancel()
+				_ = checkin.Report(ctx)
+				return
+			}
+			pusher.FlushApps(context.Background())
+			time.Sleep(goodbyeSent)
+		}
+	}
+	if checkin != nil {
+		rt.runnables = append(rt.runnables, checkin.Run)
+	}
 	rt.runnables = append(rt.runnables, local.Run, pusher.Start)
 	rt.runnables = append(rt.runnables, func(ctx context.Context) error {
 		hostSensorStatusLoop(ctx, local.Nodes, pusher.SendSensorState, o.statusEvery)
 		return nil
 	})
 
+	if o.critical() {
+		// What the sensors count stays here: no collector sends it.
+		return rt, nil
+	}
 	namespaces := []string{o.namespace}
 	if o.logMetrics {
 		lo := o.logOptions()
@@ -318,8 +495,20 @@ func hostSensorStatusLoop(ctx context.Context, nodes func() []sensorstream.NodeS
 	}
 }
 
-// runHost runs host mode until a signal and returns the process exit code.
+// goodbyeSent is how long the last note is given to leave. Windows gives a
+// service about five seconds to stop at shutdown.
+const goodbyeSent = time.Second
+
+// runHost runs host mode until a signal, or the service manager's stop, and
+// returns the process exit code.
 func runHost(o hostOptions) int {
+	ctx, stopped := hostContext()
+	code := runHostUntil(ctx, o)
+	stopped(code)
+	return code
+}
+
+func runHostUntil(ctx context.Context, o hostOptions) int {
 	if err := o.validate(); err != nil {
 		setupLog.Error(err, "invalid host mode configuration")
 		return 1
@@ -335,10 +524,23 @@ func runHost(o hostOptions) int {
 	setupLog.Info("host mode enabled", "endpoint", o.endpoint, "cluster", o.cluster, "tenant", o.tenant,
 		"namespaces", []string{o.namespace}, "units", o.units, "cgroupRoot", o.cgroupRoot)
 
-	g, gctx := errgroup.WithContext(ctrl.SetupSignalHandler())
+	// The loops outlive ctx by the moment it takes to say how the spot stops.
+	running, stop := context.WithCancel(context.Background())
+	defer stop()
+	g, gctx := errgroup.WithContext(running)
 	for _, run := range rt.runnables {
 		g.Go(func() error { return run(gctx) })
 	}
+	go func() {
+		select {
+		case <-ctx.Done():
+			if rt.goodbye != nil {
+				rt.goodbye(howStopped())
+			}
+			stop()
+		case <-gctx.Done():
+		}
+	}()
 	if err := g.Wait(); err != nil {
 		setupLog.Error(err, "host mode exited")
 		return 1

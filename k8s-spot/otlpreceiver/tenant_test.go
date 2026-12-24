@@ -23,8 +23,8 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
-	"github.com/triageagent-dev/agent/internal/remotens"
-	"github.com/triageagent-dev/agent/metricset"
+	"github.com/triageagent-dev/spot/k8s-spot/internal/remotens"
+	"github.com/triageagent-dev/spot/k8s-spot/metricset"
 )
 
 // tenantAuth hands out tenant-certificate principals by token, standing in

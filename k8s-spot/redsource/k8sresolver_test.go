@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/triageagent-dev/agent/push"
+	"github.com/triageagent-dev/spot/k8s-spot/push"
 )
 
 // fakeClusterIndex is a minimal, in-memory ClusterIndex for k8sResolver's
