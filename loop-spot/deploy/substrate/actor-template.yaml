@@ -10,7 +10,7 @@ metadata:
   name: <template-name>
 containers:
 - name: loop-spot
-  image: ghcr.io/triageagent-dev/spot@sha256:<64 hex>
+  image: ghcr.io/triageagent-dev/loop-spot@sha256:<64 hex>
   command:
   - /ko-app/loop-spot
   args:

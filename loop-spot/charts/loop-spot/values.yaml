@@ -30,7 +30,7 @@ spot:
   replicas: 1
 
 image:
-  repository: ghcr.io/triageagent-dev/spot
+  repository: ghcr.io/triageagent-dev/loop-spot
   tag: ""            # defaults to the chart appVersion
   pullPolicy: IfNotPresent
 imagePullSecrets: []

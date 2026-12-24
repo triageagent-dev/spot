@@ -433,6 +433,11 @@ jobs:
           grep -q "^  tag: \"${VERSION}\"$" "$CHART/values.yaml"
           helm package "$CHART" --version "$VERSION" --app-version "$VERSION" -d "$RUNNER_TEMP"
           echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          # What the chart installs by default must be there for anyone to pull.
+          helm template t "$RUNNER_TEMP"/k8s-spot-*.tgz --set ebpf.enabled=true --set core.enabled=false | sed -n 's/^ *image: *"\(.*\)"/\1/p' | sort -u | tee "$RUNNER_TEMP/images"
+          grep -qx "${IMAGE}:${VERSION}" "$RUNNER_TEMP/images"
+          grep -qx "${IMAGE}-ebpf:${VERSION}" "$RUNNER_TEMP/images"
+          while read -r image; do DOCKER_CONFIG="$(mktemp -d)" docker manifest inspect "$image" > /dev/null; done < "$RUNNER_TEMP/images"
           . "$GITHUB_WORKSPACE/.github/retry.sh"
           retry helm push "$RUNNER_TEMP"/k8s-spot-*.tgz "oci://ghcr.io/${OWNER,,}/charts"
 
