@@ -47,7 +47,7 @@ jobs:
           while IFS= read -r f; do
             case "$f" in
               .github/workflows/loop-spot.yml) loop=true ;;
-              k8s-spot/*|lap-spot/*|agy-spot/*|internal/agyspot/*|.github/*|*.md) ;;
+              k8s-spot/*|lap-spot/*|agy-spot/*|internal/agyspot/*|.github/*|docs/*|Makefile|*.md) ;;
               *) loop=true ;;
             esac
           done < <(git diff --name-only "$from" "$GITHUB_SHA")
