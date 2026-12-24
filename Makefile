@@ -19,8 +19,9 @@ KO     := VERSION=$(VER) GIT_COMMIT=$(COMMIT) BUILD_DATE=$(DATE) KO_DOCKER_REPO=
 help:
 	@echo "make build   SPOT=<spot>              build the program into bin/<spot>/"
 	@echo "make test    SPOT=<spot>              test it"
-	@echo "make package SPOT=<spot>              build its packages into bin/<spot>/ (deb and rpm: k8s-spot/dist/), publish nothing"
+	@echo "make package SPOT=<spot>              build its packages into bin/<spot>/, publish nothing"
 	@echo "make release SPOT=<spot> V=<version>  push the tag; GitHub builds and publishes the packages"
+	@echo "make release-mac V=<version>          the Mac packages of a released lap-spot, from a Mac"
 	@echo
 	@echo "spots: $(SPOTS)"
 
@@ -62,6 +63,7 @@ package-k8s-spot: ebpf-code linux-packages
 	cd k8s-spot && $(KO) KO_CONFIG_PATH=hack/ko-ebpf ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-ebpf ./cmd/triage-agent
 	cd k8s-spot/cloud/prometheus && $(KO) ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-prometheus .
 	helm package k8s-spot/charts/k8s-spot -d $(OUT)
+	cp k8s-spot/dist/*.deb k8s-spot/dist/*.rpm $(OUT)/
 
 # The deb and rpm of a Linux server. Needs nfpm.
 linux-packages: ebpf-code
@@ -81,13 +83,16 @@ ebpf-code:
 KITS   ?= lin/linux/amd64 lin/linux/arm64 win/windows/amd64 win/windows/arm64 mac/darwin/arm64 mac/darwin/amd64
 LAPPKG ?= ghcr.io/triageagent-dev/spot
 
-.PHONY: build-lap-spot test-lap-spot package-lap-spot publish-lap-spot
+.PHONY: build-lap-spot test-lap-spot package-lap-spot publish-lap-spot release-mac
 build-lap-spot:
 	cd k8s-spot && go build -ldflags "$(STAMP)" -o $(OUT)/triage-spot ./cmd/triage-agent
 
 test-lap-spot:
 	go test ./lap-spot
 	cd k8s-spot && go test ./hosthealth ./servicetable ./winlive ./fleet ./cmd/triage-agent
+	@test "$$(uname)" != Darwin || { set -e; t=$$(mktemp -d); (cd k8s-spot && go build -o $$t/triage-spot ./cmd/triage-agent); \
+	  $$t/triage-spot --mode=host --host-health-check > $$t/check.json 2> $$t/log || { cat $$t/log >&2; exit 1; }; \
+	  jq -e '.reading.volumes | length > 0' $$t/check.json > /dev/null; rm -r $$t; echo "the built spot reads this Mac"; }
 
 # On a Mac: its key helper is Swift.
 package-lap-spot:
@@ -102,7 +107,19 @@ package-lap-spot:
 	  (cd k8s-spot && CGO_ENABLED=0 GOOS=$$goos GOARCH=$$arch go build -ldflags "$(STAMP)" -o $$d/$$bin ./cmd/triage-agent); \
 	  (cd $$d && COPYFILE_DISABLE=1 tar -cf ../$$os-$$arch.tar .); echo "bin/lap-spot/$$os-$$arch.tar"; done
 
-# Run by the release workflow. "latest" moves once every package of the run is up.
+# The Mac packages of a released version, tested, built and published from this Mac.
+MACKITS := mac/darwin/arm64 mac/darwin/amd64
+release-mac: SPOT := lap-spot
+release-mac:
+	@test "$$(uname)" = Darwin || { echo "run this on a Mac" >&2; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "commit first" >&2; exit 1; }
+	@test -n "$(V)" && test "$$(git rev-parse HEAD)" = "$$(git rev-parse -q --verify 'lap-spot/v$(V)^{commit}')" || { echo "check out the released version first: git checkout lap-spot/v<version>, then make release-mac V=<version>" >&2; exit 1; }
+	@$(MAKE) test SPOT=lap-spot
+	@$(MAKE) package SPOT=lap-spot VER=v$(V) KITS="$(MACKITS)"
+	@$(MAKE) publish-lap-spot SPOT=lap-spot VER=v$(V) KITS="$(MACKITS)"
+
+# Run by the release workflow and by release-mac. "latest" moves once every package
+# of the run is up.
 publish-lap-spot: SHELL := /bin/bash
 publish-lap-spot:
 	@set -e; . .github/retry.sh; \
