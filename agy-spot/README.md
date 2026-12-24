@@ -9,8 +9,8 @@ functions. Each request has a zerostack of its own, started ahead. It holds no
 credential, checks no caller (the platform's router lets the core alone reach an
 actor) and sends spans without content.
 
-The image is in [Dockerfile](Dockerfile): Debian with Python, `uv`, `git`, zerostack
-and `spot-agy`. Searching the web and looking at a picture are done by `spot-agy`
+The image is in [Dockerfile](Dockerfile): Debian with Python, `git`, zerostack and
+`spot-agy`. Searching the web and looking at a picture are done by `spot-agy`
 with Gemini. zerostack is unchanged and under GPL-3.0; the Dockerfile pins its
 version.
 
