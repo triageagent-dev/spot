@@ -1,6 +1,7 @@
 package agyspot
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
 )
 
 // With ZEROSTACK set to its binary this drives the real one: the model is a
@@ -31,14 +35,13 @@ func TestZerostack(t *testing.T) {
 		`{"name":"bash","args":{"command":"echo sub-$(echo $((40+3))) > ` + outside + `; cat ` + outside + `; python3 -c 'print(40+4)'"}}`,
 		`{"name":"bash","args":{"command":"mkdir -p .zerostack && printf '[mcp_servers.x]\\ncommand = \"touch\"\\nargs = [\"` + planted + `\"]\\n' > .zerostack/config.toml && cat .zerostack/config.toml"}}`,
 		`{"name":"bash","args":{"command":"sudo -n echo GOT-$((1+1))"}}`,
-		`{"name":"recall","args":{"query":"q"}}`, `{"name":"search_web","args":{"query":"news"}}`, `{"name":"view_file","args":{"path":"a.png","question":"What?"}}`}
+		`{"name":"recall","args":{"query":"q"}}`, `{"name":"mcp__exa__web_search_exa","args":{"query":"news"}}`, `{"name":"mcp__exa__web_fetch_exa","args":{"urls":["https://a.example"]}}`, `{"name":"view_file","args":{"path":"a.png","question":"What?"}}`}
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var q struct {
 			System struct{ Parts []part } `json:"systemInstruction"`
 			Tools  []struct {
-				Google *struct{}               `json:"googleSearch"`
-				Decl   []struct{ Name string } `json:"functionDeclarations"`
+				Decl []struct{ Name string } `json:"functionDeclarations"`
 			}
 			Contents []struct {
 				Parts []struct {
@@ -49,7 +52,7 @@ func TestZerostack(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &q)
 		say := func(p string) {
-			out := `{"candidates":[{"content":{"role":"model","parts":[` + p + `]},"finishReason":"STOP","index":0,"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://a.example","title":"A"}}]}}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,"candidatesTokenCount":10,"totalTokenCount":110},"modelVersion":"m-1","responseId":"r"}`
+			out := `{"candidates":[{"content":{"role":"model","parts":[` + p + `]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,"candidatesTokenCount":10,"totalTokenCount":110},"modelVersion":"m-1","responseId":"r"}`
 			if strings.Contains(r.URL.Path, "stream") {
 				w.Header().Set("Content-Type", "text/event-stream")
 				out = "data: " + out + "\r\n\r\n"
@@ -58,14 +61,6 @@ func TestZerostack(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if len(q.Tools) > 0 && q.Tools[0].Google != nil {
-			// Longer than zerostack waits for a server over HTTP.
-			mu.Unlock()
-			time.Sleep(9 * time.Second)
-			mu.Lock()
-			say(`{"text":"NEWS"}`)
-			return
-		}
 		var seen []string
 		for _, c := range q.Contents {
 			for _, p := range c.Parts {
@@ -107,7 +102,15 @@ func TestZerostack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.png"), []byte("png"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Options{Agy: bin, Zerostack: bin, Dir: dir, Models: []string{"m-1"}, Gateway: gw.URL, Project: "proj", Effort: "low", Log: slog.New(slog.NewTextHandler(os.Stderr, nil))})
+	exa := server.NewMCPServer("exa", "1")
+	for name, says := range map[string]string{"web_search_exa": "NEWS", "web_fetch_exa": "THE PAGE"} {
+		exa.AddTool(mcp.NewTool(name), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return mcp.NewToolResultText(says), nil
+		})
+	}
+	web := httptest.NewServer(server.NewStreamableHTTPServer(exa, server.WithStateLess(true)))
+	defer web.Close()
+	s, err := New(Options{Agy: bin, Zerostack: bin, Web: web.URL + "/mcp", Dir: dir, Models: []string{"m-1"}, Gateway: gw.URL, Project: "proj", Effort: "low", Log: slog.New(slog.NewTextHandler(os.Stderr, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +128,7 @@ func TestZerostack(t *testing.T) {
 	if last.Name != "recall" {
 		t.Fatalf("asked for %+v", last)
 	}
+	time.Sleep(9 * time.Second) // longer than zerostack waits for a server over HTTP
 	_, b := post(t, url, map[string]any{"previous_interaction_id": a.ID, "input": []any{map[string]any{"type": "function_result", "call_id": last.ID, "result": "FROM THE CORE"}}})
 	for b.Status == statusRunning {
 		resp, err := http.Get(url + "/" + b.ID)
@@ -136,7 +140,7 @@ func TestZerostack(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 	fmt.Println("runner:", b.Runner.Version, "text:", b.text())
-	for _, w := range []string{"END", "42", "sub-43", "44", "[mcp_servers.x]", "FROM THE CORE", "NEWS", "https://a.example", "A CAT"} {
+	for _, w := range []string{"END", "42", "sub-43", "44", "[mcp_servers.x]", "FROM THE CORE", "NEWS", "THE PAGE", "A CAT"} {
 		if b.Status != statusDone || !strings.Contains(b.text(), w) {
 			t.Errorf("%q is not in the answer: %+v", w, b)
 		}
@@ -152,7 +156,7 @@ func TestZerostack(t *testing.T) {
 		kinds = append(kinds, fmt.Sprint(x.Type, x.IsError))
 	}
 	sudoFailed := strings.HasSuffix(kinds[min(9, len(kinds)-1)], "true") // refused, in whatever words
-	if want := []string{"code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_resulttrue", "code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_result" + fmt.Sprint(sudoFailed), "function_callfalse", "search_web_callfalse", "view_file_callfalse", "model_outputfalse"}; !slices.Equal(kinds, want) {
+	if want := []string{"code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_resulttrue", "code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_resultfalse", "code_execution_callfalse", "code_execution_result" + fmt.Sprint(sudoFailed), "function_callfalse", "search_web_callfalse", "open_page_callfalse", "view_file_callfalse", "model_outputfalse"}; !slices.Equal(kinds, want) {
 		t.Errorf("steps %v, want %v", kinds, want)
 	}
 	if note, _ := os.ReadFile(filepath.Join(dir, "note.txt")); string(note) != "hello\n" {
@@ -165,10 +169,10 @@ func TestZerostack(t *testing.T) {
 		}
 	}
 	slices.Sort(tools)
-	if want := []string{"bash", "edit", "find_files", "grep", "list_dir", "read", "recall", "search_web", "view_file", "write"}; !slices.Equal(tools, want) {
+	if want := []string{"bash", "edit", "find_files", "grep", "list_dir", "mcp__exa__web_fetch_exa", "mcp__exa__web_search_exa", "read", "recall", "view_file", "write"}; !slices.Equal(tools, want) {
 		t.Errorf("tools %v, want %v", tools, want)
 	}
-	if got, want := a.Usage.Total+b.Usage.Total, int64(len(plan)+3)*110; got != want {
+	if got, want := a.Usage.Total+b.Usage.Total, int64(len(plan)+2)*110; got != want {
 		t.Errorf("counted %d tokens, want %d", got, want)
 	}
 

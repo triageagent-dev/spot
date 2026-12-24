@@ -68,6 +68,8 @@ type Options struct {
 	Agy string
 	// Zerostack is the path of zerostack, which then runs in the place of agy.
 	Zerostack string
+	// Web is the MCP server zerostack searches the web with, Exa's when empty.
+	Web string
 	// Dir is the workspace, on a durable volume.
 	Dir string
 	// CAFile is the bundle the sandbox's programs trust, empty for the system's.
@@ -190,6 +192,9 @@ func New(o Options) (*Server, error) {
 	}
 	s := &Server{o: o, env: strings.TrimSpace(string(id)), client: &http.Client{Timeout: 5 * time.Minute}, turns: map[string]*turn{}}
 	s.runner = runner{Version: agyVersion(o.Agy), Provider: "gemini"} // the one agy is started with (launch)
+	if s.o.Web == "" {
+		s.o.Web = webURL
+	}
 	if o.Zerostack != "" {
 		s.runner.Version = "zerostack " + strings.TrimPrefix(strings.TrimPrefix(agyVersion(o.Zerostack), "agy "), "zerostack ")
 	}

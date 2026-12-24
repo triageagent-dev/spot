@@ -3,6 +3,7 @@ package agyspot
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -48,16 +49,32 @@ func Bridge(url string, in io.Reader, out io.Writer) error {
 	}
 }
 
-// forward returns the answer as one line, nil when there is none: then the caller's
-// own limit ends the call.
+// direct opens a connection for every message: one kept over the actor's sleep is dead.
+var direct = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true}}
+
+// forward returns the answer as one line. A request that gets none is answered with
+// an error, so nobody waits for it; a notification has no answer.
 func forward(url string, msg []byte) []byte {
+	if b := send(url, msg); len(b) > 0 {
+		return b
+	}
+	var m struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if json.Unmarshal(msg, &m) != nil || len(m.ID) == 0 {
+		return nil
+	}
+	return []byte(`{"jsonrpc":"2.0","id":` + string(m.ID) + `,"error":{"code":-32000,"message":"the server cannot be reached"}}`)
+}
+
+func send(url string, msg []byte) []byte {
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(msg))
 	if err != nil {
 		return nil
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := direct.Do(req)
 	if err != nil {
 		return nil
 	}
