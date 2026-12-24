@@ -161,7 +161,7 @@ jobs:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           echo "$RESULTS"
-          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
+          jq -en 'env.RESULTS | fromjson | all(. == "success" or . == "skipped")'
 
   publish:
     needs: [linux, windows]
