@@ -1,4 +1,4 @@
-package agyspot
+package personal
 
 import (
 	"bytes"

@@ -1,4 +1,4 @@
-// Command spot-agy runs zerostack as one person's agent in a
+// Command spot runs zerostack as one person's agent in a
 // sandbox of its own (an Agent Substrate actor), driven by the core. It is
 // another program and another image than loop-spot, whose spots have no shell.
 package main
@@ -15,23 +15,23 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/triageagent-dev/spot/internal/agyspot"
 	"github.com/triageagent-dev/spot/internal/injected"
+	"github.com/triageagent-dev/spot/internal/personal"
 	"github.com/triageagent-dev/spot/internal/telemetry"
 )
 
 var version = "dev"
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == agyspot.BridgeArg {
-		if err := agyspot.Bridge(os.Args[2], os.Stdin, os.Stdout); err != nil {
+	if len(os.Args) == 3 && os.Args[1] == personal.BridgeArg {
+		if err := personal.Bridge(os.Args[2], os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)
 		}
 		return
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := serve(log); err != nil {
-		log.Error("spot-agy", "err", err)
+		log.Error("spot", "err", err)
 		os.Exit(1)
 	}
 }
@@ -60,7 +60,7 @@ func serve(log *slog.Logger) error {
 		defer cancel()
 		_ = tel.Shutdown(sctx)
 	}()
-	s, err := agyspot.New(agyspot.Options{
+	s, err := personal.New(personal.Options{
 		Zerostack: *zero, Dir: *dir, CAFile: os.Getenv("SSL_CERT_FILE"), Effort: *effort, Gateway: *gateway, Project: *project, Region: *region,
 		Models: strings.FieldsFunc(*models, func(r rune) bool { return r == ',' || r == ' ' }), Log: log, Trace: tel,
 	})
@@ -77,7 +77,7 @@ func serve(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("spot-agy", "version", version, "listen", *listen, "tenant", *tenant, "spot", *name, "models", *models)
+	log.Info("spot", "version", version, "listen", *listen, "tenant", *tenant, "spot", *name, "models", *models)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
