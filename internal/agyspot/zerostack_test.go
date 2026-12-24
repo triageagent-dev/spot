@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // With ZEROSTACK set to its binary this drives the real one: the model is a
@@ -54,6 +55,10 @@ func TestZerostack(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if len(q.Tools) > 0 && q.Tools[0].Google != nil {
+			// Longer than zerostack waits for a server over HTTP.
+			mu.Unlock()
+			time.Sleep(9 * time.Second)
+			mu.Lock()
 			say(`{"text":"NEWS"}`)
 			return
 		}
@@ -110,6 +115,15 @@ func TestZerostack(t *testing.T) {
 		t.Fatalf("asked for %+v", last)
 	}
 	_, b := post(t, url, map[string]any{"previous_interaction_id": a.ID, "input": []any{map[string]any{"type": "function_result", "call_id": last.ID, "result": "FROM THE CORE"}}})
+	for b.Status == statusRunning {
+		resp, err := http.Get(url + "/" + b.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = reply{}
+		_ = json.NewDecoder(resp.Body).Decode(&b)
+		_ = resp.Body.Close()
+	}
 	fmt.Println("runner:", b.Runner.Version, "text:", b.text())
 	for _, w := range []string{"END", "42", "FROM THE CORE", "NEWS", "https://a.example", "A CAT"} {
 		if b.Status != statusDone || !strings.Contains(b.text(), w) {

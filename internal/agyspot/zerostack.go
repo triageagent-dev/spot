@@ -35,7 +35,7 @@ const (
 )
 
 // zeroConfig is its configuration. Strings of JSON are strings of TOML too.
-func (p *agy) zeroConfig(base string) string {
+func (p *agy) zeroConfig(base, self string) string {
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	var b strings.Builder
 	fmt.Fprintf(&b, "provider = \"gateway\"\nmodel = %s\n", q(p.spec.Model))
@@ -44,7 +44,7 @@ func (p *agy) zeroConfig(base string) string {
 	}
 	b.WriteString("no_context_files = true\nenable-exa-mcp = false\nenable-context7-mcp = false\nenable-grepapp-mcp = false\n")
 	fmt.Fprintf(&b, "\n[custom_providers.gateway]\nprovider_type = \"gemini\"\nbase_url = %s\napi_key_env = \"GEMINI_API_KEY\"\n", q(base))
-	fmt.Fprintf(&b, "\n[mcp_servers.%s]\nurl = %s\ntool_timeout_secs = 600\n", mcpServer, q(base+"/mcp"))
+	fmt.Fprintf(&b, "\n[mcp_servers.%s]\ncommand = %s\nargs = [%s, %s]\ntool_timeout_secs = 600\n", mcpServer, q(self), q(BridgeArg), q(base+"/mcp"))
 	return b.String()
 }
 

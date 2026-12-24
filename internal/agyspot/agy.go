@@ -153,7 +153,12 @@ func (s *Server) launch(sp spec) (*agy, error) {
 		".profile": ". '" + home + "/env.sh'\n",
 	}
 	if s.o.Zerostack != "" {
-		files[".config/zerostack/config.toml"] = p.zeroConfig(base)
+		self, err := os.Executable()
+		if err != nil {
+			p.close()
+			return nil, err
+		}
+		files[".config/zerostack/config.toml"] = p.zeroConfig(base, self)
 	}
 	if len(sp.Functions) > 0 {
 		files[".gemini/config/mcp_config.json"] = sp.servers(base + "/mcp")
