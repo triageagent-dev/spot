@@ -80,6 +80,12 @@ jobs:
             exit 1
           fi
 
+      - name: The real zerostack, driven by spot-agy
+        run: |
+          docker build -q --target zerostack -t zerostack -f agy-spot/Dockerfile agy-spot
+          id="$(docker create zerostack true)"; docker cp "$id:/zerostack" "$RUNNER_TEMP/zerostack"
+          ZEROSTACK="$RUNNER_TEMP/zerostack" go test -race -count=1 -v -run 'TestZerostack' ./internal/agyspot
+
       - name: Test
         run: go test -race ./agy-spot/... ./internal/agyspot
 
@@ -88,9 +94,11 @@ jobs:
           make package SPOT=agy-spot AGY_IMAGE=agy-spot:test
           image=agy-spot:test
           docker run --rm --entrypoint /home/agent/.local/bin/agy "$image" --version
+          docker image inspect -f 'unpacked bytes: {{.Size}}' "$image" docker.io/sbx/antigravity:1.6.4 || true
+          docker history --format '{{.Size}} {{.CreatedBy}}' "$image" | cut -c1-110
           # The path the agent's commands get.
           path="$(sed -n 's/.*npm-global\/bin:\(\/usr\/local\/go[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
-          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl make python3 pip3 uv gcc g++; do command -v $t || missing="$missing $t"; done; echo "missing:$missing"; test -z "$missing"; echo "int main(){return 0;}" > /tmp/a.c && gcc -o /tmp/a /tmp/a.c && /tmp/a; python3 -c "import ssl, sqlite3"'
+          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl make python3 pip3 uv; do command -v $t || missing="$missing $t"; done; echo "missing:$missing"; test -z "$missing" && python3 -c "import ssl, sqlite3" && uv venv -q /tmp/v && uv pip install -q --only-binary :all: -p /tmp/v pandas openpyxl && /tmp/v/bin/python -c "import pandas, openpyxl"'
           docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
           for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
           docker logs spot

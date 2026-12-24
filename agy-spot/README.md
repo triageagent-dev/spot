@@ -11,8 +11,13 @@ content.
 
 The image is Docker's public
 [sbx/antigravity](https://hub.docker.com/r/sbx/antigravity), which has the CLI and
-a shell, with Python, `uv`, a C compiler and `spot-agy` added in
+a shell, with Python, `uv` and `spot-agy` added in
 [Dockerfile](Dockerfile), which pins its version. The image starts `spot-agy`, so `agy` runs under this repository's rules.
+
+The image also has [zerostack](https://github.com/gi-dellav/zerostack) (GPL-3.0), a
+small engine that can run in the place of `agy`: `--zerostack=/usr/local/bin/zerostack
+--zerostack-for=<spot>,<spot>`. Its web search and its look at pictures are done by
+`spot-agy` with Gemini.
 
 A tag `agy-spot/v*` publishes `ghcr.io/triageagent-dev/agy-spot`. The tests in
 `.github/workflows/agy-spot.yml` start the built image and use its CLI and tools.

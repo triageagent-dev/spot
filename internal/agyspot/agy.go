@@ -93,6 +93,8 @@ type agy struct {
 	gone  chan struct{}
 	once  sync.Once
 	trace *telemetry.Turn
+	addr  string // where this program answers it
+	write sync.Mutex
 
 	budget int64
 
@@ -100,9 +102,12 @@ type agy struct {
 	turn  *turn
 	calls map[string]*call // waiting for the caller, by id
 	timer *time.Timer
-	use   usage
-	told  usage // what the turns before this one were told of
-	base  usage // where the budget began
+	// Of zerostack alone: its session, and ready closed when that is open.
+	session string
+	ready   chan struct{}
+	use     usage
+	told    usage // what the turns before this one were told of
+	base    usage // where the budget began
 }
 
 type call struct {
@@ -123,13 +128,14 @@ func (s *Server) launch(sp spec) (*agy, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &agy{s: s, spec: sp, home: home, gone: make(chan struct{}), calls: map[string]*call{}}
+	p := &agy{s: s, spec: sp, home: home, gone: make(chan struct{}), ready: make(chan struct{}), calls: map[string]*call{}}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		_ = os.RemoveAll(home)
 		return nil, err
 	}
 	base := "http://" + ln.Addr().String()
+	p.addr = base
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", p.model)
 	mux.Handle("/mcp", p.functions())
@@ -145,6 +151,14 @@ func (s *Server) launch(sp spec) (*agy, error) {
 		"env.sh":   "export HOME='" + shell + "'\n",
 		".bashrc":  ". '" + home + "/env.sh'\n",
 		".profile": ". '" + home + "/env.sh'\n",
+	}
+	if s.o.Zerostack != "" {
+		self, err := os.Executable()
+		if err != nil {
+			p.close()
+			return nil, err
+		}
+		files[".config/zerostack/config.toml"] = p.zeroConfig(base, self)
 	}
 	if len(sp.Functions) > 0 {
 		files[".gemini/config/mcp_config.json"] = sp.servers(base + "/mcp")
@@ -167,7 +181,15 @@ func (s *Server) launch(sp spec) (*agy, error) {
 	if s.o.Effort != "" {
 		args = append(args, "--effort", s.o.Effort)
 	}
-	cmd := exec.Command(s.o.Agy, args...)
+	bin := s.o.Agy
+	if s.o.Zerostack != "" {
+		bin, args = s.o.Zerostack, zeroArgs()
+		if err := s.zeroForget(); err != nil {
+			p.close()
+			return nil, err
+		}
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Dir, cmd.Env = s.o.Dir, environ(home, shell, base, s.o.CAFile)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
@@ -265,6 +287,9 @@ func (p *agy) close() {
 }
 
 func (p *agy) say(text string) error {
+	if p.s.o.Zerostack != "" {
+		return p.zeroSay(text)
+	}
 	b, err := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": text}})
 	if err != nil {
 		return err
@@ -340,6 +365,10 @@ type event struct {
 
 // follow reads agy's events until it ends.
 func (p *agy) follow(out io.Reader) {
+	if p.s.o.Zerostack != "" {
+		p.zeroFollow(out)
+		return
+	}
 	r := bufio.NewReaderSize(out, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -420,6 +449,9 @@ func (p *agy) functions() http.Handler {
 			}
 			return mcp.NewToolResultText(text), nil
 		})
+	}
+	if p.s.o.Zerostack != "" {
+		p.zeroTools(m)
 	}
 	return server.NewStreamableHTTPServer(m, server.WithStateLess(true))
 }
@@ -533,12 +565,20 @@ func (p *agy) model(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("alt") == "sse" {
 		u += "?alt=sse"
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, u, r.Body)
+	body, size := io.Reader(r.Body), r.ContentLength
+	if p.s.o.Zerostack != "" {
+		var err error
+		if body, size, err = p.instruct(r.Body); err != nil {
+			refuse(w, http.StatusBadRequest, "unreadable request")
+			return
+		}
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, u, body)
 	if err != nil {
 		refuse(w, http.StatusBadGateway, "the model cannot be reached")
 		return
 	}
-	req.ContentLength = r.ContentLength
+	req.ContentLength = size
 	req.Header.Set("Content-Type", "application/json")
 	// The egress puts the actor's own token in the placeholder's place.
 	req.Header.Set("Authorization", "Bearer "+injected.Token)
