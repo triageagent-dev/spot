@@ -21,6 +21,64 @@ or without one.
 The program of loop-spot also runs the spots of a workspace with connectors, and
 receives laptop reports with `--llm-provider=none`.
 
+## Structure
+
+```
+spot/
+├── k8s-spot/                  clusters, servers, cloud
+│   ├── cmd/triage-agent/      the program: k8s, otlp, ebpf, lin-host
+│   ├── cloud/
+│   │   ├── gcp/               Google Cloud connector
+│   │   └── prometheus/        Prometheus connector
+│   ├── charts/triage-agent/   Helm chart
+│   ├── packaging/             Linux server installer, deb, rpm
+│   ├── third_party/obi/       bundled eBPF code
+│   └── docs/
+├── lap-spot/                  laptops
+│   ├── linux/                 installer
+│   ├── windows/               installer
+│   ├── macos/                 installer and key helper
+│   ├── deploy/                gateway for laptop reports
+│   └── docs/
+├── loop-spot/                 reflection, reasoning, rsi
+│   ├── cmd/loop-spot/         the program
+│   ├── charts/loop-spot/      Helm chart
+│   ├── prompts/               system prompt
+│   ├── deploy/                gateway, substrate
+│   └── docs/
+├── agy-spot/                  personal
+│   └── cmd/spot-agy/          the program
+├── internal/                  code of loop-spot and agy-spot
+├── .github/workflows/
+│   ├── k8s-spot.yml
+│   ├── lap-spot.yml
+│   ├── loop-spot.yml
+│   └── agy-spot.yml
+├── docs/spec.md               spec of the whole repository
+└── README.md
+```
+
+## Where to change what
+
+| To change | Go to |
+|---|---|
+| Kubernetes watching | `k8s-spot/push/` |
+| OTLP receiver | `k8s-spot/otlpreceiver/` |
+| eBPF | `k8s-spot/redsource/`, `k8s-spot/cmd/triage-agent/ebpf_*.go` |
+| Linux server | `k8s-spot/hostunits/`, `k8s-spot/cmd/triage-agent/host*.go` |
+| Google Cloud events | `k8s-spot/cloud/gcp/` |
+| Prometheus alerts | `k8s-spot/cloud/prometheus/` |
+| Laptop installer | `lap-spot/linux/`, `lap-spot/windows/`, `lap-spot/macos/` |
+| What a laptop reads: disk, battery, crashes | `k8s-spot/hosthealth/`, `k8s-spot/winlive/` |
+| What a laptop sends | `k8s-spot/fleet/` |
+| How laptop reports are received | `internal/fleet/` |
+| Reflection, reasoning, RSI: the loop | `internal/agent/` |
+| Reflection, reasoning, RSI: wake and sleep | `internal/supervisor/` |
+| Personal spot | `internal/agyspot/` |
+
+Most laptop code is in `k8s-spot/`, because laptops and clusters run the same
+program. `lap-spot/` holds the installers, the gateway files and the guides.
+
 ## Go modules
 
 | Module | Folders |

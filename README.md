@@ -21,7 +21,9 @@ internal/    what loop-spot and agy-spot share
 docs/        the specification of the whole
 ```
 
-Each type has its own workflow, README and release tag. What is published, and
-how the types share code: [the specification](docs/spec.md).
+Each type has its own workflow, README and release tag.
+
+- [Where to change what](docs/spec.md#where-to-change-what)
+- [Structure, packages, releases](docs/spec.md)
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE) (Apache 2.0)
