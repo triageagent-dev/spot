@@ -117,11 +117,14 @@ release-mac:
 	@$(MAKE) package SPOT=lap-spot VER=v$(V) KITS="$(MACKITS)"
 	@$(MAKE) publish-lap-spot SPOT=lap-spot VER=v$(V) KITS="$(MACKITS)"
 
-# Run by the release workflow and by release-mac.
+# Run by the release workflow and by release-mac. "latest" moves once every package
+# of the run is up.
 publish-lap-spot: SHELL := /bin/bash
 publish-lap-spot:
-	@set -e; for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
-	  . .github/retry.sh; retry crane append --oci-empty-base -f bin/lap-spot/$$os-$$arch.tar -t $(LAPPKG):$$os-$(VER)-$$arch; \
+	@set -e; . .github/retry.sh; \
+	for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
+	  retry crane append --oci-empty-base -f bin/lap-spot/$$os-$$arch.tar -t $(LAPPKG):$$os-$(VER)-$$arch; done; \
+	for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
 	  retry crane tag $(LAPPKG):$$os-$(VER)-$$arch $$os-latest-$$arch; done
 
 # ---- loop-spot

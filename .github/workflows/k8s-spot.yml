@@ -257,7 +257,7 @@ jobs:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           echo "$RESULTS"
-          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
+          jq -en 'env.RESULTS | fromjson | all(. == "success" or . == "skipped")'
 
   image:
     needs: [program, ebpf, changes]

@@ -58,10 +58,15 @@ type connWorker struct {
 	p   *Pusher
 	log logr.Logger
 
-	// rejected is set when the hub closes with a policy-violation (auth)
-	// code, so run's reconnect loop backs off to the maximum instead of
-	// retrying with a certificate or CA the core will not accept.
+	// rejected makes run's reconnect loop back off to the maximum: the core
+	// refused the join, failed the CA check, or keeps refusing the
+	// certificates it issues.
 	rejected atomic.Bool
+
+	// refused is set when the core refuses the certificate of a session, and
+	// cleared by the first frame of a later session. A second refusal with
+	// none between them is not cured by joining again quickly.
+	refused atomic.Bool
 }
 
 func newConnWorker(p *Pusher) *connWorker {
@@ -385,20 +390,25 @@ func (w *connWorker) reconcileTenants(conn *websocket.Conn, mux *tenantMux) erro
 }
 
 // readLoop consumes hub->agent frames (pong, resync). Any read error ends
-// the connection. If the hub closed with a policy-violation code (auth
-// rejection), it records that so run's reconnect loop backs off hard
-// instead of hammering with a certificate the core refuses.
+// the connection. If the hub closed with a policy-violation code, it refused
+// the certificate: that one is dropped and the next attempt, soon after, joins
+// afresh. If the core refuses again before a session worked, the reconnect
+// loop backs off to the maximum.
 func (w *connWorker) readLoop(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, readTimeout time.Duration) {
 	defer cancel()
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
-			if ce, ok := err.(*websocket.CloseError); ok && ce.Code == websocket.ClosePolicyViolation {
+			var ce *websocket.CloseError
+			if errors.As(err, &ce) && ce.Code == websocket.ClosePolicyViolation {
 				// Revoked, expired or no longer approved: the certificate
 				// cannot open a session again, so ask to join afresh with
 				// the same key on the next attempt.
 				if id, ierr := w.p.joinIdentity(); ierr == nil {
-					id.dropCert()
+					w.dropCert(id)
+				}
+				if w.refused.Swap(true) {
+					w.rejected.Store(true)
 				}
 				w.log.Error(nil, "the core refused the agent certificate; asking to join again", "reason", ce.Text)
 			}
@@ -413,6 +423,7 @@ func (w *connWorker) readLoop(ctx context.Context, cancel context.CancelFunc, co
 			w.log.V(2).Info("ignoring undecodable hub frame")
 			continue
 		}
+		w.refused.Store(false)
 		switch f.Kind {
 		case KindResync:
 			w.p.handleResyncFrame(f)
@@ -568,12 +579,20 @@ func (w *connWorker) joinHandshake(conn *websocket.Conn, tenant string, now time
 		if renewal {
 			// A refused renewal (revoked, past the grace, or tenants changed):
 			// join afresh.
-			id.dropCert()
+			w.dropCert(id)
 		} else {
 			w.rejected.Store(true)
 		}
 		w.log.Error(nil, "join refused by the core", "cluster", cluster, "reason", res.JoinResult.Message, "withKey", req.Join.EnrollKey != "")
 		return nil, fmt.Errorf("join refused: %s", res.JoinResult.Message)
+	}
+}
+
+// dropCert forgets a certificate the core refused. One that stays in the store
+// is offered again after a restart, and refused again.
+func (w *connWorker) dropCert(id *joinIdentity) {
+	if err := id.dropCert(); err != nil {
+		w.log.Error(err, "could not remove the refused certificate from the join store")
 	}
 }
 
