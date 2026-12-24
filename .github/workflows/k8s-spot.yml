@@ -135,7 +135,7 @@ jobs:
         run: echo "hash=$(git rev-parse HEAD:k8s-spot/third_party/obi)" >> "$GITHUB_OUTPUT"
 
       # Restores prior codegen output keyed on that hash. On a hit, `make
-      # obi-generate` below is skipped entirely (no Docker pull needed). On a
+      # ebpf-code` below is skipped entirely (no Docker pull needed). On a
       # miss (OBI version bump, or the very first run), `make ebpf-code`
       # both generates AND populates the cache for every run after this one —
       # third_party/obi's own Makefile also tracks these via *_bpfel.go.d, so
@@ -154,8 +154,7 @@ jobs:
           key: obi-codegen-${{ steps.obi-tree.outputs.hash }}
 
       # Docker-only, and only actually runs on a cache miss — see `make
-      # obi-generate` (Makefile) and hack/build-ebpf.sh for the same
-      # step run locally. ubuntu-latest ships Docker Engine preinstalled and
+      # ebpf-code` (Makefile) for the same step run locally. ubuntu-latest ships Docker Engine preinstalled and
       # running; the generator image (ghcr.io/open-telemetry/obi-generator,
       # pinned in third_party/obi/Makefile's GEN_IMG) is public — no login,
       # no secret, needed to pull it.
@@ -378,6 +377,7 @@ jobs:
           cd cloud/prometheus
           KO_DOCKER_REPO="${KO_DOCKER_REPO}-prometheus" retry ko build --tags="$TAGS" --bare \
             --platform=linux/amd64,linux/arm64 \
+            --image-label org.opencontainers.image.revision=$(git rev-parse HEAD) \
             --image-label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
             . > "$RUNNER_TEMP/ko-ref-prom.txt"
           REF="$(tail -n1 "$RUNNER_TEMP/ko-ref-prom.txt")"
@@ -430,6 +430,13 @@ jobs:
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/k8s-spot-ebpf
           subject-digest: ${{ steps.ko.outputs.digest_obi }}
+          push-to-registry: true
+
+      - name: Attest build provenance of the Prometheus connector
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/k8s-spot-prometheus
+          subject-digest: ${{ steps.ko.outputs.digest_prom }}
           push-to-registry: true
 
       # The Helm chart next to the image, on release tags only: the core's

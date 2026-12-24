@@ -165,7 +165,7 @@ make ebpf-code                     # regenerate the vendored eBPF bindings (dock
 make package SPOT=k8s-spot       # build and push the image `k8s-spot` (no OBI); push-ebpf builds `k8s-spot-ebpf` (-tags ebpf)
 ```
 
-Two images come off the same binary: `agent` (no OBI) runs the controller and the otlp role; `k8s-spot-ebpf` (`-tags ebpf`) runs the eBPF DaemonSet, which the chart names as `image.ebpf.repository` (default `<image.repository>-obi`).
+Two images come off the same binary: `k8s-spot` (no OBI) runs the controller and the otlp role; `k8s-spot-ebpf` (`-tags ebpf`) runs the eBPF DaemonSet, which the chart names as `image.ebpf.repository` (default `<image.repository>-ebpf`).
 See `docs/` for ADRs and todos, and `docs/spec.html` for the agent specification.
 
 ## License

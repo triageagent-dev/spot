@@ -105,13 +105,13 @@ runs the controller Deployment and the OTLP role (`--mode=otlp`); `--mode role
 `make package SPOT=k8s-spot`, published to `<repo>-ebpf`) is built with
 `-tags ebpf` so it can run `--mode role "ebpf"` (`ebpf_obi.go`); the eBPF
 DaemonSet in `charts/k8s-spot` runs it (`image.ebpf.*`, default
-`<image.repository>-obi`). Only `k8s-spot-ebpf` requires
+`<image.repository>-ebpf`). Only `k8s-spot-ebpf` requires
 `third_party/obi/pkg/**/*_bpfel.{go,o}` to already be generated (`make
 ebpf-code`, Docker required, wraps `third_party/obi`'s own
 `docker-generate` target; `make ebpf-code` runs the same target locally).
 It is a prerequisite, never a build step itself. Every file that imports OBI
 carries the `obi` build tag and CI checks that the plain build imports none,
-so plain `go vet`, `go test` and the `agent` image need no generated files.
+so plain `go vet`, `go test` and the `k8s-spot` image need no generated files.
 CI runs `make ebpf-code` before the `-tags ebpf` build (cached on the
 vendored tree's git hash, see CI below). Details: the README of the repository,
 `docs/todo/obi-embed.md`.

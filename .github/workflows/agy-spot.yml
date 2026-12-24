@@ -1,6 +1,6 @@
 name: agy-spot
 
-# The spot that runs the Antigravity CLI: personal. Nothing is published here: the CLI comes with no licence to pass on, so its image goes to a private registry by hand (make push-agy).
+# The spot that runs the Antigravity CLI: personal. Nothing is published here: the CLI comes with no licence to pass on, so its image goes to a private registry by hand (make push-agy-spot).
 on:
   push:
     branches: ["main"]
