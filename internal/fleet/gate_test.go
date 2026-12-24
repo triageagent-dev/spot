@@ -148,7 +148,7 @@ func TestEvents_AGroupReportsItsState(t *testing.T) {
 		t.Fatalf("event = %v", bodies[0])
 	}
 	deg := bodies[1]["degraded"].([]any)
-	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "2/3 1 of 3 laptops need attention · volume 1 · 1 new in the last hour · latest: lap-7" ||
+	if len(deg) != 1 || deg[0].(map[string]any)["service"] != "office-laptops" || deg[0].(map[string]any)["status"] != "2/3 1 of 3 laptops need attention, all on and reporting · volume 1 · 1 new in the last hour · latest: lap-7" ||
 		bodies[1]["reporter"] != "spot-1" || bodies[1]["declare"] != true {
 		t.Fatalf("state = %v", bodies[1])
 	}
@@ -184,7 +184,7 @@ func TestGate_AttentionSaysWhatKindHowNewAndWhichTurnedLast(t *testing.T) {
 	if len(a.Names) != 3 || a.Names[0] != "lap-a" || a.Names[1] != "lap-b" || a.Names[2] != "lap-old" {
 		t.Fatalf("names, the one that turned last first: %v", a.Names)
 	}
-	if got := attentionLine(a); got != "3 of 4 laptops need attention · Volume 2, Battery 1 · 2 new in the last hour · latest: lap-a, lap-b, lap-old" {
+	if got := attentionLine(a); got != "3 of 4 laptops need attention, all on and reporting · Volume 2, Battery 1 · 2 new in the last hour · latest: lap-a (Battery p not ready), lap-b (Volume p not ready), lap-old (Volume p not ready)" {
 		t.Fatalf("line = %q", got)
 	}
 	c := Counts(a, g, 7)
@@ -291,5 +291,32 @@ func TestEvents_AGroupIsDegradedOnlyFromItsShare(t *testing.T) {
 	}
 	if n := len(bodies[1]["degraded"].([]any)); n != 1 {
 		t.Fatalf("10%% need attention: the group must be degraded, got %v", bodies[1])
+	}
+}
+
+// A group whose every laptop needs attention is not told as 0 of N, which the
+// intake reads as down, and the line has the laptop's own words on its disk.
+func TestEvents_EveryLaptopNeedsAttentionIsNotDown(t *testing.T) {
+	var status string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Degraded []struct{ Status string }
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		if len(b.Degraded) == 1 {
+			status = b.Degraded[0].Status
+		}
+	}))
+	defer srv.Close()
+	g := NewGate(GateOptions{})
+	g.Observe(Report{Host: "lap-1", Parts: []Part{
+		{Name: "Data", Kind: "Volume", Note: "volume Data has 2.1 GB free (0.4%)"}, {Name: "cpu", Kind: "CPU", Ready: true}}})
+	e := &Events{URL: srv.URL + "/events/laptops/", Client: srv.Client(), Group: "laptops", Reporter: "spot-1"}
+	if err := e.State(context.Background(), g.NeedAttention()); err != nil {
+		t.Fatal(err)
+	}
+	want := "1 of 1 laptops need attention, all on and reporting · Volume 1 · 1 new in the last hour · latest: lap-1 (volume Data has 2.1 GB free (0.4%))"
+	if status != want {
+		t.Fatalf("status = %q", status)
 	}
 }

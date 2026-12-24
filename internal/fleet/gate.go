@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -99,6 +100,7 @@ type mark struct {
 	whole int64  // when it was last told whole, unix seconds
 	bad   bool   // a part was not ready in it
 	why   uint8  // which kind of part was not ready: its place in Gate.kinds, 0 for none
+	note  string // what the laptop said of the parts not ready, when it was last told whole
 	since int64  // since when a part has not been ready, unix seconds
 	asked int64  // when the decision model was last asked about it, unix seconds
 	seen  int64  // when it last reported, unix seconds
@@ -121,6 +123,9 @@ type Attention struct {
 	ByKind   map[string]int
 	New      int
 	Names    []string
+	// Notes is, for each of Names, what the laptop itself said is wrong (""
+	// when not known), so a reader need not guess which disk it is.
+	Notes []string
 }
 
 // attentionNew is how long a computer that needs attention counts as new.
@@ -281,6 +286,7 @@ func (g *Gate) NeedAttention() Attention {
 	type one struct {
 		host  string
 		since int64
+		note  string
 	}
 	var bad []one
 	for host, m := range g.marks {
@@ -292,7 +298,7 @@ func (g *Gate) NeedAttention() Attention {
 		if !m.bad {
 			continue
 		}
-		bad = append(bad, one{host, m.since})
+		bad = append(bad, one{host, m.since, m.note})
 		a.ByKind[g.kindName(m.why)]++
 		if m.since >= fresh {
 			a.New++
@@ -323,7 +329,7 @@ func (g *Gate) NeedAttention() Attention {
 		a.Forecast++
 	}
 	for _, b := range bad {
-		a.Names = append(a.Names, b.host)
+		a.Names, a.Notes = append(a.Names, b.host), append(a.Notes, b.note)
 	}
 	return a
 }
@@ -389,6 +395,26 @@ func state(r Report, m uint64, v *Verdict, wasBad bool) State {
 	return c
 }
 
+// maxAttentionNote bounds what a mark keeps of a laptop's own words.
+const maxAttentionNote = 160
+
+// noteOf is what r says of its parts that are not ready, in the laptop's own
+// words; a part with no note is named.
+func noteOf(r Report) string {
+	var out []string
+	for _, p := range r.Parts {
+		if p.Ready {
+			continue
+		}
+		note := strings.Join(strings.Fields(p.Note), " ")
+		if note == "" {
+			note = strings.TrimSpace(p.Kind+" "+p.Name) + " not ready"
+		}
+		out = append(out, note)
+	}
+	return cut(strings.Join(out, "; "), maxAttentionNote)
+}
+
 func healthy(r Report) bool {
 	for _, p := range r.Parts {
 		if !p.Ready {
@@ -422,6 +448,10 @@ func (g *Gate) Observe(r Report) {
 			g.dirty = true
 		}
 		old.seen = now.Unix()
+		if old.bad && old.note == "" {
+			// Marks read from File have no note.
+			old.note = noteOf(r)
+		}
 		g.marks[r.Host] = old
 		g.mu.Unlock()
 		return
@@ -429,7 +459,7 @@ func (g *Gate) Observe(r Report) {
 	wasBad := known && old.bad
 	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked, seen: now.Unix()}
 	if next.bad {
-		next.why, next.since = g.kindOf(r), now.Unix()
+		next.why, next.since, next.note = g.kindOf(r), now.Unix(), noteOf(r)
 		if wasBad && old.since != 0 {
 			next.since = old.since
 		}

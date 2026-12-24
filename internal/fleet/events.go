@@ -65,8 +65,14 @@ func (e *Events) State(ctx context.Context, a Attention) error {
 	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": true, "degraded": []any{}}
 	if a.Need > 0 && float64(a.Need) >= e.DegradedShare*float64(a.Of) {
 		// Ready of total first, which the intake reads the share of the group
-		// that is well from, then what needs attention in words.
-		body["degraded"] = []any{map[string]string{"service": e.Group, "status": fmt.Sprintf("%d/%d %s", a.Of-a.Need, a.Of, attentionLine(a))}}
+		// that is well from, then what needs attention in words. With none of
+		// them well the count is left out: the intake reads 0 of N as a group
+		// that is down, and every laptop counted here is on and reporting.
+		status := attentionLine(a)
+		if well := a.Of - a.Need; well > 0 {
+			status = fmt.Sprintf("%d/%d %s", well, a.Of, status)
+		}
+		body["degraded"] = []any{map[string]string{"service": e.Group, "status": status}}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -77,7 +83,7 @@ func (e *Events) State(ctx context.Context, a Attention) error {
 
 // attentionLine is a in one line.
 func attentionLine(a Attention) string {
-	parts := []string{fmt.Sprintf("%d of %d laptops need attention", a.Need, a.Of)}
+	parts := []string{fmt.Sprintf("%d of %d laptops need attention, all on and reporting", a.Need, a.Of)}
 	kinds := make([]string, 0, len(a.ByKind))
 	for k := range a.ByKind {
 		kinds = append(kinds, k)
@@ -107,7 +113,12 @@ func attentionLine(a Attention) string {
 		parts = append(parts, fmt.Sprintf("%d more warn of a part that will fail", a.Forecast))
 	}
 	if len(a.Names) > 0 {
-		shown, words := a.Names, ""
+		shown, words := append([]string(nil), a.Names...), ""
+		for i := range shown {
+			if i < len(a.Notes) && a.Notes[i] != "" && i < stateNames {
+				shown[i] += " (" + a.Notes[i] + ")"
+			}
+		}
 		if len(shown) > stateNames {
 			shown, words = shown[:stateNames], fmt.Sprintf(" and %d more", len(a.Names)-stateNames)
 		}
