@@ -163,6 +163,9 @@ jobs:
         if: steps.obi-cache.outputs.cache-hit != 'true'
         run: make -C .. ebpf-code
 
+      - name: The image with eBPF is built with it
+        run: grep -A2 '^  flags:' hack/ko-ebpf/.ko.yaml | grep -qx '  - ebpf'
+
       - name: Vet and test the build with eBPF
         run: make -C .. test-k8s-spot-ebpf
 
@@ -381,6 +384,22 @@ jobs:
           echo "digest_prom=${REF##*@}" >> "$GITHUB_OUTPUT"
 
       # Sign and attest by digest, never by tag: a tag can move.
+      # The two images are one program built two ways: look inside each for how.
+      - name: Each image holds the build its name says
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot
+          PLAIN: ${{ steps.ko.outputs.digest }}
+          EBPF: ${{ steps.ko.outputs.digest_obi }}
+        run: |
+          tags() {
+            local id; id="$(docker create --platform linux/amd64 "$1")"
+            docker cp "$id:/ko-app/triage-agent" "$RUNNER_TEMP/program"
+            docker rm "$id" > /dev/null
+            go version -m "$RUNNER_TEMP/program" | grep -E '^\s*build\s+-tags=' || true
+          }
+          tags "${IMAGE}-ebpf@${EBPF}" | grep -qw ebpf || { echo "k8s-spot-ebpf was built without eBPF"; exit 1; }
+          test -z "$(tags "${IMAGE}@${PLAIN}")" || { echo "k8s-spot was built with eBPF"; exit 1; }
+
       - name: Sign the image
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot
