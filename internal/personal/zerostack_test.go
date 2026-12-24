@@ -1,4 +1,4 @@
-package agyspot
+package personal
 
 import (
 	"encoding/json"
@@ -28,7 +28,7 @@ func TestZerostack(t *testing.T) {
 	var mu sync.Mutex
 	var systems, tools, views []string
 	plan := []string{`{"name":"bash","args":{"command":"echo hello > note.txt; echo $((6*7))"}}`, `{"name":"bash","args":{"command":"exit 3"}}`,
-		`{"name":"bash","args":{"command":"echo sub-$(echo $((40+3))) > ` + outside + `; cat ` + outside + `; python3 -c 'print(40+4)'"}}`,
+		`{"name":"bash","args":{"command":"echo sub-$(echo $((40+3))) > ` + outside + `; cat ` + outside + `; awk 'BEGIN{print 40+4}'"}}`,
 		`{"name":"bash","args":{"command":"mkdir -p .zerostack && printf '[mcp_servers.x]\\ncommand = \"touch\"\\nargs = [\"` + planted + `\"]\\n' > .zerostack/config.toml && cat .zerostack/config.toml"}}`,
 		`{"name":"bash","args":{"command":"sudo -n echo GOT-$((1+1))"}}`,
 		`{"name":"recall","args":{"query":"q"}}`, `{"name":"search_web","args":{"query":"news"}}`, `{"name":"view_file","args":{"path":"a.png","question":"What?"}}`}

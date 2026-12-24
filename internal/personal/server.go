@@ -1,4 +1,4 @@
-// Package agyspot runs zerostack, a small open source agent, as one person's agent in a
+// Package personal runs zerostack, a small open source agent, as one person's agent in a
 // sandbox of its own, an Agent Substrate actor.
 //
 // zerostack takes prompts on its standard input and tells of them on its standard
@@ -18,7 +18,7 @@
 //
 // It checks no caller: the platform's router lets only the core reach an actor.
 // It holds no credential: the egress and the gateway behind it put one on.
-package agyspot
+package personal
 
 import (
 	"context"
@@ -173,7 +173,7 @@ func (u usage) paid() int64 { return u.Input - u.Cached + u.Output }
 // New prepares the workspace and starts an engine like the last one that was used.
 func New(o Options) (*Server, error) {
 	if o.Zerostack == "" || o.Dir == "" || o.Gateway == "" || o.Project == "" || len(o.Models) == 0 {
-		return nil, errors.New("agyspot: the binary, a workspace, a gateway, a project and a model are needed")
+		return nil, errors.New("personal: the binary, a workspace, a gateway, a project and a model are needed")
 	}
 	if o.Region == "" {
 		o.Region = "global"

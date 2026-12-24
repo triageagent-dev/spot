@@ -1,4 +1,4 @@
-package agyspot
+package personal
 
 import (
 	"bytes"
@@ -171,14 +171,13 @@ func (s *Server) launch(sp spec) (*engine, error) {
 // environ is all the environment the engine and its commands get.
 func environ(home, shell, ca string) []string {
 	env := []string{
-		"HOME=" + home, "BASH_ENV=" + home + "/env.sh", "SHELL=/bin/bash", "LANG=C.UTF-8", "TERM=dumb", "PAGER=cat", "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0",
-		"PIP_BREAK_SYSTEM_PACKAGES=1", "PIP_USER=1", "PIP_DISABLE_PIP_VERSION_CHECK=1", "NPM_CONFIG_PREFIX=" + shell + "/.npm-global",
-		"PATH=" + shell + "/.local/bin:" + shell + "/.npm-global/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=" + home, "BASH_ENV=" + home + "/env.sh", "SHELL=/bin/bash", "LANG=C.UTF-8", "TERM=dumb", "PAGER=cat",
+		"PATH=" + shell + "/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		// It asks for a key; the credential is put on behind this program.
 		"GEMINI_API_KEY=" + injected.Token,
 	}
 	if ca != "" {
-		for _, k := range []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "PIP_CERT", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS"} {
+		for _, k := range []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE"} {
 			env = append(env, k+"="+ca)
 		}
 	}

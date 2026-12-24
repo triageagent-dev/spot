@@ -1,4 +1,4 @@
-package agyspot
+package personal
 
 import (
 	"bufio"
@@ -245,6 +245,11 @@ func (p *engine) refuseAsk(m rpc) {
 	_, _ = p.in.Write(append(b, '\n'))
 }
 
+// sandboxTools tells the model what the image has: it would reach for Python first.
+const sandboxTools = "There is no Python, no Node.js and no package to install. Scripts are JavaScript for QuickJS: `qjs --std file.js`, " +
+	"where print writes a line, std.loadFile(name) reads a file, std.open(name, \"w\") writes one and scriptArgs holds the arguments. " +
+	"jq is for JSON, and sqlite3 for tables: `.import --csv file.csv t` reads a CSV file, and zipfile('book.xlsx') lists the XML files of an Excel file."
+
 // instruct puts the spot's system prompt in the place of zerostack's own, which
 // is a coder's and wants answers of a line or two.
 func (p *engine) instruct(body io.Reader) (io.Reader, int64, error) {
@@ -257,7 +262,7 @@ func (p *engine) instruct(body io.Reader) (io.Reader, int64, error) {
 		return nil, 0, err
 	}
 	if _, own := q["systemInstruction"]; own {
-		q["systemInstruction"], _ = json.Marshal(content("", part{Text: p.spec.System + "\n\nYou work in the directory " + p.s.o.Dir + ". `write` makes a new file, `edit` changes one, after `read`."}))
+		q["systemInstruction"], _ = json.Marshal(content("", part{Text: p.spec.System + "\n\nYou work in the directory " + p.s.o.Dir + ". `write` makes a new file, `edit` changes one, after `read`. " + sandboxTools}))
 	}
 	out, err := json.Marshal(q)
 	return bytes.NewReader(out), int64(len(out)), err

@@ -1,10 +1,10 @@
-name: agy-spot
+name: spot
 
-# The personal spot, which runs zerostack. A tag agy-spot/v* publishes its image.
+# The personal spot, which runs zerostack. A tag spot/v* publishes its image.
 on:
   push:
     branches: ["main"]
-    tags: ["agy-spot/v*"]
+    tags: ["spot/v*"]
   pull_request:
     branches: ["main"]
 
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: agy-spot-${{ github.ref }}
+  group: spot-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      agy: ${{ steps.diff.outputs.agy }}
+      spot: ${{ steps.diff.outputs.spot }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -33,8 +33,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          say() { for k in agy; do echo "$k=${!k}" >> "$GITHUB_OUTPUT"; done; }
-          all() { for k in agy; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          say() { for k in spot; do echo "$k=${!k}" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in spot; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
           case "$GITHUB_EVENT_NAME" in
             push) from="$BEFORE" ;;
             pull_request) from="$BASE" ;;
@@ -43,19 +43,19 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ] || ! git cat-file -e "${from}^{commit}" 2>/dev/null; then
             all; exit 0
           fi
-          agy=false
+          spot=false
           while IFS= read -r f; do
             case "$f" in
-              .github/workflows/agy-spot.yml|agy-spot/*|go.mod|go.sum) agy=true ;;
-              internal/agyspot/*|internal/injected/*|internal/llm/*|internal/telemetry/*|internal/tracectx/*) agy=true ;;
+              .github/workflows/spot.yml|spot/*|go.mod|go.sum) spot=true ;;
+              internal/personal/*|internal/injected/*|internal/llm/*|internal/telemetry/*|internal/tracectx/*) spot=true ;;
             esac
           done < <(git diff --name-only "$from" "$GITHUB_SHA")
           say
 
   go:
     needs: changes
-    if: needs.changes.outputs.agy == 'true'
-    name: AGY build, vet, fmt, test
+    if: needs.changes.outputs.spot == 'true'
+    name: Build and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,47 +66,45 @@ jobs:
           check-latest: true
 
       - name: Build
-        run: go build ./agy-spot/...
+        run: go build -o /dev/null ./spot/cmd/spot
 
       - name: Vet
-        run: go vet ./agy-spot/... ./internal/agyspot
+        run: go vet ./spot/... ./internal/personal
 
       - name: gofmt (fails if any file is unformatted)
         run: |
-          fmt_out="$(gofmt -l agy-spot internal/agyspot)"
+          fmt_out="$(gofmt -l spot internal/personal)"
           if [ -n "$fmt_out" ]; then
             echo "The following files are not gofmt-formatted:"
             echo "$fmt_out"
             exit 1
           fi
 
-      - name: The real zerostack, driven by spot-agy
+      - name: The real zerostack, driven by spot
         run: |
-          docker build -q --target zerostack -t zerostack -f agy-spot/Dockerfile agy-spot
+          docker build -q --target zerostack -t zerostack -f spot/Dockerfile spot
           id="$(docker create zerostack true)"; docker cp "$id:/zerostack" "$RUNNER_TEMP/zerostack"
-          ZEROSTACK="$RUNNER_TEMP/zerostack" go test -race -count=1 -v -run 'TestZerostack' ./internal/agyspot
+          ZEROSTACK="$RUNNER_TEMP/zerostack" go test -race -count=1 -v -run 'TestZerostack' ./internal/personal
 
       - name: Test
-        run: go test -race ./agy-spot/... ./internal/agyspot
+        run: go test -race ./spot/... ./internal/personal
 
       - name: The image starts, and its tools work
         run: |
-          make package SPOT=agy-spot AGY_IMAGE=agy-spot:test
-          image=agy-spot:test
+          make package SPOT=spot SPOT_IMAGE=spot:test
+          image=spot:test
           docker run --rm --entrypoint /usr/local/bin/zerostack "$image" --version
           docker run --rm --entrypoint /bin/cat "$image" /usr/share/doc/zerostack/copyright
           docker image inspect -f 'unpacked bytes: {{.Size}}' "$image"
           docker history --format '{{.Size}} {{.CreatedBy}}' "$image" | cut -c1-110
-          # The path the agent's commands get.
-          path="$(sed -n 's/.*npm-global\/bin:\(\/usr\/local\/go[^"]*\)".*/\1/p' internal/agyspot/engine.go)"; test -n "$path"
-          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl python3 pip3; do command -v $t || missing="$missing $t"; done; echo "missing:$missing"; test -z "$missing" && python3 -c "import ssl, sqlite3" && python3 -m venv /tmp/v && /tmp/v/bin/pip install -q --only-binary :all: pandas openpyxl && /tmp/v/bin/python -c "import pandas, openpyxl"'
+          docker run --rm -i --entrypoint /bin/bash -e PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "$image" -s < spot/tools-test.sh
           docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
           for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
           docker logs spot
           test "$code" = 200
 
   # The one check a pull request must pass: a skipped job counts as passed.
-  agy-spot:
+  spot:
     needs: [changes, go]
     if: always()
     runs-on: ubuntu-latest
@@ -119,8 +117,8 @@ jobs:
           jq -en 'env.RESULTS | fromjson | all(. == "success" or . == "skipped")'
 
   image:
-    needs: agy-spot
-    if: startsWith(github.ref, 'refs/tags/agy-spot/v')
+    needs: spot
+    if: startsWith(github.ref, 'refs/tags/spot/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -137,12 +135,10 @@ jobs:
         env:
           ACTOR: ${{ github.actor }}
           TOKEN: ${{ github.token }}
-          IMAGE: ghcr.io/triageagent-dev/agy-spot
+          IMAGE: ghcr.io/triageagent-dev/spot
         run: |
-          VERSION="${GITHUB_REF_NAME#agy-spot/v}"
+          VERSION="${GITHUB_REF_NAME#spot/v}"
           echo "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
-          make package SPOT=agy-spot VER="$VERSION" AGY_IMAGE="$IMAGE:$VERSION"
-          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          make package SPOT=spot VER="$VERSION" SPOT_IMAGE="$IMAGE:$VERSION"
           . .github/retry.sh
           retry docker push "$IMAGE:$VERSION"
-          retry docker push "$IMAGE:latest"

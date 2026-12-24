@@ -5,7 +5,7 @@
 #   make package SPOT=k8s-spot
 #   make release SPOT=k8s-spot V=3.5.0
 #
-SPOTS := k8s-spot lap-spot loop-spot agy-spot
+SPOTS := k8s-spot lap-spot loop-spot spot
 OUT   := $(CURDIR)/bin/$(SPOT)
 
 COMMIT := $(shell git rev-parse --short HEAD)$(shell test -z "$$(git status --porcelain)" || echo -dirty)
@@ -25,18 +25,19 @@ help:
 	@echo
 	@echo "spots: $(SPOTS)"
 
-build test package: spot
+build test package: known-spot
 	@$(MAKE) --no-print-directory $@-$(SPOT)
 
-release: spot
+release: known-spot
 	@echo "$(V)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "V=<version> is needed, for example V=3.5.0" >&2; exit 1; }
+	@case "$(SPOT)/$(V)" in spot/0.*) echo "spot starts at 1.0.0: its image shares a name with the loop spots up to 0.9.11" >&2; exit 1 ;; esac
 	@test -z "$$(git status --porcelain)" || { echo "commit first" >&2; exit 1; }
 	@git fetch -q origin main && git merge-base --is-ancestor HEAD origin/main || { echo "release a commit that is on main" >&2; exit 1; }
 	git tag -a "$(SPOT)/v$(V)" -m "$(SPOT) v$(V)"
 	git push origin "$(SPOT)/v$(V)"
 
-.PHONY: spot
-spot:
+.PHONY: known-spot
+known-spot:
 	@test -n "$(filter $(SPOTS),$(SPOT))" || { echo "SPOT=<spot> is needed, one of: $(SPOTS)" >&2; exit 1; }
 
 # ---- k8s-spot: one program, built without eBPF (k8s, otlp) and with it (ebpf, lin-host)
@@ -142,20 +143,20 @@ package-loop-spot:
 	$(KO) ko build --push=false --oci-layout-path=$(OUT)/image ./loop-spot/cmd/loop-spot
 	helm package loop-spot/charts/loop-spot -d $(OUT)
 
-# ---- agy-spot: zerostack, its tools and spot-agy (agy-spot/Dockerfile)
+# ---- spot, the personal one: zerostack, its tools and our program (spot/Dockerfile)
 
-AGY_IMAGE ?= agy-spot:$(VER)
+SPOT_IMAGE ?= spot:$(VER)
 
-.PHONY: build-agy-spot test-agy-spot package-agy-spot
-build-agy-spot:
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(STAMP)" -o $(OUT)/spot-agy ./agy-spot/cmd/spot-agy
+.PHONY: build-spot test-spot package-spot
+build-spot:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(STAMP)" -o $(OUT)/spot ./spot/cmd/spot
 
-test-agy-spot:
-	go vet ./agy-spot/... ./internal/agyspot && go test -race ./agy-spot/... ./internal/agyspot
+test-spot:
+	go vet ./spot/... ./internal/personal && go test -race ./spot/... ./internal/personal
 
 # Needs Docker.
-package-agy-spot: export GOOS := linux
-package-agy-spot: export GOARCH := amd64
-package-agy-spot: build-agy-spot
+package-spot: export GOOS := linux
+package-spot: export GOARCH := amd64
+package-spot: build-spot
 	docker build --platform linux/amd64 --label org.opencontainers.image.source=https://github.com/triageagent-dev/spot \
-	  -t $(AGY_IMAGE) -f agy-spot/Dockerfile $(OUT)
+	  -t $(SPOT_IMAGE) -f spot/Dockerfile $(OUT)

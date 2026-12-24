@@ -25,14 +25,14 @@ spot/
 │   ├── prompts/               system prompt
 │   ├── deploy/                gateway, substrate
 │   └── docs/
-├── agy-spot/                  personal
-│   └── cmd/spot-agy/          the program
-├── internal/                  code of loop-spot and agy-spot
+├── spot/                      personal
+│   └── cmd/spot/              the program
+├── internal/                  code of loop-spot and spot
 ├── .github/workflows/
 │   ├── k8s-spot.yml
 │   ├── lap-spot.yml
 │   ├── loop-spot.yml
-│   └── agy-spot.yml
+│   └── spot.yml
 ├── docs/spec.md               this page
 ├── Makefile                   build, test, package, release
 └── README.md                  packages
@@ -54,7 +54,7 @@ spot/
 | How laptop reports are received | `internal/fleet/` |
 | Reflection, reasoning, RSI: the loop | `internal/agent/` |
 | Reflection, reasoning, RSI: wake and sleep | `internal/supervisor/` |
-| Personal spot | `internal/agyspot/` |
+| Personal spot | `internal/personal/` |
 
 Most laptop code is in `k8s-spot/`, because laptops and clusters run the same
 program. `lap-spot/` holds the installers, the gateway files and the guides.
@@ -63,4 +63,4 @@ program. `lap-spot/` holds the installers, the gateway files and the guides.
 
 - [k8s-spot](../k8s-spot/docs/spec.md): objects, signals, frames, trust, flags.
 - [loop-spot](../loop-spot/docs/spec.md): the loop, tools, credentials, spans, flags.
-- [lap-spot](../lap-spot/README.md) and [agy-spot](../agy-spot/README.md).
+- [lap-spot](../lap-spot/README.md) and [spot](../spot/README.md).

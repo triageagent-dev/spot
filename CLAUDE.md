@@ -39,10 +39,10 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
   `internal/tools`; the spot has no shell, no filesystem tools and no cluster
   RBAC.** Do not add a tool that runs a command, reads or writes a file, or
   fetches a URL.
-  The one program with a shell is another one and another image, `agy-spot/cmd/spot-agy`
-  (`internal/agyspot`, the core's ADR-132): a personal spot's sandbox, for one
+  The one program with a shell is another one and another image, `spot/cmd/spot`
+  (`internal/personal`, the core's ADR-132): a personal spot's sandbox, for one
   person, that runs zerostack and reaches no workspace, no cluster
-  and no core. Keep the two apart: `loop-spot` never imports `internal/agyspot`.
+  and no core. Keep the two apart: `loop-spot` never imports `internal/personal`.
 - **Model auth modes: key, federation, vertex, injected, gateway.** In federation mode
   never let `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_IDENTITY_TOKEN` or `ANTHROPIC_PROFILE` stay set: they outrank
