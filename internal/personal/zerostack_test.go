@@ -68,6 +68,9 @@ func TestZerostack(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if len(q.Tools) > 0 && q.Tools[0].Google != nil {
+			if len(q.System.Parts) == 0 || strings.Contains(q.System.Parts[0].Text, "YOU ARE A SPOT") {
+				t.Errorf("the search was told %+v", q.System.Parts)
+			}
 			// Longer than zerostack waits for a server over HTTP.
 			mu.Unlock()
 			time.Sleep(9 * time.Second)

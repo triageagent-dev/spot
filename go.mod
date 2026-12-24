@@ -1,6 +1,6 @@
 module github.com/triageagent-dev/spot
 
-go 1.27
+go 1.27.5
 
 toolchain go1.27.3
 

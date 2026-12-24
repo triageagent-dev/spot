@@ -175,6 +175,9 @@ func New(o Options) (*Server, error) {
 	if o.Zerostack == "" || o.Dir == "" || o.Gateway == "" || o.Project == "" || len(o.Models) == 0 {
 		return nil, errors.New("personal: the binary, a workspace, a gateway, a project and a model are needed")
 	}
+	if !slices.Contains([]string{"", "minimal", "low", "medium", "high"}, o.Effort) {
+		return nil, fmt.Errorf("personal: the effort is minimal, low, medium or high, not %q", o.Effort)
+	}
 	if o.Region == "" {
 		o.Region = "global"
 	}
@@ -425,14 +428,14 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	s.mu.Lock()
 	left := s.busy
-	s.busy = nil
-	s.mu.Unlock()
 	// A process that still waits for results its caller never sent is the one of
 	// a request that was given up: the core runs one request of a spot at a time.
-	if left != nil && !left.waiting() {
-		s.mu.Lock()
-		s.busy = left
-		s.mu.Unlock()
+	running := left != nil && !left.waiting()
+	if !running {
+		s.busy = nil
+	}
+	s.mu.Unlock()
+	if running {
 		refuse(w, http.StatusConflict, "a turn is running")
 		return
 	}

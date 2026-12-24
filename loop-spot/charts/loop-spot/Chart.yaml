@@ -1,6 +1,7 @@
 apiVersion: v2
 name: loop-spot
-description: "The Tria spot for one tenant, a model-driven teammate with its own agent loop that watches, acts through connectors and talks (the core's ADR-095, ADR-098). Off by default."
+description: "A loop spot of one workspace: reflection, reasoning or RSI, or a spot with connectors, on its own agent loop. Off by default."
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+# The release sets both versions from its tag.
+version: 0.10.1
+appVersion: "0.10.1"

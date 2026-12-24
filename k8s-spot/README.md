@@ -6,7 +6,7 @@ Triage Agent is the per-cluster agent of the Triage System. It ships as three pa
 
 - A controller Deployment, one per cluster, multi-tenant by namespace annotation.
 - A per-node DaemonSet running the eBPF instrumentation, the node exporter and the log exporter.
-- Cloud connectors: one package per provider that turns provider signals into events for the core. Google Cloud is implemented in `gcpevents/` (cost anomalies, Service Health).
+- Cloud connectors: one package per provider that turns provider signals into events for the core. Google Cloud is implemented in `cloud/gcp/` (cost anomalies, Service Health).
 
 ## What it does
 

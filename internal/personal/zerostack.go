@@ -251,8 +251,9 @@ const sandboxTools = "There is no Python, no Node.js and no package to install. 
 	"jq is for JSON, and sqlite3 for tables: `.import --csv file.csv t` reads a CSV file, and zipfile('book.xlsx') lists the XML files of an Excel file."
 
 // instruct puts the spot's system prompt in the place of zerostack's own, which
-// is a coder's and wants answers of a line or two.
-func (p *engine) instruct(body io.Reader) (io.Reader, int64, error) {
+// is a coder's and wants answers of a line or two. talk is false for a question
+// this program asks aside, which has instructions of its own.
+func (p *engine) instruct(body io.Reader, talk bool) (io.Reader, int64, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, maxRequest))
 	if err != nil {
 		return nil, 0, err
@@ -261,7 +262,7 @@ func (p *engine) instruct(body io.Reader) (io.Reader, int64, error) {
 	if err := json.Unmarshal(raw, &q); err != nil {
 		return nil, 0, err
 	}
-	if _, own := q["systemInstruction"]; own {
+	if talk {
 		q["systemInstruction"], _ = json.Marshal(content("", part{Text: p.spec.System + "\n\nYou work in the directory " + p.s.o.Dir + ". `write` makes a new file, `edit` changes one, after `read`. " + sandboxTools}))
 	}
 	if p.s.o.Effort != "" {
@@ -325,7 +326,7 @@ func (p *engine) zeroTools(m *server.MCPServer) {
 			if !filepath.IsAbs(name) {
 				name = filepath.Join(p.s.o.Dir, name)
 			}
-			kind := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+			kind, _, _ := mime.ParseMediaType(mime.TypeByExtension(strings.ToLower(filepath.Ext(name))))
 			if _, ok := fileTypes[kind]; !ok {
 				return text("", errors.New("not a picture or a PDF: use read"))
 			}
@@ -340,6 +341,9 @@ func (p *engine) zeroTools(m *server.MCPServer) {
 		})
 }
 
+// aside marks a request of askModel.
+const aside = "X-Spot-Aside"
+
 // askModel is one question to the model outside the conversation. It goes the way
 // of every model request, so it is counted and held to the budget.
 func (p *engine) askModel(ctx context.Context, body map[string]any) (string, error) {
@@ -352,6 +356,7 @@ func (p *engine) askModel(ctx context.Context, body map[string]any) (string, err
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(aside, "1")
 	resp, err := p.s.client.Do(req)
 	if err != nil {
 		return "", errors.New("the model cannot be reached")

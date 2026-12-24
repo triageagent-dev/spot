@@ -1,7 +1,7 @@
 # promevents
 
 Bridges Prometheus alerting into triage as events, the same pattern as
-`gcpevents`: Alertmanager (or Grafana alerting) posts its webhook here, and
+`../gcp`: Alertmanager (or Grafana alerting) posts its webhook here, and
 each alert is sent to the triage events server.
 
 ```

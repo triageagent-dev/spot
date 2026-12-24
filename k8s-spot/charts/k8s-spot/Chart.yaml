@@ -30,8 +30,9 @@ description: |
   endpoint is scraped only by the agent itself, so covering that process here
   does not duplicate anything in the customer's own telemetry backend.
 type: application
-version: 3.5.0
-appVersion: "3.5.0"
+# The release sets both versions from its tag.
+version: 3.5.3
+appVersion: "3.5.3"
 keywords:
   - triage
   - agent
