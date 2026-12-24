@@ -51,10 +51,10 @@ func (p *agy) zeroConfig(base string) string {
 // zeroArgs name the tools one by one, so no other is offered; the functions of
 // the MCP server come on top. Nobody is there to be asked, and --yolo asks for
 // little: every command runs, as under agy's rules, but sudo and what destroys
-// the system are refused. Hooks are not built in. --accept-all would refuse a plain $(...) too. Where a
+// the system are refused. --accept-all would refuse a plain $(...) too. Where a
 // command may connect to is the sandbox's own network rules.
 func zeroArgs() []string {
-	return []string{"--acp", "--no-session", "--yolo", "--tools", "bash,read,write,edit,list_dir,grep,find_files"}
+	return []string{"--acp", "--no-session", "--no-hooks", "--yolo", "--tools", "bash,read,write,edit,list_dir,grep,find_files"}
 }
 
 type rpc struct {
