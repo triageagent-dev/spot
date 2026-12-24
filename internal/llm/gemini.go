@@ -173,7 +173,7 @@ func (t bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	tok, err := t.token(r.Context())
 	if err != nil {
 		if r.Body != nil {
-			r.Body.Close()
+			_ = r.Body.Close()
 		}
 		return nil, fmt.Errorf("llm: no identity token for the gateway: %w", err)
 	}

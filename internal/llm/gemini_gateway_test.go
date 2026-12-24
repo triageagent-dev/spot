@@ -15,9 +15,9 @@ func TestGeminiThroughAGateway(t *testing.T) {
 	var path, auth, key string
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, auth, key = r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("x-goog-api-key")
-		io.Copy(io.Discard, r.Body)
+		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
 	}))
 	defer s.Close()
 	g, err := NewGemini(context.Background(), GeminiOptions{Auth: AuthGateway, Model: "gemini-3.5-flash-lite", BaseURL: s.URL, VertexProject: "p",
