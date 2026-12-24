@@ -393,11 +393,6 @@ func (w *connWorker) readLoop(ctx context.Context, cancel context.CancelFunc, co
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
-			if ctx.Err() != nil {
-				// conn was closed because ctx was cancelled, not because the
-				// peer sent anything — nothing more to report.
-				return
-			}
 			if ce, ok := err.(*websocket.CloseError); ok && ce.Code == websocket.ClosePolicyViolation {
 				// Revoked, expired or no longer approved: the certificate
 				// cannot open a session again, so ask to join afresh with
@@ -407,6 +402,9 @@ func (w *connWorker) readLoop(ctx context.Context, cancel context.CancelFunc, co
 				}
 				w.log.Error(nil, "the core refused the agent certificate; asking to join again", "reason", ce.Text)
 			}
+			// Any other error ends the connection and has nothing to report. The
+			// refusal is looked at first: a write that failed on the closing
+			// connection may have cancelled ctx before it was read here.
 			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(readTimeout))

@@ -101,10 +101,11 @@ package-lap-spot:
 	  (cd $$d && COPYFILE_DISABLE=1 tar -cf ../$$os-$$arch.tar .); echo "bin/lap-spot/$$os-$$arch.tar"; done
 
 # Run by the release workflow.
+publish-lap-spot: SHELL := /bin/bash
 publish-lap-spot:
 	@set -e; for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
-	  crane append --oci-empty-base -f bin/lap-spot/$$os-$$arch.tar -t $(LAPPKG):$$os-$(VER)-$$arch; \
-	  crane tag $(LAPPKG):$$os-$(VER)-$$arch $$os-latest-$$arch; done
+	  . .github/retry.sh; retry crane append --oci-empty-base -f bin/lap-spot/$$os-$$arch.tar -t $(LAPPKG):$$os-$(VER)-$$arch; \
+	  retry crane tag $(LAPPKG):$$os-$(VER)-$$arch $$os-latest-$$arch; done
 
 # ---- loop-spot
 

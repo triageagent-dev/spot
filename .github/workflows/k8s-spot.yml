@@ -325,6 +325,7 @@ jobs:
         env:
           KO_DOCKER_REPO: ghcr.io/${{ github.repository_owner }}/k8s-spot
         run: |
+          . "$GITHUB_WORKSPACE/.github/retry.sh"
           SHA=$(git rev-parse --short HEAD)
           # Every image carries v<major>.<minor>.<commits since the last tag>-<sha>,
           # the version the Makefile gives it, next to the bare sha.
@@ -348,7 +349,7 @@ jobs:
             TAGS="$TAGS,v$VERSION,$VERSION,$MAJOR_MINOR,$MAJOR"
           fi
           TAGS="$TAGS,latest"
-          ko build \
+          retry ko build \
             --tags="$TAGS" \
             --bare \
             --platform=linux/amd64,linux/arm64 \
@@ -361,7 +362,7 @@ jobs:
           # The image with OBI (hack/ko-ebpf/.ko.yaml, -tags ebpf) for the eBPF
           # DaemonSet: <repo>-ebpf, same tags. The image above is built without
           # OBI (.ko.yaml) and runs the controller and the OTLP role.
-          KO_CONFIG_PATH=hack/ko-ebpf KO_DOCKER_REPO="${KO_DOCKER_REPO}-ebpf" ko build \
+          KO_CONFIG_PATH=hack/ko-ebpf KO_DOCKER_REPO="${KO_DOCKER_REPO}-ebpf" retry ko build \
             --tags="$TAGS" \
             --bare \
             --platform=linux/amd64,linux/arm64 \
@@ -372,7 +373,7 @@ jobs:
           echo "digest_obi=${REF##*@}" >> "$GITHUB_OUTPUT"
           # The Prometheus connector: its own module and image, the same version.
           cd cloud/prometheus
-          KO_DOCKER_REPO="${KO_DOCKER_REPO}-prometheus" ko build --tags="$TAGS" --bare \
+          KO_DOCKER_REPO="${KO_DOCKER_REPO}-prometheus" retry ko build --tags="$TAGS" --bare \
             --platform=linux/amd64,linux/arm64 \
             --image-label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
             . > "$RUNNER_TEMP/ko-ref-prom.txt"
@@ -384,19 +385,19 @@ jobs:
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot
           DIGEST: ${{ steps.ko.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+        run: . "$GITHUB_WORKSPACE/.github/retry.sh" && retry cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Sign the image with OBI
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot-ebpf
           DIGEST: ${{ steps.ko.outputs.digest_obi }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+        run: . "$GITHUB_WORKSPACE/.github/retry.sh" && retry cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Sign the image of the Prometheus connector
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot-prometheus
           DIGEST: ${{ steps.ko.outputs.digest_prom }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+        run: . "$GITHUB_WORKSPACE/.github/retry.sh" && retry cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Attest image build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -432,7 +433,13 @@ jobs:
           grep -q "^  tag: \"${VERSION}\"$" "$CHART/values.yaml"
           helm package "$CHART" --version "$VERSION" --app-version "$VERSION" -d "$RUNNER_TEMP"
           echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
-          helm push "$RUNNER_TEMP"/k8s-spot-*.tgz "oci://ghcr.io/${OWNER,,}/charts"
+          # What the chart installs by default must be there for anyone to pull.
+          helm template t "$RUNNER_TEMP"/k8s-spot-*.tgz --set ebpf.enabled=true --set core.enabled=false | sed -n 's/^ *image: *"\(.*\)"/\1/p' | sort -u | tee "$RUNNER_TEMP/images"
+          grep -qx "${IMAGE}:${VERSION}" "$RUNNER_TEMP/images"
+          grep -qx "${IMAGE}-ebpf:${VERSION}" "$RUNNER_TEMP/images"
+          while read -r image; do DOCKER_CONFIG="$(mktemp -d)" docker manifest inspect "$image" > /dev/null; done < "$RUNNER_TEMP/images"
+          . "$GITHUB_WORKSPACE/.github/retry.sh"
+          retry helm push "$RUNNER_TEMP"/k8s-spot-*.tgz "oci://ghcr.io/${OWNER,,}/charts"
 
   release:
     needs: [program, ebpf, image]
