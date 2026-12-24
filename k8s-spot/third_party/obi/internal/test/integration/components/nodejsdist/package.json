@@ -3,6 +3,6 @@
     "version": "1.0.0",
     "dependencies": {
       "express": "^5.0.0",
-      "axios": "^1.6.2"
+      "axios": "^1.22.0"
     }
   }
