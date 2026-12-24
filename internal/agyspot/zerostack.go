@@ -24,14 +24,12 @@ import (
 // of its own like agy. It is driven over the Agent Client Protocol: JSON-RPC, a
 // message a line, on its standard input and output. Three things it lacks for a
 // spot are done here: the system prompt is put in place of its own on the way to
-// the model, looking at a picture is a function, and Exa, its own way to search the
-// web and read a page, is reached over the bridge, which outlives the actor's sleep.
+// the model, and searching the web and looking at a picture are functions.
 
 const (
-	viewTool  = "view_file"
-	webServer = "exa"
-	webURL    = "https://mcp.exa.ai/mcp" // needs no key
-	maxView   = 15 << 20
+	searchTool = "search_web"
+	viewTool   = "view_file"
+	maxView    = 15 << 20
 	// zeroStart is how long it may take to be ready for a prompt.
 	zeroStart = 30 * time.Second
 )
@@ -46,9 +44,6 @@ func (p *agy) zeroConfig(base, self string) string {
 	}
 	b.WriteString("no_context_files = true\nenable-exa-mcp = false\nenable-context7-mcp = false\nenable-grepapp-mcp = false\n")
 	fmt.Fprintf(&b, "\n[custom_providers.gateway]\nprovider_type = \"gemini\"\nbase_url = %s\napi_key_env = \"GEMINI_API_KEY\"\n", q(base))
-	if p.spec.Search {
-		fmt.Fprintf(&b, "\n[mcp_servers.%s]\ncommand = %s\nargs = [%s, %s]\ntool_timeout_secs = 60\n", webServer, q(self), q(BridgeArg), q(p.s.o.Web))
-	}
 	fmt.Fprintf(&b, "\n[mcp_servers.%s]\ncommand = %s\nargs = [%s, %s]\ntool_timeout_secs = 600\n", mcpServer, q(self), q(BridgeArg), q(base+"/mcp"))
 	return b.String()
 }
@@ -206,13 +201,7 @@ func (p *agy) zeroUpdate(raw json.RawMessage, calls map[string]zeroCall, said *s
 func (p *agy) zeroDid(c zeroCall, text string) {
 	t := p.current()
 	name := strings.TrimPrefix(c.title, "mcp__"+mcpServer+"__")
-	if web, ok := strings.CutPrefix(c.title, "mcp__"+webServer+"__"); ok {
-		if web = map[string]string{"web_search_exa": "search_web", "web_fetch_exa": "open_page"}[web]; web == "" {
-			return
-		}
-		name, c.title = web, web
-	}
-	if t == nil || (name != c.title && name != viewTool) {
+	if t == nil || (name != c.title && name != searchTool && name != viewTool) {
 		return // a function of the caller, which books it itself
 	}
 	bad := name == "bash" && strings.Contains(text, "\nExit code: ")
@@ -292,6 +281,10 @@ func content(role string, parts ...part) map[string]any {
 	return c
 }
 
+// searchAsk keeps a search to what was asked: without it the model writes an essay,
+// which takes up to three times as long, for another model to read.
+const searchAsk = "Search the web and report what the question needs: the facts, names, numbers and dates found, in at most 150 words, no introduction. Say so when the sources do not answer it."
+
 // zeroTools are the functions zerostack gets beside the caller's.
 func (p *agy) zeroTools(m *server.MCPServer) {
 	text := func(s string, err error) (*mcp.CallToolResult, error) {
@@ -299,6 +292,12 @@ func (p *agy) zeroTools(m *server.MCPServer) {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		return mcp.NewToolResultText(s), nil
+	}
+	if p.spec.Search {
+		m.AddTool(mcp.NewTool(searchTool, mcp.WithDescription("Searches the web and answers from what it read, with the sources."), mcp.WithString("query", mcp.Required())),
+			func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return text(p.askModel(ctx, map[string]any{"systemInstruction": content("", part{Text: searchAsk}), "contents": []any{content("user", part{Text: r.GetString("query", "")})}, "tools": []any{map[string]any{"googleSearch": map[string]any{}}}}))
+			})
 	}
 	m.AddTool(mcp.NewTool(viewTool, mcp.WithDescription("Looks at a picture or a PDF file and answers a question about it."), mcp.WithString("path", mcp.Required()), mcp.WithString("question", mcp.Required())),
 		func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -340,7 +339,12 @@ func (p *agy) askModel(ctx context.Context, body map[string]any) (string, error)
 	defer func() { _ = resp.Body.Close() }()
 	var r struct {
 		Candidates []struct {
-			Content struct{ Parts []part }
+			Content   struct{ Parts []part }
+			Grounding struct {
+				Chunks []struct {
+					Web struct{ URI, Title string }
+				} `json:"groundingChunks"`
+			} `json:"groundingMetadata"`
 		}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRequest)).Decode(&r); err != nil || resp.StatusCode != http.StatusOK || len(r.Candidates) == 0 {
@@ -349,6 +353,12 @@ func (p *agy) askModel(ctx context.Context, body map[string]any) (string, error)
 	var b strings.Builder
 	for _, x := range r.Candidates[0].Content.Parts {
 		b.WriteString(x.Text)
+	}
+	for i, c := range r.Candidates[0].Grounding.Chunks {
+		if i == 0 {
+			b.WriteString("\n\nSources:\n")
+		}
+		fmt.Fprintf(&b, "- %s %s\n", c.Web.Title, c.Web.URI)
 	}
 	return b.String(), nil
 }

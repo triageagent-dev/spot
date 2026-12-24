@@ -16,8 +16,7 @@ a shell, with Python, `uv` and `spot-agy` added in
 
 The image also has [zerostack](https://github.com/gi-dellav/zerostack) (GPL-3.0), a
 small engine that can run in the place of `agy`: `--zerostack=/usr/local/bin/zerostack
---zerostack-for=<spot>,<spot>`. It searches the web and reads pages
-with [Exa](https://exa.ai) (the sandbox must reach `mcp.exa.ai`), and looks at pictures through
+--zerostack-for=<spot>,<spot>`. Its web search and its look at pictures are done by
 `spot-agy` with Gemini.
 
 A tag `agy-spot/v*` publishes `ghcr.io/triageagent-dev/agy-spot`. The tests in
