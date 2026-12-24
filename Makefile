@@ -1,187 +1,148 @@
-# tria-spot
-.DEFAULT_GOAL := help
+# One Makefile for every spot:
+#
+#   make build   SPOT=k8s-spot
+#   make test    SPOT=k8s-spot
+#   make package SPOT=k8s-spot
+#   make release SPOT=k8s-spot V=3.5.0
+#
+SPOTS := k8s-spot lap-spot loop-spot agy-spot
+OUT   := $(CURDIR)/bin/$(SPOT)
 
-BIN         := bin/tria-spot
-PKG         := ./...
-REGISTRY    ?= ghcr.io/triageagent-dev
-IMAGE       ?= $(REGISTRY)/spot
-BUILD_DATE  ?= $(shell date -u '+%Y-%m-%d')
-GIT_COMMIT  ?= $(shell echo "$$(git rev-parse --short HEAD 2>/dev/null || echo unknown)$$(test -n "$$(git status --porcelain 2>/dev/null)" && echo -dirty)")
-VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS     := -s -w -X main.version=$(VERSION) -X main.gitCommit=$(GIT_COMMIT) -X main.buildDate=$(BUILD_DATE)
-CHART       := charts/tria-spot
+COMMIT := $(shell git rev-parse --short HEAD)$(shell test -z "$$(git status --porcelain)" || echo -dirty)
+TAG    := $(shell git describe --tags --abbrev=0 --match '$(SPOT)/v*' 2>/dev/null)
+VER    ?= v$(if $(TAG),$(patsubst $(SPOT)/v%,%,$(TAG)),0.0.0)-$(COMMIT)
+DATE   := $(shell date -u '+%Y-%m-%d')
+STAMP  := -s -w -X main.version=$(VER) -X main.gitCommit=$(COMMIT) -X main.buildDate=$(DATE)
+KO     := VERSION=$(VER) GIT_COMMIT=$(COMMIT) BUILD_DATE=$(DATE) KO_DOCKER_REPO=ko.local
 
-.PHONY: help
-help: ## List the targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+.PHONY: help build test package release
+help:
+	@echo "make build   SPOT=<spot>              build the program into bin/<spot>/"
+	@echo "make test    SPOT=<spot>              test it"
+	@echo "make package SPOT=<spot>              build its packages into bin/<spot>/, publish nothing"
+	@echo "make release SPOT=<spot> V=<version>  push the tag; GitHub builds and publishes the packages"
+	@echo
+	@echo "spots: $(SPOTS)"
 
-.PHONY: fmt
-fmt: ## gofmt the tree
-	gofmt -w $$(git ls-files '*.go' 2>/dev/null || find . -name '*.go')
+build test package: spot
+	@$(MAKE) --no-print-directory $@-$(SPOT)
 
-.PHONY: vet
-vet: ## go vet
-	go vet $(PKG)
+release: spot
+	@test "$(SPOT)" != agy-spot || { echo "agy-spot goes to a private registry: make push-agy-spot IMAGE=<registry>/<repo>" >&2; exit 1; }
+	@echo "$(V)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "V=<version> is needed, for example V=3.5.0" >&2; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "commit first" >&2; exit 1; }
+	@git fetch -q origin main && git merge-base --is-ancestor HEAD origin/main || { echo "release a commit that is on main" >&2; exit 1; }
+	git tag -a "$(SPOT)/v$(V)" -m "$(SPOT) v$(V)"
+	git push origin "$(SPOT)/v$(V)"
 
-.PHONY: lint
-lint: vet ## gofmt check, go vet, and golangci-lint when it is installed
-	@test -z "$$(gofmt -l . )" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
-	@if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run $(PKG); else echo "golangci-lint not installed; skipped"; fi
+.PHONY: spot
+spot:
+	@test -n "$(filter $(SPOTS),$(SPOT))" || { echo "SPOT=<spot> is needed, one of: $(SPOTS)" >&2; exit 1; }
 
-.PHONY: test
-test: ## go test with the race detector
-	go test -race -count=1 $(PKG)
+# ---- k8s-spot: one program, built without eBPF (k8s, otlp) and with it (ebpf, lin-host)
 
-.PHONY: build
-build: ## Build bin/tria-spot
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/tria-spot
+.PHONY: build-k8s-spot test-k8s-spot test-k8s-spot-ebpf package-k8s-spot linux-packages ebpf-code
+build-k8s-spot:
+	cd k8s-spot && go build -ldflags "$(STAMP)" -o $(OUT)/triage-agent ./cmd/triage-agent
 
-# The image is built with ko only: the Go binary on a distroless static base
-# (no shell, no package manager), pinned by digest in .ko.yaml. There is no
-# kubectl in the image: a cluster is reached through connectors.
-.PHONY: image
-image: ## Build the image as an OCI layout in bin/image (pushes nothing)
-	VERSION=$(VERSION) GIT_COMMIT=$(GIT_COMMIT) BUILD_DATE=$(BUILD_DATE) \
-	  KO_DOCKER_REPO=$(IMAGE) ko build --bare --push=false --oci-layout-path=bin/image ./cmd/tria-spot
+test-k8s-spot:
+	cd k8s-spot && go vet ./... && go test ./...
+	cd k8s-spot/cloud/gcp && go vet ./... && go test ./...
+	cd k8s-spot/cloud/prometheus && go vet ./... && go test ./...
 
-.PHONY: push
-push: ## Build and push the image with ko: make push IMAGE=<registry>/<repo>
-	VERSION=$(VERSION) GIT_COMMIT=$(GIT_COMMIT) BUILD_DATE=$(BUILD_DATE) \
-	  KO_DOCKER_REPO=$(IMAGE) ko build --bare --tags=$(VERSION) ./cmd/tria-spot
+# On Linux only.
+test-k8s-spot-ebpf: ebpf-code
+	cd k8s-spot && go vet -tags ebpf ./cmd/triage-agent
+	cd k8s-spot && go test -race -tags ebpf ./cmd/triage-agent -run "^($$(grep -l '^//go:build ebpf' k8s-spot/cmd/triage-agent/*_test.go | xargs grep -ho '^func Test[A-Za-z0-9_]*' | sed 's/func //' | paste -sd'|' -))$$"
 
-# The image of spot-agy holds Google's Antigravity CLI, which is no open source and
-# comes with no licence to pass on: push it to a private registry only.
-AGY_VERSION ?= 1.6.3
-AGY_SHA256 ?= 1896de6a1430d1d3d2441dacba76750fa1c525186acb7bdba4fd1a17d727417d
-AGY_TAR := bin/agy-$(AGY_VERSION).tar.gz
-AGY_URL := https://github.com/google-antigravity/antigravity-cli/releases/download/$(AGY_VERSION)/agy_cli_linux_x64.tar.gz
+package-k8s-spot: ebpf-code linux-packages
+	cd k8s-spot && $(KO) ko build --push=false --oci-layout-path=$(OUT)/k8s-spot ./cmd/triage-agent
+	cd k8s-spot && $(KO) KO_CONFIG_PATH=hack/ko-ebpf ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-ebpf ./cmd/triage-agent
+	cd k8s-spot/cloud/prometheus && $(KO) ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-prometheus .
+	helm package k8s-spot/charts/k8s-spot -d $(OUT)
 
-$(AGY_TAR):
-	mkdir -p bin
-	curl -fsSL -o $@ $(AGY_URL)
+# The deb and rpm of a Linux server. Needs nfpm.
+linux-packages: ebpf-code
+	@command -v nfpm >/dev/null || { echo "go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.3" >&2; exit 1; }
+	@set -e; cd k8s-spot; mkdir -p dist; for arch in amd64 arm64; do \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -tags ebpf -ldflags "$(STAMP)" -o dist/triage-agent_linux_$$arch ./cmd/triage-agent; \
+	  for kind in deb rpm; do ARCH=$$arch VERSION=$(patsubst v%,%,$(VER)) BINARY=dist/triage-agent_linux_$$arch \
+	    nfpm package --config packaging/nfpm.yaml --packager $$kind --target dist/; done; done
 
-.PHONY: agy
-agy: $(AGY_TAR) ## Fetch the pinned agy binary for the image of spot-agy
-	echo "$(AGY_SHA256)  $(AGY_TAR)" | shasum -a 256 -c -
-	mkdir -p cmd/spot-agy/kodata
-	tar -xzf $(AGY_TAR) -C cmd/spot-agy/kodata
+# The eBPF code is generated once, in Docker.
+ebpf-code:
+	@k8s-spot/hack/obi-checksum.sh
+	@find k8s-spot/third_party/obi/pkg -name '*_bpfel.go' | grep -q . || $(MAKE) -C k8s-spot/third_party/obi docker-generate
 
-.PHONY: push-agy
-push-agy: agy ## Build and push the image of spot-agy: make push-agy AGY_IMAGE=<private registry>/<repo>
-	@test -n "$(AGY_IMAGE)" || { echo "AGY_IMAGE=<private registry>/<repo> is needed" >&2; exit 1; }
-	VERSION=$(VERSION) KO_DOCKER_REPO=$(AGY_IMAGE) ko build --bare --platform=linux/amd64 --tags=$(VERSION) ./cmd/spot-agy
+# ---- lap-spot: the k8s-spot program with an installer for each system
 
-# The system prompt is not in the image: the spot reads it from a memory cell of
-# the core when it starts. This prints that cell (kind spot_system_identity, content =
-# prompts/instruction.md); apply it to the namespace of the core:
-#   make prompt-cell | kubectl -n <core namespace> apply -f -
-# The cell name is <id>-<first 8 hex of sha1(id)>, as the core names its own.
-PROMPT_ID ?= spot-instruction
+KITS   ?= lin/linux/amd64 lin/linux/arm64 win/windows/amd64 win/windows/arm64 mac/darwin/arm64 mac/darwin/amd64
+LAPPKG ?= ghcr.io/triageagent-dev/spot
 
-.PHONY: prompt-cell
-prompt-cell: ## Print the MemoryCell that holds the system prompt: make prompt-cell PROMPT_ID=<id>
-	@printf '%s\n' \
-	  'apiVersion: xray.triageagent.dev/v1' \
-	  'kind: MemoryCell' \
-	  'metadata:' \
-	  "  name: $(PROMPT_ID)-$$(printf %s '$(PROMPT_ID)' | shasum | cut -c1-8)" \
-	  '  labels:' \
-	  '    xray.triageagent.dev/kind: spot_system_identity' \
-	  '    xray.triageagent.dev/managed: "true"' \
-	  'spec:' \
-	  '  id: $(PROMPT_ID)' \
-	  '  kind: spot_system_identity' \
-	  '  scope: system' \
-	  '  status: active' \
-	  '  title: "Spot system prompt"' \
-	  '  confidence: "1.0"' \
-	  "  createdAt: \"$$(date -u +%Y-%m-%dT%H:%M:%SZ)\"" \
-	  "  updatedAt: \"$$(date -u +%Y-%m-%dT%H:%M:%SZ)\"" \
-	  '  content: |'
-	@sed 's/^/    /' prompts/instruction.md
+.PHONY: build-lap-spot test-lap-spot package-lap-spot publish-lap-spot
+build-lap-spot:
+	cd k8s-spot && go build -ldflags "$(STAMP)" -o $(OUT)/triage-spot ./cmd/triage-agent
 
-CHART_TMP := $(or $(TMPDIR),/tmp)
+test-lap-spot:
+	go test ./lap-spot
+	cd k8s-spot && go test ./hosthealth ./servicetable ./winlive ./fleet ./cmd/triage-agent
 
-.PHONY: chart-lint
-chart-lint: ## helm lint and helm template: flag off, ServiceAccount identity, Anthropic key, federation and Vertex AI modes, Gemini key and Vertex AI modes
-	helm lint $(CHART)
-	helm lint $(CHART) -f $(CHART)/ci/enabled-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/key-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/federation-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/vertex-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/gemini-key-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/gemini-vertex-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/telemetry-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/serviceaccount-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/connectors-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/card-values.yaml
-	helm lint $(CHART) -f $(CHART)/ci/enroll-values.yaml
-	@test -z "$$(helm template t $(CHART))" || { echo "spot.enabled=false must render nothing"; exit 1; }
-	helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml > $(CHART_TMP)/tria-spot-key.yaml
-	helm template t $(CHART) -f $(CHART)/ci/key-values.yaml > $(CHART_TMP)/tria-spot-keyset.yaml
-	helm template t $(CHART) -f $(CHART)/ci/federation-values.yaml > $(CHART_TMP)/tria-spot-fed.yaml
-	helm template t $(CHART) -f $(CHART)/ci/vertex-values.yaml > $(CHART_TMP)/tria-spot-vertex.yaml
-	helm template t $(CHART) -f $(CHART)/ci/gemini-key-values.yaml > $(CHART_TMP)/tria-spot-gmkey.yaml
-	helm template t $(CHART) -f $(CHART)/ci/gemini-vertex-values.yaml > $(CHART_TMP)/tria-spot-gmvertex.yaml
-	helm template t $(CHART) -f $(CHART)/ci/telemetry-values.yaml > $(CHART_TMP)/tria-spot-tel.yaml
-	helm template t $(CHART) -f $(CHART)/ci/serviceaccount-values.yaml > $(CHART_TMP)/tria-spot-sa.yaml
-	helm template t $(CHART) -f $(CHART)/ci/connectors-values.yaml > $(CHART_TMP)/tria-spot-conn.yaml
-	helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml --set agent.maxTasks=5 | grep -q -e --max-tasks=5 || { echo "agent.maxTasks must pass --max-tasks"; exit 1; }
-	helm template t $(CHART) -f $(CHART)/ci/card-values.yaml > $(CHART_TMP)/tria-spot-card.yaml
-	@grep -q -- '- "--description=The hands: live pods' $(CHART_TMP)/tria-spot-card.yaml && grep -q -- '- "--skills-json=\[{' $(CHART_TMP)/tria-spot-card.yaml || { echo "spot.description and spot.skills must render as one quoted argument each"; exit 1; }
-	helm template t $(CHART) -f $(CHART)/ci/enroll-values.yaml > $(CHART_TMP)/tria-spot-enroll.yaml
-	@grep -q 'name: example-spot-enroll-key' $(CHART_TMP)/tria-spot-enroll.yaml && grep -q 'key: "tak_example_one_time_key"' $(CHART_TMP)/tria-spot-enroll.yaml && grep -q -- '--enroll-key-file=/secrets/enroll/key' $(CHART_TMP)/tria-spot-enroll.yaml && grep -q 'secretName: example-spot-enroll-key' $(CHART_TMP)/tria-spot-enroll.yaml || { echo "core.enrollKey must make the Secret the spot mounts"; exit 1; }
-	@! grep -q 'enroll-key' $(CHART_TMP)/tria-spot-key.yaml || { echo "no enrollment Secret without core.enrollKey"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml --set engine.type=temporal >/dev/null 2>&1 || { echo "engine.type: temporal must fail to render"; exit 1; }
-	@helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml --set engine.type=temporal 2>&1 | grep -q 'ADR-106' || { echo "the failure for engine.type: temporal must name ADR-106"; exit 1; }
-	@for f in key keyset fed vertex gmkey gmvertex tel sa conn; do \
-	  ! grep -qiE 'sandbox|hostUsers|Unconfined|procMount|--run-dir|permission-mode|--persistent|--allowed-tools|claude-bin|medium: Memory' $(CHART_TMP)/tria-spot-$$f.yaml || { echo "the pod carries nothing for a shell, a sandbox or a rendered config ($$f)"; exit 1; }; \
-	  grep -q 'type: RuntimeDefault' $(CHART_TMP)/tria-spot-$$f.yaml && grep -q 'readOnlyRootFilesystem: true' $(CHART_TMP)/tria-spot-$$f.yaml && grep -q 'allowPrivilegeEscalation: false' $(CHART_TMP)/tria-spot-$$f.yaml || { echo "the pod keeps its runtime seccomp profile, a read-only root and no privilege escalation ($$f)"; exit 1; }; \
-	  ! grep -qE '^[[:space:]]+env(From)?:' $(CHART_TMP)/tria-spot-$$f.yaml || { echo "the pod must carry no env ($$f)"; exit 1; }; \
-	  ! grep -qE 'resources:.*secrets' $(CHART_TMP)/tria-spot-$$f.yaml || { echo "no RBAC rule may name secrets ($$f)"; exit 1; }; \
-	  ! grep -qE 'kind: (ClusterRole|ClusterRoleBinding)' $(CHART_TMP)/tria-spot-$$f.yaml || { echo "the spot holds no cluster RBAC; a cluster is reached through a connector ($$f)"; exit 1; }; \
-	  grep -q 'automountServiceAccountToken: false' $(CHART_TMP)/tria-spot-$$f.yaml || { echo "the ServiceAccount token must not be mounted ($$f)"; exit 1; }; \
-	  grep -q -- '--llm-provider=' $(CHART_TMP)/tria-spot-$$f.yaml && grep -q -- '--llm-auth=' $(CHART_TMP)/tria-spot-$$f.yaml && grep -q -- '--effort=' $(CHART_TMP)/tria-spot-$$f.yaml && grep -q -- '--max-steps=' $(CHART_TMP)/tria-spot-$$f.yaml && grep -q -- '--tool-timeout=' $(CHART_TMP)/tria-spot-$$f.yaml && grep -q -- '--tool-result-max-bytes=' $(CHART_TMP)/tria-spot-$$f.yaml || { echo "the provider, auth and loop flags are always passed ($$f)"; exit 1; }; \
-	done
-	@grep -q -- '--connectors-file=' $(CHART_TMP)/tria-spot-conn.yaml && grep -q 'connectors.json' $(CHART_TMP)/tria-spot-conn.yaml && grep -q 'Connector example-kube' $(CHART_TMP)/tria-spot-conn.yaml || { echo "connectors: the flag, a ConfigMap and an egress rule each"; exit 1; }
-	@! grep -q -- '--connectors-file' $(CHART_TMP)/tria-spot-key.yaml || { echo "no connectors, no flag"; exit 1; }
-	@! sed -n '/kind: ConfigMap/,/^---/p' $(CHART_TMP)/tria-spot-conn.yaml | grep -qiE 'token|authorization|secret' || { echo "the connectors ConfigMap must hold no credential"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/connectors-values.yaml --set 'connectors[0].tools=null' >/dev/null 2>&1 || { echo "a connector without named tools must fail"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/connectors-values.yaml --set 'connectors[0].egress=null' >/dev/null 2>&1 || { echo "a connector without an egress target must fail"; exit 1; }
-	@grep -q -- '--otel-tenant-attr=triage.tenant' $(CHART_TMP)/tria-spot-tel.yaml && ! grep -q -- '--otel-tenant=' $(CHART_TMP)/tria-spot-tel.yaml && ! grep -q -- '--otel-tenant-attr' $(CHART_TMP)/tria-spot-key.yaml || { echo "telemetry: the label attribute is always passed, the label itself only when set (default: the spot's name)"; exit 1; }
-	@grep -q -- '--otel-content=true' $(CHART_TMP)/tria-spot-tel.yaml && ! grep -q -- '--otel-content' $(CHART_TMP)/tria-spot-key.yaml && ! grep -q -- '--otel-tool-details' $(CHART_TMP)/tria-spot-tel.yaml || { echo "telemetry: the content flag is passed with telemetry, on by default, and the old tool-details flag is gone"; exit 1; }
-	@helm template t $(CHART) -f $(CHART)/ci/telemetry-values.yaml --set telemetry.content=false | grep -q -- '--otel-content=false' || { echo "telemetry: telemetry.content=false reaches the flag"; exit 1; }
-	@helm template t $(CHART) -f $(CHART)/ci/telemetry-values.yaml --set telemetry.tenant=example --set 'telemetry.tenantName=Example workspace' | grep -q -- '--otel-tenant-name=Example workspace' || { echo "telemetry: a set tenant name reaches the flag"; exit 1; }
-	@! grep -q -- '--model=' $(CHART_TMP)/tria-spot-key.yaml && ! grep -q -- '--model=' $(CHART_TMP)/tria-spot-gmkey.yaml && grep -q -- '--model=gemini-3-pro-preview' $(CHART_TMP)/tria-spot-gmvertex.yaml || { echo "an empty llm.model passes no --model (the provider's default); a set one reaches the flag"; exit 1; }
-	@grep -q -- '--llm-provider=anthropic' $(CHART_TMP)/tria-spot-key.yaml && grep -q -- '--llm-provider=anthropic' $(CHART_TMP)/tria-spot-vertex.yaml && grep -q -- '--llm-provider=gemini' $(CHART_TMP)/tria-spot-gmkey.yaml && ! grep -q -- '--gemini' $(CHART_TMP)/tria-spot-key.yaml || { echo "llm.provider reaches the flag, anthropic by default"; exit 1; }
-	@grep -q -- '--llm-auth=key' $(CHART_TMP)/tria-spot-key.yaml && grep -q -- '--anthropic-key-file=/secrets/anthropic/key' $(CHART_TMP)/tria-spot-key.yaml && ! grep -q 'serviceAccountToken' $(CHART_TMP)/tria-spot-key.yaml && ! grep -q -- '--vertex' $(CHART_TMP)/tria-spot-key.yaml || { echo "key mode: key file, no projected token, no Vertex flags"; exit 1; }
-	@grep -q -- '--model=claude-opus-5-5' $(CHART_TMP)/tria-spot-keyset.yaml && grep -q -- '--effort=high' $(CHART_TMP)/tria-spot-keyset.yaml && grep -q -- '--max-steps=25' $(CHART_TMP)/tria-spot-keyset.yaml && grep -q -- '--tool-timeout=30s' $(CHART_TMP)/tria-spot-keyset.yaml && grep -q -- '--tool-result-max-bytes=16384' $(CHART_TMP)/tria-spot-keyset.yaml && grep -q -- '--anthropic-key-file=/secrets/anthropic/api-key' $(CHART_TMP)/tria-spot-keyset.yaml || { echo "the llm and agent values reach the flags"; exit 1; }
-	@grep -q -- '--llm-auth=federation' $(CHART_TMP)/tria-spot-fed.yaml && grep -q 'serviceAccountToken' $(CHART_TMP)/tria-spot-fed.yaml && ! grep -q -- '--anthropic-key-file' $(CHART_TMP)/tria-spot-fed.yaml && ! grep -q -- '--vertex' $(CHART_TMP)/tria-spot-fed.yaml && [ "$$(grep -c 'secretName:' $(CHART_TMP)/tria-spot-fed.yaml)" = 1 ] || { echo "federation mode: projected token, no key Secret"; exit 1; }
-	@grep -q -- '--llm-auth=vertex' $(CHART_TMP)/tria-spot-vertex.yaml && grep -q -- '--vertex-project=example-project' $(CHART_TMP)/tria-spot-vertex.yaml && grep -q -- '--vertex-region=europe-west1' $(CHART_TMP)/tria-spot-vertex.yaml && ! grep -q -- '--anthropic' $(CHART_TMP)/tria-spot-vertex.yaml && ! grep -q 'anthropic.com' $(CHART_TMP)/tria-spot-vertex.yaml && ! grep -q 'secretName:' $(CHART_TMP)/tria-spot-vertex.yaml && grep -q 'iam.gke.io/gcp-service-account' $(CHART_TMP)/tria-spot-vertex.yaml && grep -q '199.36.153.8/30' $(CHART_TMP)/tria-spot-vertex.yaml && grep -q '169.254.169.254/32' $(CHART_TMP)/tria-spot-vertex.yaml && ! grep -q '160.79.104.0/23' $(CHART_TMP)/tria-spot-vertex.yaml || { echo "vertex mode: project and region, the pod's Workload Identity, Google egress, no Anthropic key or token"; exit 1; }
-	@grep -q '160.79.104.0/23' $(CHART_TMP)/tria-spot-key.yaml && ! grep -q '199.36.153.8/30' $(CHART_TMP)/tria-spot-key.yaml || { echo "key mode: egress to the Anthropic API only"; exit 1; }
-	@grep -q -- '--llm-auth=key' $(CHART_TMP)/tria-spot-gmkey.yaml && grep -q -- '--gemini-key-file=/secrets/gemini/api-key' $(CHART_TMP)/tria-spot-gmkey.yaml && grep -q 'mountPath: /secrets/gemini' $(CHART_TMP)/tria-spot-gmkey.yaml && grep -q 'secretName: example-spot-gemini-key' $(CHART_TMP)/tria-spot-gmkey.yaml && ! grep -q -- '--anthropic' $(CHART_TMP)/tria-spot-gmkey.yaml && ! grep -q -- '--vertex' $(CHART_TMP)/tria-spot-gmkey.yaml && ! grep -q 'serviceAccountToken' $(CHART_TMP)/tria-spot-gmkey.yaml && [ "$$(grep -c 'secretName:' $(CHART_TMP)/tria-spot-gmkey.yaml)" = 2 ] || { echo "gemini key mode: the key file and its Secret, no Anthropic or Vertex flags"; exit 1; }
-	@grep -q '199.36.153.8/30' $(CHART_TMP)/tria-spot-gmkey.yaml && ! grep -q '160.79.104.0/23' $(CHART_TMP)/tria-spot-gmkey.yaml && ! grep -q '169.254.169.254/32' $(CHART_TMP)/tria-spot-gmkey.yaml || { echo "gemini key mode: egress to the Google APIs only, no metadata server"; exit 1; }
-	@grep -q -- '--llm-auth=vertex' $(CHART_TMP)/tria-spot-gmvertex.yaml && grep -q -- '--vertex-project=example-project' $(CHART_TMP)/tria-spot-gmvertex.yaml && grep -q -- '--vertex-region=europe-west1' $(CHART_TMP)/tria-spot-gmvertex.yaml && ! grep -q -- '--gemini-key-file' $(CHART_TMP)/tria-spot-gmvertex.yaml && ! grep -q 'secretName:' $(CHART_TMP)/tria-spot-gmvertex.yaml && grep -q 'iam.gke.io/gcp-service-account' $(CHART_TMP)/tria-spot-gmvertex.yaml && grep -q '199.36.153.8/30' $(CHART_TMP)/tria-spot-gmvertex.yaml && grep -q '169.254.169.254/32' $(CHART_TMP)/tria-spot-gmvertex.yaml && ! grep -q '160.79.104.0/23' $(CHART_TMP)/tria-spot-gmvertex.yaml || { echo "gemini vertex mode: project and region, the pod's Workload Identity, Google egress, no key Secret"; exit 1; }
-	@grep -q 'audience: triage-core' $(CHART_TMP)/tria-spot-sa.yaml && grep -q 'resourceNames:' $(CHART_TMP)/tria-spot-sa.yaml && grep -q 'triageagent.dev/managed: "true"' $(CHART_TMP)/tria-spot-sa.yaml && [ "$$(grep -c 'secretName:' $(CHART_TMP)/tria-spot-sa.yaml)" = 1 ] || { echo "serviceAccount identity: projected core token, Role with resourceNames, one Secret (the Anthropic key)"; exit 1; }
-	@grep -q 'resourceNames:' $(CHART_TMP)/tria-spot-key.yaml && { echo "secret identity must render no core Role"; exit 1; } || true
-	@! helm template t $(CHART) -f $(CHART)/ci/serviceaccount-values.yaml --set core.identity=token >/dev/null 2>&1 || { echo "unknown core identity must fail"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml --set core.tokenSecret.name= >/dev/null 2>&1 || { echo "secret identity needs a core Secret name"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/serviceaccount-values.yaml --set networkPolicy.telemetry.namespaceSelector=null --set networkPolicy.telemetry.podSelector=null >/dev/null 2>&1 || { echo "telemetry egress needs a target"; exit 1; }
-	@! grep -q 'namespaceSelector: {}' $(CHART_TMP)/tria-spot-sa.yaml || { echo "an empty namespaceSelector would match every namespace"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/federation-values.yaml --set llm.federation.ruleId= >/dev/null 2>&1 || { echo "federation needs a rule id"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/federation-values.yaml --set llm.federation.orgId= >/dev/null 2>&1 || { echo "federation needs an organization id"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml --set llm.keySecret.name= >/dev/null 2>&1 || { echo "key mode needs a key Secret name"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/vertex-values.yaml --set llm.vertex.project= >/dev/null 2>&1 || { echo "vertex mode needs a project"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/vertex-values.yaml --set networkPolicy.google.cidrs=null >/dev/null 2>&1 || { echo "vertex mode needs egress addresses for the Google APIs"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/gemini-key-values.yaml --set networkPolicy.google.cidrs=null >/dev/null 2>&1 || { echo "the gemini provider needs egress addresses for the Google APIs"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/gemini-key-values.yaml --set llm.geminiKeySecret.name= >/dev/null 2>&1 || { echo "gemini key mode needs a key Secret name"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/gemini-key-values.yaml --set llm.auth=federation >/dev/null 2>&1 || { echo "federation is an Anthropic auth mode"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/gemini-vertex-values.yaml --set llm.vertex.project= >/dev/null 2>&1 || { echo "gemini vertex mode needs a project"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml --set llm.provider=openai >/dev/null 2>&1 || { echo "unknown provider must fail"; exit 1; }
-	@helm template t $(CHART) -f $(CHART)/ci/federation-values.yaml --set llm.geminiKeySecret.name= >/dev/null || { echo "the Gemini key Secret is only needed for gemini key mode"; exit 1; }
-	@! helm template t $(CHART) -f $(CHART)/ci/enabled-values.yaml --set llm.auth=oauth >/dev/null 2>&1 || { echo "unknown auth mode must fail"; exit 1; }
-	@helm template t $(CHART) -f $(CHART)/ci/federation-values.yaml --set llm.keySecret.name= >/dev/null || { echo "federation must not need a key Secret"; exit 1; }
-	@echo "chart ok"
+# On a Mac: its key helper is Swift.
+package-lap-spot:
+	@set -e; for k in $(KITS); do \
+	  os=$${k%%/*}; arch=$${k##*/}; goos=$${k#*/}; goos=$${goos%/*}; d=$(OUT)/$$os-$$arch; rm -rf $$d; mkdir -p $$d; \
+	  case $$os in \
+	    lin) bin=triage-agent; cp lap-spot/linux/*.sh k8s-spot/packaging/systemd/triage-agent.service $$d/ ;; \
+	    win) bin=triage-spot.exe; cp lap-spot/windows/*.ps1 lap-spot/windows/sample-failing.json $$d/; cp lap-spot/docs/windows.md $$d/README.md ;; \
+	    mac) bin=triage-spot; cp lap-spot/macos/*.sh lap-spot/windows/sample-failing.json $$d/; cp lap-spot/docs/macos.md $$d/README.md; \
+	      swiftc -O -target $$(echo $$arch | sed 's/amd64/x86_64/')-apple-macos11 -o $$d/triage-spot-enclave lap-spot/macos/enclave/main.swift ;; \
+	  esac; \
+	  (cd k8s-spot && CGO_ENABLED=0 GOOS=$$goos GOARCH=$$arch go build -ldflags "$(STAMP)" -o $$d/$$bin ./cmd/triage-agent); \
+	  (cd $$d && COPYFILE_DISABLE=1 tar -cf ../$$os-$$arch.tar .); echo "bin/lap-spot/$$os-$$arch.tar"; done
 
-.PHONY: check
-check: lint test chart-lint ## Everything run before a commit
+# Run by the release workflow.
+publish-lap-spot:
+	@set -e; for k in $(KITS); do os=$${k%%/*}; arch=$${k##*/}; \
+	  crane append --oci-empty-base -f bin/lap-spot/$$os-$$arch.tar -t $(LAPPKG):$$os-$(VER)-$$arch; \
+	  crane tag $(LAPPKG):$$os-$(VER)-$$arch $$os-latest-$$arch; done
+
+# ---- loop-spot
+
+.PHONY: build-loop-spot test-loop-spot package-loop-spot
+build-loop-spot:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(STAMP)" -o $(OUT)/loop-spot ./loop-spot/cmd/loop-spot
+
+test-loop-spot:
+	@test -z "$$(gofmt -l loop-spot internal)" || { gofmt -l loop-spot internal; echo "run gofmt" >&2; exit 1; }
+	go vet ./loop-spot/... ./internal/... && go test -race ./loop-spot/... ./internal/...
+	loop-spot/charts/test.sh
+
+package-loop-spot:
+	$(KO) ko build --push=false --oci-layout-path=$(OUT)/image ./loop-spot/cmd/loop-spot
+	helm package loop-spot/charts/loop-spot -d $(OUT)
+
+# ---- agy-spot: its image holds the Antigravity CLI, which has no licence to pass on
+
+AGY_VERSION := 1.6.3
+AGY_SHA256  := 1896de6a1430d1d3d2441dacba76750fa1c525186acb7bdba4fd1a17d727417d
+AGY_DIR     := agy-spot/cmd/spot-agy/kodata
+
+.PHONY: build-agy-spot test-agy-spot package-agy-spot push-agy-spot agy-cli
+build-agy-spot:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(STAMP)" -o $(OUT)/spot-agy ./agy-spot/cmd/spot-agy
+
+test-agy-spot:
+	go vet ./agy-spot/... ./internal/agyspot && go test -race ./agy-spot/... ./internal/agyspot
+
+package-agy-spot: agy-cli
+	$(KO) ko build --push=false --platform=linux/amd64 --oci-layout-path=$(OUT)/image ./agy-spot/cmd/spot-agy
+
+push-agy-spot: agy-cli
+	@test -n "$(IMAGE)" || { echo "IMAGE=<private registry>/<repo> is needed" >&2; exit 1; }
+	$(KO) KO_DOCKER_REPO=$(IMAGE) ko build --bare --platform=linux/amd64 --tags=$(VER) ./agy-spot/cmd/spot-agy
+
+agy-cli:
+	@mkdir -p bin $(AGY_DIR)
+	@test -f bin/agy-$(AGY_VERSION).tar.gz || curl -fsSL -o bin/agy-$(AGY_VERSION).tar.gz https://github.com/google-antigravity/antigravity-cli/releases/download/$(AGY_VERSION)/agy_cli_linux_x64.tar.gz
+	@echo "$(AGY_SHA256)  bin/agy-$(AGY_VERSION).tar.gz" | shasum -a 256 -c -
+	tar -xzf bin/agy-$(AGY_VERSION).tar.gz -C $(AGY_DIR)

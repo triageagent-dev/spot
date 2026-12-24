@@ -278,7 +278,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 		}
 	}
 	var c Config
-	fs := flag.NewFlagSet("tria-spot", flag.ContinueOnError)
+	fs := flag.NewFlagSet("loop-spot", flag.ContinueOnError)
 	fs.SetOutput(out)
 	fs.StringVar(&c.Tenant, "tenant", "", "tenant this spot works for (required)")
 	fs.StringVar(&c.Name, "name", "", "spot name; default <tenant>-spot")
@@ -609,7 +609,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, errors.New("--task-actor needs --core-api-url: the actor confirms its task with the core there"))
 		}
 		if c.CoreTokenFile == "" {
-			c.CoreTokenFile = filepath.Join(os.TempDir(), "tria-spot-task-token")
+			c.CoreTokenFile = filepath.Join(os.TempDir(), "loop-spot-task-token")
 		}
 	case c.CoreCAFingerprint != "":
 		errs = append(errs, c.validateCertificateIdentity()...)

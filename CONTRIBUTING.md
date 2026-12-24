@@ -1,8 +1,8 @@
 # Contributing to the Tria spot
 
 Thanks for your interest. The spot is an always-on agent for one workspace of the
-[Triage core](https://triageagent.dev). Read the [README](README.md), [docs/spec.html](docs/spec.html) and
-[docs/adr](docs/adr) before changing behavior.
+[Triage core](https://triageagent.dev). Read the [README](README.md), [loop-spot/docs/spec.html](loop-spot/docs/spec.html) and
+[loop-spot/docs/adr](loop-spot/docs/adr) before changing behavior.
 
 **Status: work in progress.** Expect breaking changes between releases.
 
@@ -26,29 +26,18 @@ You need the Go version in `go.mod` and [helm](https://helm.sh). [golangci-lint]
 when it is installed.
 
 ```bash
-make check    # everything below
-make build    # bin/tria-spot
+make test    SPOT=loop-spot    # gofmt, vet, tests, chart
+make package SPOT=loop-spot    # its packages into bin/loop-spot/, publishes nothing
 ```
 
-`make check` runs `gofmt -l .` (must print nothing), `go vet ./...`, `golangci-lint run ./...` if the binary is
-installed, `go test -race ./...`, and `helm lint` plus `helm template` with every `charts/tria-spot/ci/*-values.yaml`.
-
-## Building the image
-
-The image is built with [ko](https://ko.build) only: the Go binary on a distroless static base, configured in
-`.ko.yaml`. There is no Dockerfile and no Docker.
-
-```bash
-make image                                      # an OCI layout in bin/image, pushes nothing
-make push REGISTRY=<registry>/<namespace>       # builds and pushes <registry>/<namespace>/spot
-```
+Images are built with [ko](https://ko.build): there is no Dockerfile.
 
 ## Commits and PRs
 
 - Use [conventional commits](https://www.conventionalcommits.org): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`,
   `ci:`, `chore:`.
 - No `Co-Authored-By` or other trailers.
-- Run `make check` before every commit; a PR must not break it.
+- Run `make test SPOT=<spot>` before every commit; a PR must not break it.
 
 ## Reporting issues
 

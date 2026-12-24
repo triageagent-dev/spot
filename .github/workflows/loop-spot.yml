@@ -1,0 +1,197 @@
+name: loop-spot
+
+# The spots that run a loop of a workspace: reflection, reasoning and rsi, on our own agent loop. A tag loop-spot/v* releases the image and the chart.
+on:
+  push:
+    branches: ["main"]
+    tags: ["loop-spot/v*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loop-spot-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  # What a change can touch. A tag, or a push whose previous commit is unknown,
+  # changes everything. A job skipped here is not required: the last job passes.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      loop: ${{ steps.diff.outputs.loop }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          say() { for k in loop; do echo "$k=${!k}" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in loop; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          case "$GITHUB_EVENT_NAME" in
+            push) from="$BEFORE" ;;
+            pull_request) from="$BASE" ;;
+            *) all; exit 0 ;;
+          esac
+          if [ "$GITHUB_REF_TYPE" = tag ] || ! git cat-file -e "${from}^{commit}" 2>/dev/null; then
+            all; exit 0
+          fi
+          loop=false
+          while IFS= read -r f; do
+            case "$f" in
+              .github/workflows/loop-spot.yml) loop=true ;;
+              k8s-spot/*|lap-spot/*|agy-spot/*|internal/agyspot/*|.github/*|*.md) ;;
+              *) loop=true ;;
+            esac
+          done < <(git diff --name-only "$from" "$GITHUB_SHA")
+          say
+
+  go:
+    needs: changes
+    if: needs.changes.outputs.loop == 'true'
+    name: Go build, vet, fmt, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: gofmt (fails if any file is unformatted)
+        run: |
+          fmt_out="$(gofmt -l loop-spot internal hack)"
+          if [ -n "$fmt_out" ]; then
+            echo "The following files are not gofmt-formatted:"
+            echo "$fmt_out"
+            exit 1
+          fi
+
+      - name: Test
+        run: go test -race ./...
+
+  helm:
+    needs: changes
+    if: needs.changes.outputs.loop == 'true'
+    name: Helm chart lint and template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+
+      # helm lint and helm template for the chart and for every loop-spot/charts/loop-spot/ci/*-values.yaml, plus the
+      # assertions on the rendered manifests (the Makefile's chart-lint target).
+      - name: Lint and render the chart
+        run: loop-spot/charts/test.sh
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.loop == 'true'
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      # goinstall builds golangci-lint with the Go that setup-go installed, so it can read this module's go version.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: latest
+          install-mode: goinstall
+
+  # The one check a pull request must pass: a skipped job counts as passed.
+  loop-spot:
+    needs: [changes, go, helm, lint]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job that ran passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
+
+  release:
+    needs: loop-spot
+    if: startsWith(github.ref, 'refs/tags/loop-spot/v')
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ github.ref_name }}
+    name: Image, chart and release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Release notes exist
+        run: |
+          test -s "loop-spot/docs/releases/${VERSION//\//-}.md" || { echo "loop-spot/docs/releases/${VERSION//\//-}.md is missing or empty: write the release notes before tagging" >&2; exit 1; }
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Test
+        run: go test -race ./...
+
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+
+      - name: Log in to ghcr.io
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | ko login ghcr.io --username "$ACTOR" --password-stdin
+          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Build and push the image
+        env:
+          KO_DOCKER_REPO: ghcr.io/triageagent-dev/loop-spot
+        run: |
+          VERSION="${VERSION#loop-spot/v}"
+          GIT_COMMIT="$(git rev-parse --short HEAD)"
+          BUILD_DATE="$(date -u '+%Y-%m-%d')"
+          export VERSION GIT_COMMIT BUILD_DATE
+          tags="$VERSION"
+          case "$VERSION" in *-*) ;; *) tags="$VERSION,latest" ;; esac
+          ko build --bare --platform=linux/amd64,linux/arm64 --tags="$tags" \
+            --image-label org.opencontainers.image.source=https://github.com/triageagent-dev/spot \
+            --image-label org.opencontainers.image.licenses=Apache-2.0 ./loop-spot/cmd/loop-spot
+
+      - name: Package and push the chart
+        run: |
+          helm lint loop-spot/charts/loop-spot
+          helm package loop-spot/charts/loop-spot --version "${VERSION#loop-spot/v}" --app-version "${VERSION#loop-spot/v}" --destination dist
+          helm push "dist/loop-spot-${VERSION#loop-spot/v}.tgz" oci://ghcr.io/triageagent-dev/charts
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$VERSION" "dist/loop-spot-${VERSION#loop-spot/v}.tgz" --title "$VERSION" --notes-file "loop-spot/docs/releases/${VERSION//\//-}.md" --verify-tag --latest=false $prerelease

@@ -1,0 +1,300 @@
+{{- if .Values.spot.enabled }}
+{{- $name := include "loop-spot.name" . }}
+{{- $tenant := include "loop-spot.tenant" . }}
+{{- $llm := .Values.llm }}
+{{- $provider := $llm.provider }}
+{{- if not (has $provider (list "anthropic" "gemini")) }}{{ fail "llm.provider must be anthropic or gemini" }}{{ end }}
+{{- $auth := $llm.auth }}
+{{- if not (has $auth (list "key" "federation" "vertex")) }}{{ fail "llm.auth must be key, federation or vertex" }}{{ end }}
+{{- if and (eq $provider "gemini") (eq $auth "federation") }}{{ fail "llm.auth federation is an Anthropic auth mode: use key or vertex with llm.provider gemini" }}{{ end }}
+{{- $fed := $llm.federation }}
+{{- $identity := include "loop-spot.coreIdentity" . }}
+{{- if and (eq $identity "serviceAccount") (lt (int64 .Values.core.tokenExpirationSeconds) 600) }}{{ fail "core.tokenExpirationSeconds must be at least 600" }}{{ end }}
+{{- if eq $identity "certificate" }}
+{{- if not .Values.core.apiUrl }}{{ fail "core.apiUrl is required when core.identity is certificate: the spot joins over the core's websocket" }}{{ end }}
+{{- if not (regexMatch "^SHA256:[0-9a-f]{64}$" (default "" .Values.core.caFingerprint)) }}{{ fail "core.caFingerprint (SHA256:<64 lowercase hex>) is required when core.identity is certificate" }}{{ end }}
+{{- end }}
+{{- /* Read with dig: a release upgraded with --reuse-values may still carry the engine block of an older chart. */}}
+{{- if eq (dig "engine" "type" "" .Values.AsMap) "temporal" }}{{ fail "engine.type: temporal is no longer supported: the Temporal engine was removed and the core is the spot's scheduler (the core's ADR-106). Remove the engine block from the values." }}{{ end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "loop-spot.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.spot.replicas }}
+  # One writer on /state at a time: the old pod stops before the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "loop-spot.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "loop-spot.selectorLabels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "loop-spot.saName" . }}
+      # Nothing in the pod talks to the API server: the core and, in federation
+      # mode, the Anthropic API each get their own projected, audience-bound
+      # token below.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: loop-spot
+          image: {{ include "loop-spot.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Flags only. Credentials are file paths; no env var carries one.
+          args:
+            - --tenant={{ $tenant }}
+            - --name={{ $name }}
+            {{- if .Values.spot.chatName }}
+            - --chat-name={{ .Values.spot.chatName }}
+            {{- end }}
+            {{- /* Quoted: a description with ": " or a skills list would otherwise read as YAML, not as one argument. */}}
+            {{- if .Values.spot.description }}
+            - {{ printf "--description=%s" .Values.spot.description | quote }}
+            {{- end }}
+            {{- if .Values.spot.skills }}
+            - {{ printf "--skills-json=%s" (toJson .Values.spot.skills) | quote }}
+            {{- end }}
+            - --core-mcp-url={{ required "core.mcpUrl is required when spot.enabled is true" .Values.core.mcpUrl }}
+            {{- if .Values.core.apiUrl }}
+            - --core-api-url={{ .Values.core.apiUrl }}
+            {{- end }}
+            {{- if eq $identity "certificate" }}
+            - --core-ca-fingerprint={{ .Values.core.caFingerprint }}
+            {{- if (include "loop-spot.enrollSecret" .) }}
+            - --enroll-key-file=/secrets/enroll/{{ include "loop-spot.enrollKeyFile" . }}
+            {{- end }}
+            {{- else }}
+            - --core-token-file=/secrets/core/{{ if eq $identity "secret" }}{{ .Values.core.tokenSecret.key }}{{ else }}token{{ end }}
+            {{- end }}
+            - --llm-provider={{ $provider }}
+            - --llm-auth={{ $auth }}
+            {{- if and (eq $auth "key") (eq $provider "gemini") }}
+            - --gemini-key-file=/secrets/gemini/{{ $llm.geminiKeySecret.key }}
+            {{- else if eq $auth "key" }}
+            - --anthropic-key-file=/secrets/anthropic/{{ $llm.keySecret.key }}
+            {{- else if eq $auth "federation" }}
+            - --anthropic-identity-token-file=/var/run/secrets/anthropic.com/token
+            - --anthropic-federation-rule-id={{ required "llm.federation.ruleId is required when llm.auth is federation" $fed.ruleId }}
+            - --anthropic-org-id={{ required "llm.federation.orgId is required when llm.auth is federation" $fed.orgId }}
+            - --anthropic-service-account-id={{ required "llm.federation.serviceAccountId is required when llm.auth is federation" $fed.serviceAccountId }}
+            {{- if $fed.workspaceId }}
+            - --anthropic-workspace-id={{ $fed.workspaceId }}
+            {{- end }}
+            {{- else }}
+            - --vertex-project={{ required "llm.vertex.project is required when llm.auth is vertex" $llm.vertex.project }}
+            - --vertex-region={{ required "llm.vertex.region must not be empty" $llm.vertex.region }}
+            {{- end }}
+            {{- if $llm.model }}
+            - --model={{ $llm.model }}
+            {{- end }}
+            - --effort={{ $llm.effort }}
+            - --max-steps={{ int $llm.maxSteps }}
+            {{- if $llm.maxToolCalls }}
+            - --max-tool-calls={{ int $llm.maxToolCalls }}
+            {{- end }}
+            {{- if hasKey $llm "maxTurnTokens" }}
+            - --max-turn-tokens={{ int64 $llm.maxTurnTokens }}
+            {{- end }}
+            {{- if .Values.connectors }}
+            - --connectors-file=/etc/loop-spot/connectors/connectors.json
+            {{- end }}
+            - --state-dir=/state
+            - --instruction-cell={{ .Values.agent.instructionCell }}
+            - --min-wake={{ .Values.agent.minWake }}
+            - --max-wake={{ .Values.agent.maxWake }}
+            - --poll-interval={{ .Values.agent.pollInterval }}
+            - --edge-cooldown={{ .Values.agent.edgeCooldown }}
+            - --core-tools={{ .Values.agent.coreTools }}
+            - --chat-batch={{ .Values.agent.chatBatch }}
+            {{- if .Values.agent.notesOnly }}
+            - --notes-only
+            {{- end }}
+            {{- if not .Values.agent.issueWakes }}
+            - --issue-wakes=false
+            {{- end }}
+            {{- if and (hasKey .Values.agent "fastLane") (not .Values.agent.fastLane) }}
+            - --fast-lane=false
+            {{- end }}
+            {{- if ne (int (default 8 .Values.agent.fastMaxToolCalls)) 8 }}
+            - --fast-max-tool-calls={{ int .Values.agent.fastMaxToolCalls }}
+            {{- end }}
+            {{- if ne (int (default 120000 .Values.agent.fastMaxTurnTokens)) 120000 }}
+            - --fast-max-turn-tokens={{ int .Values.agent.fastMaxTurnTokens }}
+            {{- end }}
+            - --max-edge-wakes-per-hour={{ int .Values.agent.maxEdgeWakesPerHour }}
+            - --turn-timeout={{ .Values.agent.turnTimeout }}
+            - --tool-timeout={{ .Values.agent.toolTimeout }}
+            - --tool-result-max-bytes={{ int .Values.agent.toolResultMaxBytes }}
+            - --daily-token-ceiling={{ int64 .Values.agent.dailyTokenCeiling }}
+            - --hourly-token-ceiling={{ int64 (dig "agent" "hourlyTokenCeiling" 600000 .Values.AsMap) }}
+            - --skip-quiet-wakes={{ dig "agent" "skipQuietWakes" true .Values.AsMap }}
+            {{- if .Values.telemetry.enabled }}
+            - --otel-endpoint={{ required "telemetry.endpoint is required when telemetry.enabled is true" .Values.telemetry.endpoint }}
+            {{- if .Values.telemetry.tenant }}
+            - --otel-tenant={{ .Values.telemetry.tenant }}
+            {{- end }}
+            {{- if .Values.telemetry.tenantName }}
+            - --otel-tenant-name={{ .Values.telemetry.tenantName }}
+            {{- end }}
+            - --otel-tenant-attr={{ .Values.telemetry.tenantAttr }}
+            {{- if .Values.telemetry.mcpUrl }}
+            - --ego-mcp-url={{ .Values.telemetry.mcpUrl }}
+            {{- end }}
+            {{- if .Values.telemetry.tokenSecret.name }}
+            - --otel-token-file=/secrets/otel/{{ .Values.telemetry.tokenSecret.key }}
+            {{- end }}
+            - --otel-content={{ .Values.telemetry.content }}
+            {{- end }}
+            - --log-level={{ .Values.agent.logLevel }}
+            {{- if .Values.agent.logContent }}
+            - --log-content
+            {{- end }}
+            {{- if .Values.agent.heartbeatId }}
+            - --heartbeat-id={{ .Values.agent.heartbeatId }}
+            {{- end }}
+            {{- if hasKey .Values.agent "maxTasks" }}
+            - --max-tasks={{ int .Values.agent.maxTasks }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: state
+              mountPath: /state
+            - name: tmp
+              mountPath: /tmp
+            {{- if ne $identity "certificate" }}
+            - name: core-token
+              mountPath: /secrets/core
+              readOnly: true
+            {{- else if (include "loop-spot.enrollSecret" .) }}
+            - name: enroll-key
+              mountPath: /secrets/enroll
+              readOnly: true
+            {{- end }}
+            {{- if .Values.connectors }}
+            - name: connectors
+              mountPath: /etc/loop-spot/connectors
+              readOnly: true
+            {{- end }}
+            {{- if and .Values.telemetry.enabled .Values.telemetry.tokenSecret.name }}
+            - name: otel-token
+              mountPath: /secrets/otel
+              readOnly: true
+            {{- end }}
+            {{- if and (eq $auth "key") (eq $provider "gemini") }}
+            - name: gemini-key
+              mountPath: /secrets/gemini
+              readOnly: true
+            {{- else if eq $auth "key" }}
+            - name: anthropic-key
+              mountPath: /secrets/anthropic
+              readOnly: true
+            {{- else if eq $auth "federation" }}
+            - name: anthropic-identity
+              mountPath: /var/run/secrets/anthropic.com
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-state" $name) .Values.persistence.existingClaim }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if .Values.connectors }}
+        - name: connectors
+          configMap:
+            name: {{ $name }}-connectors
+        {{- end }}
+        {{- if and .Values.telemetry.enabled .Values.telemetry.tokenSecret.name }}
+        - name: otel-token
+          secret:
+            secretName: {{ .Values.telemetry.tokenSecret.name }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if eq $identity "certificate" }}
+        {{- /* No token for the core: the spot's key, certificate and access token live in /state/identity. */}}
+        {{- if (include "loop-spot.enrollSecret" .) }}
+        - name: enroll-key
+          secret:
+            secretName: {{ include "loop-spot.enrollSecret" . }}
+            defaultMode: 0440
+        {{- end }}
+        {{- else if eq $identity "secret" }}
+        - name: core-token
+          secret:
+            secretName: {{ required "core.tokenSecret.name is required when core.identity is secret" .Values.core.tokenSecret.name }}
+            defaultMode: 0440
+        {{- else }}
+        # The spot's own ServiceAccount token for the core, audience-bound; the
+        # kubelet writes and rotates it on disk. It is not a Secret object.
+        - name: core-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.core.audience }}
+                  expirationSeconds: {{ int64 .Values.core.tokenExpirationSeconds }}
+                  path: token
+        {{- end }}
+        {{- if and (eq $auth "key") (eq $provider "gemini") }}
+        - name: gemini-key
+          secret:
+            secretName: {{ required "llm.geminiKeySecret.name is required when llm.provider is gemini and llm.auth is key" $llm.geminiKeySecret.name }}
+            defaultMode: 0440
+        {{- else if eq $auth "key" }}
+        - name: anthropic-key
+          secret:
+            secretName: {{ required "llm.keySecret.name is required when llm.auth is key" $llm.keySecret.name }}
+            defaultMode: 0440
+        {{- else if eq $auth "federation" }}
+        # The identity token Anthropic exchanges for an access token. The kubelet
+        # writes it and rotates it on disk; it is not a Secret object.
+        - name: anthropic-identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $fed.audience | quote }}
+                  expirationSeconds: {{ int64 $fed.tokenExpirationSeconds }}
+                  path: token
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -92,7 +92,7 @@ func New(ctx context.Context, o Options) (*Provider, error) {
 		sdktrace.WithResource(resource.NewSchemaless(resourceAttributes(o)...)),
 		sdktrace.WithIDGenerator(runIDs{}),
 	)
-	return &Provider{tp: tp, tracer: tp.Tracer("tria-spot"), o: o}, nil
+	return &Provider{tp: tp, tracer: tp.Tracer("loop-spot"), o: o}, nil
 }
 
 // resourceAttributes are the ones the receiver reads: the spot as a service,

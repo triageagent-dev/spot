@@ -7,8 +7,8 @@ baseImageOverrides:
 defaultPlatforms:
   - linux/amd64
 builds:
-- id: tria-spot
-  main: ./cmd/tria-spot
+- id: loop-spot
+  main: ./loop-spot/cmd/loop-spot
   env:
   - CGO_ENABLED=0
   flags:
@@ -19,7 +19,7 @@ builds:
   - -X main.gitCommit={{.Env.GIT_COMMIT}}
   - -X main.buildDate={{.Env.BUILD_DATE}}
 - id: spot-agy
-  main: ./cmd/spot-agy
+  main: ./agy-spot/cmd/spot-agy
   env:
   - CGO_ENABLED=0
   flags:
