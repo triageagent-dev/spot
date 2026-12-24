@@ -735,6 +735,20 @@ func (g *Gate) Start(ctx context.Context) error {
 			}()
 		}
 	}
+	// What is due once a minute is also done as soon as a report comes and a
+	// minute has passed since: a spot that sleeps between reports is not awake
+	// long enough for the minute's ticker. Wall time, in seconds, since the
+	// monotonic clock need not run while the spot is a snapshot.
+	var last, heard int64
+	everyMinute := func() {
+		last, heard = g.opts.Now().Unix(), g.Reports.Load()
+		g.tellUsage()
+		g.save()
+		g.tellState()
+		g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
+			"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "capped", g.Capped.Load(), "decisionTokens", g.DecisionTokens(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
+			"foreseen", g.Foreseen.Load(), "unforeseen", g.Unforeseen.Load(), "lastDecideError", g.lastDecideError.Load())
+	}
 	changed, minute := time.NewTicker(gateChangedEvery), time.NewTicker(gateHeardEvery)
 	defer changed.Stop()
 	defer minute.Stop()
@@ -747,13 +761,12 @@ func (g *Gate) Start(ctx context.Context) error {
 			return nil
 		case <-changed.C:
 			g.flushChanged()
+			if g.Reports.Load() != heard && g.opts.Now().Unix()-last >= int64(gateHeardEvery/time.Second) {
+				everyMinute()
+				minute.Reset(gateHeardEvery)
+			}
 		case <-minute.C:
-			g.tellUsage()
-			g.save()
-			g.tellState()
-			g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
-				"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "capped", g.Capped.Load(), "decisionTokens", g.DecisionTokens(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
-				"foreseen", g.Foreseen.Load(), "unforeseen", g.Unforeseen.Load(), "lastDecideError", g.lastDecideError.Load())
+			everyMinute()
 		}
 	}
 }
