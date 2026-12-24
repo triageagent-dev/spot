@@ -93,6 +93,8 @@ jobs:
           # The path the agent's commands get.
           path="$(sed -n 's/.*npm-global\/bin:\(\/usr\/local\/go[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
           docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl make python3 pip3 uv; do command -v $t || missing="$missing $t"; done; echo "missing:$missing"; test -z "$missing" && python3 -c "import ssl, sqlite3" && uv venv -q /tmp/v && uv pip install -q --only-binary :all: -p /tmp/v pandas openpyxl && /tmp/v/bin/python -c "import pandas, openpyxl"'
+          docker create --name z "$image" > /dev/null && docker cp z:/usr/local/bin/zerostack "$RUNNER_TEMP/zerostack"
+          ZEROSTACK="$RUNNER_TEMP/zerostack" go test -race -count=1 -v -run 'TestZerostack' ./internal/agyspot
           docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
           for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
           docker logs spot
