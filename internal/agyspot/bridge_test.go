@@ -21,7 +21,7 @@ func TestBridge(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "event: message\ndata: {\"id\":3}\n\n")
 			close(first)
-		case strings.Contains(string(b), "initialize"):
+		case strings.Contains(string(b), `"initialize"`):
 			_, _ = io.WriteString(w, "{\n\"id\":1}\n")
 		default:
 			w.WriteHeader(http.StatusAccepted)
