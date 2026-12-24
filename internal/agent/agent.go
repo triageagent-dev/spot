@@ -514,6 +514,39 @@ func elideOld(msgs []llm.Message) {
 	}
 }
 
+// elideHandedBack shortens the material of a loop's pass once its answer was
+// taken: the pass is over, and what is left of the turn does not read it. The
+// material can be most of a megabyte, and each further step would send it
+// again. An answer that was refused leaves it whole, for the next try.
+func elideHandedBack(msgs []llm.Message) {
+	names := map[string]string{}
+	var open []*llm.Block
+	for i := range msgs {
+		for j := range msgs[i].Content {
+			b := &msgs[i].Content[j]
+			switch b.Kind {
+			case llm.KindToolUse:
+				names[b.ID] = b.Name
+			case llm.KindToolResult:
+				if b.IsError {
+					continue
+				}
+				switch name := names[b.ToolUseID]; {
+				case strings.HasSuffix(name, "get_loop_pass"):
+					open = append(open, b)
+				case strings.HasSuffix(name, "finish_loop_pass"):
+					for _, m := range open {
+						if len(m.Content) >= elideMin && !strings.Contains(m.Content, "[elided: ") {
+							m.Content = elided(m.Content)
+						}
+					}
+					open = nil
+				}
+			}
+		}
+	}
+}
+
 func elided(text string) string {
 	head := strings.ToValidUTF8(text[:elideHead], "")
 	out := fmt.Sprintf("%s\n[elided: %d of %d bytes, to save tokens; call the tool again if you need the rest]", head, len(text)-len(head), len(text))

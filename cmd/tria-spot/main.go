@@ -407,10 +407,18 @@ func newModel(ctx context.Context, cfg config.Config, log *slog.Logger, identity
 	log.Info("model", "provider", cfg.LLMProvider, "id", cfg.Model, "effort", cfg.Effort, "maxSteps", cfg.MaxSteps, "maxToolCalls", cfg.MaxToolCalls, "maxTurnTokens", cfg.MaxTurnTokens)
 	if cfg.LLMProvider == config.ProviderGemini {
 		o := llm.GeminiOptions{Auth: cfg.LLMAuth, Model: cfg.Model, KeyFile: cfg.GeminiKeyFile}
-		if cfg.LLMAuth == config.AuthVertex {
+		switch cfg.LLMAuth {
+		case config.AuthVertex:
 			o.VertexProject, o.VertexLocation = cfg.VertexProject, cfg.VertexRegion
 			log.Info("model auth: Gemini on Google Vertex AI with application default credentials", "project", cfg.VertexProject, "location", cfg.VertexRegion)
-		} else {
+		case config.AuthGateway:
+			o.BaseURL, o.VertexProject, o.VertexLocation = cfg.LLMBaseURL, cfg.VertexProject, cfg.VertexRegion
+			o.Token = func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.LLMIdentityAudience) }
+			if cfg.ActorIdentity {
+				o.Token = placeholder
+			}
+			log.Info("model auth: the spot's identity token; the gateway signs in to Vertex AI", "baseURL", cfg.LLMBaseURL, "project", cfg.VertexProject)
+		default:
 			log.Info("model auth: Gemini API key from a file")
 		}
 		o.Cache = true
