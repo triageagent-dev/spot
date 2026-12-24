@@ -15,9 +15,7 @@ a shell, with Python, `uv` and `spot-agy` added in
 [Dockerfile](Dockerfile), which pins its version. The image starts `spot-agy`, so `agy` runs under this repository's rules.
 
 The image also has [zerostack](https://github.com/gi-dellav/zerostack) (GPL-3.0), a
-small engine, built in the [Dockerfile](Dockerfile) from its source at a pinned version with
-two changes written there: a function is not cut after 8 seconds, and no configuration is
-read from the workspace. It can run in the place of `agy`: `--zerostack=/usr/local/bin/zerostack
+small engine that can run in the place of `agy`: `--zerostack=/usr/local/bin/zerostack
 --zerostack-for=<spot>,<spot>`. Its web search and its look at pictures are done by
 `spot-agy` with Gemini.
 

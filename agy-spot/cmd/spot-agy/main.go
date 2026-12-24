@@ -24,6 +24,12 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == agyspot.BridgeArg {
+		if err := agyspot.Bridge(os.Args[2], os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := serve(log); err != nil {
 		log.Error("spot-agy", "err", err)
