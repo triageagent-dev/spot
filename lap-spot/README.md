@@ -16,7 +16,15 @@ is a laptop's own: the installers, the Mac's key helper and the packages.
 make package SPOT=lap-spot    # on a Mac: all three systems, into bin/lap-spot/
 ```
 
-A tag `lap-spot/v*` publishes the packages as tags of
+GitHub tests and publishes Linux and Windows. The Mac is tested and published from a
+Mac, after the release:
+
+```sh
+git checkout lap-spot/v<version>
+make release-mac V=<version>
+```
+
+The packages are tags of
 `ghcr.io/triageagent-dev/spot`: `lin-`, `win-` and `mac-`, each with
 `<version>-<arch>` and `latest-<arch>`. The install commands of the app read the
 `latest` ones.
