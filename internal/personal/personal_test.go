@@ -447,3 +447,20 @@ func TestACancelEndsTheEngineAndItsCommands(t *testing.T) {
 		t.Error("what the command started went on after the cancel")
 	}
 }
+
+// The effort is on every model request, beside what the engine set itself.
+func TestTheEffortReachesTheModel(t *testing.T) {
+	p := &engine{s: &Server{o: Options{Effort: "low", Dir: "/w"}}, spec: spec{System: "Be kind."}}
+	for in, want := range map[string]string{
+		`{"generationConfig":{"maxOutputTokens":5}}`: `{"generationConfig":{"maxOutputTokens":5,"thinkingConfig":{"thinkingLevel":"LOW"}}}`,
+		`{"contents":[]}`: `{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`,
+	} {
+		r, n, err := p.instruct(strings.NewReader(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := io.ReadAll(r); string(got) != want || n != int64(len(want)) {
+			t.Errorf("%s became %s, want %s", in, got, want)
+		}
+	}
+}
