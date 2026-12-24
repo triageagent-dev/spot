@@ -11,8 +11,8 @@ content.
 
 The image is Docker's public
 [sbx/antigravity](https://hub.docker.com/r/sbx/antigravity), which has the CLI and
-the tools, with `spot-agy` added. `.ko.yaml` pins its version. The image starts
-`spot-agy`, so `agy` runs under this repository's rules.
+a shell, with Python, `uv`, a C compiler and `spot-agy` added in
+[Dockerfile](Dockerfile), which pins its version. The image starts `spot-agy`, so `agy` runs under this repository's rules.
 
 A tag `agy-spot/v*` publishes `ghcr.io/triageagent-dev/agy-spot`. The tests in
 `.github/workflows/agy-spot.yml` start the built image and use its CLI and tools.

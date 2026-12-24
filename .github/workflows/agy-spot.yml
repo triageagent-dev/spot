@@ -46,7 +46,7 @@ jobs:
           agy=false
           while IFS= read -r f; do
             case "$f" in
-              .github/workflows/agy-spot.yml|agy-spot/*|.ko.yaml|go.mod|go.sum) agy=true ;;
+              .github/workflows/agy-spot.yml|agy-spot/*|go.mod|go.sum) agy=true ;;
               internal/agyspot/*|internal/injected/*|internal/llm/*|internal/telemetry/*|internal/tracectx/*) agy=true ;;
             esac
           done < <(git diff --name-only "$from" "$GITHUB_SHA")
@@ -83,16 +83,14 @@ jobs:
       - name: Test
         run: go test -race ./agy-spot/... ./internal/agyspot
 
-      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
-
       - name: The image starts, and its CLI and tools work
         run: |
-          export VERSION=test GIT_COMMIT=test BUILD_DATE=test
-          image="$(KO_DOCKER_REPO=ko.local ko build --local --image-user=0 --platform=linux/amd64 ./agy-spot/cmd/spot-agy)"
+          make package SPOT=agy-spot AGY_IMAGE=agy-spot:test
+          image=agy-spot:test
           docker run --rm --entrypoint /home/agent/.local/bin/agy "$image" --version
           # The path the agent's commands get.
-          path="$(sed -n 's/.*bin:\(\/opt[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
-          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl python3 uv gcc make node; do command -v $t || { missing="$missing $t"; find / -xdev -name "$t*" \( -type f -o -type l \) -perm -u+x 2>/dev/null | head -5; }; done; echo "missing:$missing"; test -z "$missing"'
+          path="$(sed -n 's/.*npm-global\/bin:\(\/usr\/local\/go[^"]*\)".*/\1/p' internal/agyspot/agy.go)"; test -n "$path"
+          docker run --rm --entrypoint /bin/bash -e PATH="$path" "$image" -c 'missing=; for t in git curl make python3 pip3 uv gcc g++; do command -v $t || missing="$missing $t"; done; echo "missing:$missing"; test -z "$missing"; echo "int main(){return 0;}" > /tmp/a.c && gcc -o /tmp/a /tmp/a.c && /tmp/a; python3 -c "import ssl, sqlite3"'
           docker run -d --name spot -p 8080:8080 "$image" --llm-base-url=http://127.0.0.1:9 --vertex-project=test --models=test
           for i in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz || true)"; [ "$code" = 200 ] && break; sleep 1; done
           docker logs spot
@@ -126,18 +124,16 @@ jobs:
           go-version-file: go.mod
           check-latest: true
 
-      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
-
       - name: Build and push the image
         env:
           ACTOR: ${{ github.actor }}
           TOKEN: ${{ github.token }}
-          KO_DOCKER_REPO: ghcr.io/triageagent-dev/agy-spot
+          IMAGE: ghcr.io/triageagent-dev/agy-spot
         run: |
-          echo "$TOKEN" | ko login ghcr.io --username "$ACTOR" --password-stdin
-          VERSION="${GITHUB_REF_NAME#agy-spot/v}" GIT_COMMIT="$(git rev-parse --short HEAD)" BUILD_DATE="$(date -u '+%Y-%m-%d')"
-          export VERSION GIT_COMMIT BUILD_DATE
+          VERSION="${GITHUB_REF_NAME#agy-spot/v}"
+          echo "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          make package SPOT=agy-spot VER="$VERSION" AGY_IMAGE="$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
           . .github/retry.sh
-          retry ko build --bare --image-user=0 --platform=linux/amd64,linux/arm64 --tags="$VERSION,latest" \
-            --image-label org.opencontainers.image.source=https://github.com/triageagent-dev/spot \
-            ./agy-spot/cmd/spot-agy
+          retry docker push "$IMAGE:$VERSION"
+          retry docker push "$IMAGE:latest"

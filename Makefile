@@ -123,7 +123,9 @@ package-loop-spot:
 	$(KO) ko build --push=false --oci-layout-path=$(OUT)/image ./loop-spot/cmd/loop-spot
 	helm package loop-spot/charts/loop-spot -d $(OUT)
 
-# ---- agy-spot: Docker's public image of the Antigravity CLI with spot-agy added (.ko.yaml)
+# ---- agy-spot: Docker's public image of the Antigravity CLI with tools and spot-agy added
+
+AGY_IMAGE ?= agy-spot:$(VER)
 
 .PHONY: build-agy-spot test-agy-spot package-agy-spot
 build-agy-spot:
@@ -132,5 +134,9 @@ build-agy-spot:
 test-agy-spot:
 	go vet ./agy-spot/... ./internal/agyspot && go test -race ./agy-spot/... ./internal/agyspot
 
-package-agy-spot:
-	$(KO) ko build --push=false --image-user=0 --platform=linux/amd64 --oci-layout-path=$(OUT)/image ./agy-spot/cmd/spot-agy
+# Needs Docker.
+package-agy-spot: export GOOS := linux
+package-agy-spot: export GOARCH := amd64
+package-agy-spot: build-agy-spot
+	docker build --platform linux/amd64 --label org.opencontainers.image.source=https://github.com/triageagent-dev/spot \
+	  -t $(AGY_IMAGE) -f agy-spot/Dockerfile $(OUT)
