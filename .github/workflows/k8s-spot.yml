@@ -59,7 +59,8 @@ jobs:
           done < <(git diff --name-only "$from" "$GITHUB_SHA")
           say
 
-  test:
+  # The build without eBPF: the k8s and otlp spots.
+  program:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -69,7 +70,50 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - run: make obi-verify
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: k8s-spot/go.mod
+          cache-dependency-path: k8s-spot/go.sum
+          cache: true
+
+      # The build without -tags ebpf (the image for the controller and the OTLP
+      # role, the default image) must not link OBI at all, so it builds without the
+      # generated eBPF bindings. Every file that imports OBI carries the obi tag.
+      - name: The plain build links no OBI
+        run: |
+          if go list -deps ./cmd/triage-agent | grep -q '^go.opentelemetry.io/obi'; then
+            echo "the build without -tags ebpf imports OBI:"
+            go list -deps ./cmd/triage-agent | grep '^go.opentelemetry.io/obi' | head
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      # The tests gate a merge: they build a fake Kubernetes client, so they
+      # need no cluster and no downloaded test binaries.
+      - name: Test
+        run: go test -race ./...
+
+      # Host mode's hardware reading calls the kernel and journalctl.
+      - name: The agent reads this machine
+        run: |
+          go run ./cmd/triage-agent --mode=host --host-health-check | tee check.json
+          jq -e '.reading.volumes | length > 0' check.json
+
+  # The build with eBPF: the ebpf and lin-host spots.
+  ebpf:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: k8s-spot
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -77,21 +121,10 @@ jobs:
           cache-dependency-path: k8s-spot/go.sum
           cache: true
 
-      # The build without -tags obi (the image for the controller and the OTLP
-      # role, the default image) must not link OBI at all, so it builds without the
-      # generated eBPF bindings. Every file that imports OBI carries the obi tag.
-      - name: The plain build links no OBI
-        run: |
-          if go list -deps ./cmd/triage-agent | grep -q '^go.opentelemetry.io/obi'; then
-            echo "the build without -tags obi imports OBI:"
-            go list -deps ./cmd/triage-agent | grep '^go.opentelemetry.io/obi' | head
-            exit 1
-          fi
-
       # third_party/obi is a vendored, checked-in copy of OBI's source; its
       # bpf2go-generated Go bindings (*_bpfel.{go,o}, gitignored per
       # third_party/obi/.gitignore) are not committed, so this checkout
-      # starts without them. The -tags obi build and vet need them (without
+      # starts without them. The -tags ebpf build and vet need them (without
       # generation they fail with "undefined: BpfTcpLargeBufferT" etc.).
       # `git rev-parse HEAD:third_party/obi` hashes exactly the
       # committed (patched) vendor tree — go.mod/go.sum/*.c/*.h included, the
@@ -103,7 +136,7 @@ jobs:
 
       # Restores prior codegen output keyed on that hash. On a hit, `make
       # obi-generate` below is skipped entirely (no Docker pull needed). On a
-      # miss (OBI version bump, or the very first run), `make obi-generate`
+      # miss (OBI version bump, or the very first run), `make ebpf-code`
       # both generates AND populates the cache for every run after this one —
       # third_party/obi's own Makefile also tracks these via *_bpfel.go.d, so
       # even a same-key rerun without cache would no-op on the second call.
@@ -121,42 +154,17 @@ jobs:
           key: obi-codegen-${{ steps.obi-tree.outputs.hash }}
 
       # Docker-only, and only actually runs on a cache miss — see `make
-      # obi-generate` (Makefile) and hack/build-obi.sh for the same
+      # obi-generate` (Makefile) and hack/build-ebpf.sh for the same
       # step run locally. ubuntu-latest ships Docker Engine preinstalled and
       # running; the generator image (ghcr.io/open-telemetry/obi-generator,
       # pinned in third_party/obi/Makefile's GEN_IMG) is public — no login,
       # no secret, needed to pull it.
       - name: Generate OBI eBPF bindings
         if: steps.obi-cache.outputs.cache-hit != 'true'
-        run: make obi-generate
+        run: make -C .. ebpf-code
 
-      - name: Vet
-        run: go vet ./...
-
-      - name: Build
-        run: go build ./...
-
-      # The tests gate a merge: they build a fake Kubernetes client, so they
-      # need no cluster and no downloaded test binaries.
-      - name: Test
-        run: go test -race ./...
-
-      # The files that import OBI carry the obi tag, so the tests above leave
-      # them out; this run vets the tagged build and runs the tests of those
-      # files (it needs the bindings generated above). The other tests of the
-      # package assume the stub eBPF role (host mode, for one, then registers a
-      # real one on linux), so they run in the plain build only.
-      - name: Vet and test with -tags obi
-        run: |
-          go vet -tags obi ./cmd/triage-agent
-          TESTS=$(grep -l '^//go:build obi' cmd/triage-agent/*_test.go | xargs grep -h -o '^func Test[A-Za-z0-9_]*' | sed 's/func //' | paste -sd'|' -)
-          go test -race -tags obi -run "^(${TESTS})$" ./cmd/triage-agent
-
-      # Host mode's hardware reading calls the kernel and journalctl.
-      - name: The agent reads this machine
-        run: |
-          go run ./cmd/triage-agent --mode=host --host-health-check | tee check.json
-          jq -e '.reading.volumes | length > 0' check.json
+      - name: Vet and test the build with eBPF
+        run: make -C .. test-k8s-spot-ebpf
 
       # third_party/obi is its own module (the root's `./...` does not reach
       # it), and this repo patches its HTTP/2 and gRPC decoding, so that
@@ -238,7 +246,7 @@ jobs:
 
   # The one check a pull request must pass: a skipped job counts as passed.
   k8s-spot:
-    needs: [changes, test, cloud-gcp, cloud-prometheus, chart]
+    needs: [changes, program, ebpf, cloud-gcp, cloud-prometheus, chart]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -250,7 +258,7 @@ jobs:
           ! echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'
 
   image:
-    needs: [test, changes]
+    needs: [program, ebpf, changes]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/k8s-spot/v')
     permissions:
@@ -275,7 +283,7 @@ jobs:
           cache-dependency-path: k8s-spot/go.sum
           cache: true
 
-      # .ko.yaml builds with -tags obi, so this job needs the same generated
+      # .ko.yaml builds with -tags ebpf, so this job needs the same generated
       # eBPF bindings as the test job above (same comments apply). The cache
       # key matches that job's, so this restores what it already generated
       # instead of pulling the generator image again.
@@ -298,7 +306,7 @@ jobs:
 
       - name: Generate OBI eBPF bindings
         if: steps.obi-cache.outputs.cache-hit != 'true'
-        run: make obi-generate
+        run: make -C .. ebpf-code
 
       - uses: ko-build/setup-ko@d006021bd0c28d1ce33a07e7943d48b079944c8d # v0.9
 
@@ -319,10 +327,10 @@ jobs:
         run: |
           SHA=$(git rev-parse --short HEAD)
           # Every image carries v<major>.<minor>.<commits since the last tag>-<sha>,
-          # the version `make ko-push` gives it (Makefile VER), next to the bare sha.
+          # the version the Makefile gives it, next to the bare sha.
           LAST_TAG=$(git describe --tags --abbrev=0 --match 'k8s-spot/v*' 2>/dev/null || true)
           BASE="${LAST_TAG#k8s-spot/v}"
-          BASE="${BASE:-2.3.0}"
+          BASE="${BASE:-3.5.0}"
           COMMITS=$(git rev-list ${LAST_TAG:+$LAST_TAG..}HEAD --count)
           VER="v${BASE%.*}.${COMMITS}-${SHA}"
           TAGS="$SHA,$VER"
@@ -350,10 +358,10 @@ jobs:
           # ko prints the pushed reference, <repo>@sha256:<digest>, on stdout.
           REF="$(tail -n1 "$RUNNER_TEMP/ko-ref.txt")"
           echo "digest=${REF##*@}" >> "$GITHUB_OUTPUT"
-          # The image with OBI (hack/ko-obi/.ko.yaml, -tags obi) for the eBPF
-          # DaemonSet: <repo>-obi, same tags. The image above is built without
+          # The image with OBI (hack/ko-ebpf/.ko.yaml, -tags ebpf) for the eBPF
+          # DaemonSet: <repo>-ebpf, same tags. The image above is built without
           # OBI (.ko.yaml) and runs the controller and the OTLP role.
-          KO_CONFIG_PATH=hack/ko-obi KO_DOCKER_REPO="${KO_DOCKER_REPO}-obi" ko build \
+          KO_CONFIG_PATH=hack/ko-ebpf KO_DOCKER_REPO="${KO_DOCKER_REPO}-ebpf" ko build \
             --tags="$TAGS" \
             --bare \
             --platform=linux/amd64,linux/arm64 \
@@ -372,7 +380,7 @@ jobs:
 
       - name: Sign the image with OBI
         env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot-obi
+          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-spot-ebpf
           DIGEST: ${{ steps.ko.outputs.digest_obi }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
 
@@ -386,7 +394,7 @@ jobs:
       - name: Attest build provenance of the image with OBI
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/k8s-spot-obi
+          subject-name: ghcr.io/${{ github.repository_owner }}/k8s-spot-ebpf
           subject-digest: ${{ steps.ko.outputs.digest_obi }}
           push-to-registry: true
 
@@ -413,7 +421,7 @@ jobs:
           helm push "$RUNNER_TEMP"/triage-agent-*.tgz "oci://ghcr.io/${OWNER,,}/charts"
 
   release:
-    needs: [test, image]
+    needs: [program, ebpf, image]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/k8s-spot/v')
     permissions:
@@ -435,7 +443,7 @@ jobs:
 
       # Every build of ./cmd/triage-agent needs the generated eBPF bindings:
       # the untagged files (ebpf_config.go, ebpf_metrics.go) import OBI
-      # packages that reference them, not only the -tags obi host build.
+      # packages that reference them, not only the -tags ebpf host build.
       # Same cache and key as the test and image jobs above.
       - name: Hash the vendored OBI tree
         id: obi-tree
@@ -456,7 +464,7 @@ jobs:
 
       - name: Generate OBI eBPF bindings
         if: steps.obi-cache.outputs.cache-hit != 'true'
-        run: make obi-generate
+        run: make -C .. ebpf-code
 
       - name: Build release binaries
         run: |
@@ -478,9 +486,6 @@ jobs:
 
       # Writes dist/triage-agent_linux_{amd64,arm64} and
       # dist/triage-agent_linux_sha256sums.txt. VER is the tag, as above.
-      - name: Build host binaries (-tags obi)
-        run: make host-binaries VER="${GITHUB_REF_NAME#k8s-spot/}"
-
       # A failing nfpm or package build fails the release: a release that
       # silently lacks its deb or rpm is a broken release.
       - name: Install nfpm
@@ -489,8 +494,8 @@ jobs:
       - name: Build deb and rpm packages
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
-          make packages VER="${GITHUB_REF_NAME#k8s-spot/}"
-          cd dist && sha256sum *.deb *.rpm >> triage-agent_linux_sha256sums.txt
+          make -C .. linux-packages SPOT=k8s-spot VER="${GITHUB_REF_NAME#k8s-spot/}"
+          cd dist && sha256sum triage-agent_linux_amd64 triage-agent_linux_arm64 *.deb *.rpm > triage-agent_linux_sha256sums.txt
 
       # The host install script the core's install command points at
       # (core ADR-090), stamped with this release's version.

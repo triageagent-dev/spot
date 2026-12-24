@@ -1,4 +1,4 @@
-//go:build obi && linux
+//go:build ebpf && linux
 
 package main
 
@@ -15,7 +15,7 @@ import (
 )
 
 // hostRED is host mode's RED and topology role: the embedded OBI over the
-// selected units' processes (ebpf_host_red.go). It needs the -tags obi build.
+// selected units' processes (ebpf_host_red.go). It needs the -tags ebpf build.
 func hostRED(roles map[string]sensorstream.RoleSource, o hostOptions, units func() []string) []func(context.Context) error {
 	src, loop := newHostRED(o, units, runHostInstrumenter, ctrl.Log)
 	roles[metricset.RoleEBPF] = src

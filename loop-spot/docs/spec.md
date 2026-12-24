@@ -249,7 +249,7 @@ Flags only. No credential is a flag value or an environment variable. `loop-spot
 |---|---|---|
 | `--max-steps` | `40` | model requests per wake |
 | `--recall-first` | `true` | hold every tool but the memory and room reads until the spot has searched its notes in the wake |
-| `--instruction-cell` | `spot-instruction` | id of the core’s memory cell (kind `spot_system_identity`) that holds the system prompt template; read once at start with `get_memory_cell` and retried for two minutes, after which the spot exits. `make prompt-cell` prints the cell from `loop-spot/prompts/instruction.md` |
+| `--instruction-cell` | `spot-instruction` | id of the core’s memory cell (kind `spot_system_identity`) that holds the system prompt template; read once at start with `get_memory_cell` and retried for two minutes, after which the spot exits. `loop-spot/prompts/cell.sh` prints the cell from `loop-spot/prompts/instruction.md` |
 | `--post-gate` | `true` | hold say_in_workspace and comment_on_issue until the spot has read the core's memory about its subject and written a note in the wake |
 | `--fence-results` | `true` | wrap every core and connector tool result in a data tag with a random id, so text from outside is marked as data and cannot close the tag |
 | `--max-turn-tokens` | `150000` | billable tokens per wake (input without cache reads, output, cache writes); past it the model is told to wrap up; 0 = none |
@@ -407,7 +407,7 @@ Any one is enough.
 |---|---|
 | build | ko only; no Dockerfile and no Docker. |
 | base | `gcr.io/distroless/static` pinned by digest in `.ko.yaml`: CA certificates only, no shell, no package manager. |
-| commands | `make image` writes an OCI layout to `bin/image` and pushes nothing; `make push REGISTRY=<registry>` pushes. |
+| commands | `make package SPOT=loop-spot` writes an OCI layout to `bin/image` and pushes nothing; `make release SPOT=loop-spot V=<version>` pushes. |
 | runtime | uid 10001, read-only root filesystem, the runtime’s default seccomp profile; every write goes to `/state` or `/tmp`. |
 
 ## Traces
@@ -474,7 +474,7 @@ Logs carry what happened, never what was said.
 | core identity `serviceAccount` | A projected token with audience `triage-core` plus the `<name>-core` Role and RoleBinding (section 9). |
 | core identity `secret` | The Secret `core.tokenSecret` mounted as a file, mode 0440 with `fsGroup`. |
 | core identity `certificate` | No core Secret volume, no Role or RoleBinding, no projected core token, and no cloud annotation: the identity is in `/state/identity` on the PVC. `core.apiUrl` and `core.caFingerprint` (`SHA256:<64 lowercase hex>`) are required, the chart fails to render without them. `core.enrollKeySecret.name` (key `key`) is mounted at `/secrets/enroll` and passed as `--enroll-key-file`; leave it empty once the spot has joined, or leave the spent key in place. |
-| system prompt | Not in the chart: the cell `spot-instruction` must exist in the workspace’s core before the spot starts (`make prompt-cell`), or the spot exits after two minutes. |
+| system prompt | Not in the chart: the cell `spot-instruction` must exist in the workspace’s core before the spot starts (`loop-spot/prompts/cell.sh`), or the spot exits after two minutes. |
 | `llm.auth: key` (default) | The Secret from `llm.keySecret` (anthropic) or `llm.geminiKeySecret` (gemini, at `/secrets/gemini/<key>`), as a file. |
 | `llm.auth: vertex` | Nothing mounted. `llm.vertex.project` required, `region` defaults to `global`; the binding goes in `serviceAccount.annotations`. |
 | `llm.auth: federation` | A projected token volume at `/var/run/secrets/anthropic.com` (`tokenExpirationSeconds` 600; no Secret). `llm.federation.ruleId`, `orgId` and `serviceAccountId` are required, `workspaceId` is optional. Refused with `gemini`. |
@@ -492,7 +492,7 @@ Egress only; nothing in. It allows cluster DNS, the model API, the core, the con
 
 ### Lint
 
-`make chart-lint` runs `helm lint` and `helm template` with the flag off (must render nothing) and with every values file in `loop-spot/charts/loop-spot/ci` (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (`spot.replicas: 0`), connectors. It checks that:
+`loop-spot/charts/test.sh` runs `helm lint` and `helm template` with the flag off (must render nothing) and with every values file in `loop-spot/charts/loop-spot/ci` (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (`spot.replicas: 0`), connectors. It checks that:
 
 - the pod has no `env`, no rule names Secrets, no ClusterRole renders, and the ServiceAccount token is not mounted;
 - nothing in the pod is loosened for a shell, and each mode mounts and opens only its own;

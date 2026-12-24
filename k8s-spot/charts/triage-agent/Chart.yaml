@@ -11,7 +11,7 @@ description: |
   --log-metrics-port=9466).
   The eBPF DaemonSet's agent container runs the same agent binary, with
   --mode repeated per role (ebpf, node-exporter, log-exporter), from the
-  image built with -tags obi (image.ebpf.repository, default
+  image built with -tags ebpf (image.ebpf.repository, default
   <image.repository>-obi); the Deployment and the otlp role run the image
   without it.
   ebpf.networkFlows.enabled turns on a SECOND topology-edge source (L4

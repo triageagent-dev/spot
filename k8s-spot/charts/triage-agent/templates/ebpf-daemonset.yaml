@@ -153,14 +153,14 @@ spec:
       {{- end }}
       containers:
         {{- /* ONE container running all three roles in one process: the
-               agent binary built with -tags obi, --mode repeated once per
+               agent binary built with -tags ebpf, --mode repeated once per
                role (main.go multi-role dispatch). Carries the ebpf role's
                securityContext (the superset) and the union of the three
                roles' mounts. */}}
         - name: agent
           {{- /* Same image as the controller: the DaemonSet runs the SAME agent
                  binary, just with --mode repeated per role. There is only one
-                 image (built with -tags obi), so this is never overridden
+                 image (built with -tags ebpf), so this is never overridden
                  separately from image.repository/image.tag. */}}
           image: {{ include "triage-agent.ebpfImage" $ | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}

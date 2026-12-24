@@ -1,4 +1,4 @@
-//go:build obi
+//go:build ebpf
 
 // OS-agnostic on purpose: obi.LoadConfig/obi.Config
 // (go.opentelemetry.io/obi/pkg/obi) have no eBPF dependency and build on

@@ -1,5 +1,5 @@
 # nfpm package definition for the Linux host agent (deb and rpm).
-# `make packages` fills ARCH and VERSION and runs nfpm once per architecture.
+# `make package SPOT=k8s-spot` fills ARCH and VERSION and runs nfpm once per architecture.
 name: triage-agent
 arch: ${ARCH}
 platform: linux

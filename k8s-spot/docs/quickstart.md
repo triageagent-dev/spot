@@ -77,7 +77,7 @@ cd spot/k8s-spot
 ## Run tests (no cluster required)
 
 ```bash
-make test        # unit tests
+make test SPOT=k8s-spot        # unit tests
 ```
 
 ## Build binary
@@ -91,7 +91,7 @@ make bin/triage-agent
 
 ```bash
 export KO_DOCKER_REPO=ghcr.io/<your-org>/triage-agent
-make ko-push
+make package SPOT=k8s-spot
 ```
 
 ## Deploy to cluster

@@ -7,7 +7,7 @@ the Gemini Interactions API it speaks to a managed agent (`internal/agyspot`) an
 answers its functions, which `agy` sees as an MCP server. Each request has an
 `agy` of its own, started ahead. It holds no credential, checks no caller (the
 platform's router lets the core alone reach an actor) and sends spans without
-content. `make push-agy AGY_IMAGE=<private registry>/<repo>` publishes its image;
+content. `make push-agy-spot IMAGE=<private registry>/<repo>` publishes its image;
 `agy` comes with no licence to pass on, so never to a public registry.
 
 Its image is private, so this type has no release tag. Its tests run in

@@ -1,9 +1,9 @@
-//go:build obi && linux
+//go:build ebpf && linux
 
 // The "ebpf" role of --mode's multi-role form (docs/todo/obi-embed.md): the
-// embedded OTel eBPF instrumenter, in-process. Only builds under `-tags obi`
+// embedded OTel eBPF instrumenter, in-process. Only builds under `-tags ebpf`
 // with the go.mod replace pointing at a codegen'd OBI checkout
-// (hack/build-obi.sh); the published module ships no bpf2go output.
+// (make ebpf-code); the published module ships no bpf2go output.
 // ebpf_stub.go is the untagged/non-linux fallback.
 //
 // Config comes from OBI_PROBE_NAMESPACES when no config file

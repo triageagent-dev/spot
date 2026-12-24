@@ -48,7 +48,7 @@ jobs:
           linux=false windows=false mac=false
           while IFS= read -r f; do
             case "$f" in
-              .github/workflows/lap-spot.yml|lap-spot/Makefile|lap-spot/*.go) linux=true windows=true mac=true ;;
+              .github/workflows/lap-spot.yml|lap-spot/*.go) linux=true windows=true mac=true ;;
               lap-spot/linux/*) linux=true ;;
               lap-spot/windows/*) windows=true ;;
               lap-spot/macos/*) mac=true ;;
@@ -182,7 +182,6 @@ jobs:
           cache-dependency-path: k8s-spot/go.sum
 
       - name: Build and publish the kits
-        working-directory: lap-spot
         env:
           ACTOR: ${{ github.actor }}
           TOKEN: ${{ github.token }}
@@ -191,5 +190,5 @@ jobs:
           export PATH="$(go env GOPATH)/bin:$PATH"
           echo "$TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin
           VER="${GITHUB_REF_NAME#lap-spot/}-$(git rev-parse --short HEAD)"
-          make kits VER="$VER"
-          make publish VER="$VER"
+          make package SPOT=lap-spot VER="$VER"
+          make publish-lap-spot SPOT=lap-spot VER="$VER"

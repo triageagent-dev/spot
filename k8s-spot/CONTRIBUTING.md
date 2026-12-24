@@ -32,7 +32,7 @@ Tests build a `fake.NewClientBuilder()` Kubernetes client; no cluster and no
 downloaded test binaries are required.
 
 ```bash
-make test          # all packages
+make test SPOT=k8s-spot          # all packages
 ```
 
 To focus a single test:
@@ -114,7 +114,7 @@ following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Tagging `v*` builds multi-arch binaries and publishes a GitHub release:
 
 ```bash
-make release-tag        # or: git tag vX.Y.Z && git push <remote> vX.Y.Z
+make release SPOT=k8s-spot V=X.Y.Z
 ```
 
 ## Reporting bugs and vulnerabilities

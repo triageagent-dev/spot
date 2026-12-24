@@ -1,4 +1,4 @@
-//go:build !obi || !linux
+//go:build !ebpf || !linux
 
 package main
 
@@ -11,12 +11,12 @@ import (
 	"github.com/triageagent-dev/spot/k8s-spot/sensorstream"
 )
 
-// runEBPF's fallback when the binary was built without `-tags obi` (or off
+// runEBPF's fallback when the binary was built without `-tags ebpf` (or off
 // linux): the "ebpf" --mode role needs the OBI codegen build —
-// hack/build-obi.sh + docs/todo/obi-embed.md. Failing fast here beats a
+// make ebpf-code + docs/todo/obi-embed.md. Failing fast here beats a
 // container that silently exports nothing.
 func runEBPF(context.Context) error {
-	return errors.New(`--mode role "ebpf" requires a linux build with -tags obi (see hack/build-obi.sh and docs/todo/obi-embed.md)`)
+	return errors.New(`--mode role "ebpf" requires a linux build with -tags ebpf (see make ebpf-code and docs/todo/obi-embed.md)`)
 }
 
 // noEBPFSource is the ebpf role's metric source in a build without the OBI

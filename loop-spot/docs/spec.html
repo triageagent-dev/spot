@@ -641,7 +641,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
     <tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
     <tr><td class="k"><code>--max-steps</code></td><td><code>40</code></td><td>model requests per wake</td></tr>
     <tr><td class="k"><code>--recall-first</code></td><td><code>true</code></td><td>hold every tool but the memory and room reads until the spot has searched its notes in the wake</td></tr>
-    <tr><td class="k"><code>--instruction-cell</code></td><td><code>spot-instruction</code></td><td>id of the core&rsquo;s memory cell (kind <code>spot_system_identity</code>) that holds the system prompt template; read once at start with <code>get_memory_cell</code> and retried for two minutes, after which the spot exits. <code>make prompt-cell</code> prints the cell from <code>prompts/instruction.md</code></td></tr>
+    <tr><td class="k"><code>--instruction-cell</code></td><td><code>spot-instruction</code></td><td>id of the core&rsquo;s memory cell (kind <code>spot_system_identity</code>) that holds the system prompt template; read once at start with <code>get_memory_cell</code> and retried for two minutes, after which the spot exits. <code>loop-spot/prompts/cell.sh</code> prints the cell from <code>prompts/instruction.md</code></td></tr>
     <tr><td class="k"><code>--post-gate</code></td><td><code>true</code></td><td>hold say_in_workspace and comment_on_issue until the spot has read the core's memory about its subject and written a note in the wake</td></tr>
     <tr><td class="k"><code>--fence-results</code></td><td><code>true</code></td><td>wrap every core and connector tool result in a data tag with a random id, so text from outside is marked as data and cannot close the tag</td></tr>
     <tr><td class="k"><code>--max-turn-tokens</code></td><td><code>150000</code></td><td>billable tokens per wake (input without cache reads, output, cache writes); past it the model is told to wrap up; 0 = none</td></tr>
@@ -933,7 +933,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
     <tr><th>Item</th><th>Value</th></tr>
     <tr><td class="k">build</td><td>ko only; no Dockerfile and no Docker.</td></tr>
     <tr><td class="k">base</td><td><code>gcr.io/distroless/static</code> pinned by digest in <code>.ko.yaml</code>: CA certificates only, no shell, no package manager.</td></tr>
-    <tr><td class="k">commands</td><td><code>make image</code> writes an OCI layout to <code>bin/image</code> and pushes nothing; <code>make push REGISTRY=&lt;registry&gt;</code> pushes.</td></tr>
+    <tr><td class="k">commands</td><td><code>make package SPOT=loop-spot</code> writes an OCI layout to <code>bin/image</code> and pushes nothing; <code>make release SPOT=loop-spot V=&lt;version&gt;</code> pushes.</td></tr>
     <tr><td class="k">runtime</td><td>uid 10001, read-only root filesystem, the runtime&rsquo;s default seccomp profile; every write goes to <code>/state</code> or <code>/tmp</code>.</td></tr>
   </table></div>
 
@@ -1048,7 +1048,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
     <tr><td class="k">core identity <code>serviceAccount</code></td><td>A projected token with audience <code>triage-core</code> plus the <code>&lt;name&gt;-core</code> Role and RoleBinding (section 9).</td></tr>
     <tr><td class="k">core identity <code>secret</code></td><td>The Secret <code>core.tokenSecret</code> mounted as a file, mode 0440 with <code>fsGroup</code>.</td></tr>
     <tr><td class="k">core identity <code>certificate</code></td><td>No core Secret volume, no Role or RoleBinding, no projected core token, and no cloud annotation: the identity is in <code>/state/identity</code> on the PVC. <code>core.apiUrl</code> and <code>core.caFingerprint</code> (<code>SHA256:&lt;64 lowercase hex&gt;</code>) are required, the chart fails to render without them. <code>core.enrollKeySecret.name</code> (key <code>key</code>) is mounted at <code>/secrets/enroll</code> and passed as <code>--enroll-key-file</code>; leave it empty once the spot has joined, or leave the spent key in place.</td></tr>
-    <tr><td class="k">system prompt</td><td>Not in the chart: the cell <code>spot-instruction</code> must exist in the workspace&rsquo;s core before the spot starts (<code>make prompt-cell</code>), or the spot exits after two minutes.</td></tr>
+    <tr><td class="k">system prompt</td><td>Not in the chart: the cell <code>spot-instruction</code> must exist in the workspace&rsquo;s core before the spot starts (<code>loop-spot/prompts/cell.sh</code>), or the spot exits after two minutes.</td></tr>
     <tr><td class="k"><code>llm.auth: key</code> (default)</td><td>The Secret from <code>llm.keySecret</code> (anthropic) or <code>llm.geminiKeySecret</code> (gemini, at <code>/secrets/gemini/&lt;key&gt;</code>), as a file.</td></tr>
     <tr><td class="k"><code>llm.auth: vertex</code></td><td>Nothing mounted. <code>llm.vertex.project</code> required, <code>region</code> defaults to <code>global</code>; the binding goes in <code>serviceAccount.annotations</code>.</td></tr>
     <tr><td class="k"><code>llm.auth: federation</code></td><td>A projected token volume at <code>/var/run/secrets/anthropic.com</code> (<code>tokenExpirationSeconds</code> 600; no Secret). <code>llm.federation.ruleId</code>, <code>orgId</code> and <code>serviceAccountId</code> are required, <code>workspaceId</code> is optional. Refused with <code>gemini</code>.</td></tr>
@@ -1065,7 +1065,7 @@ pre code { background: none; padding: 0; font: 400 .8rem/1.6 var(--mono); white-
   </table></div>
 
   <h3>Lint</h3>
-  <p><code>make chart-lint</code> runs <code>helm lint</code> and <code>helm template</code> with the flag off (must render nothing) and with every values file in <code>loop-spot/charts/loop-spot/ci</code> (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (<code>spot.replicas: 0</code>), connectors. It checks that:</p>
+  <p><code>loop-spot/charts/test.sh</code> runs <code>helm lint</code> and <code>helm template</code> with the flag off (must render nothing) and with every values file in <code>loop-spot/charts/loop-spot/ci</code> (placeholders only): key, federation, Vertex AI, Gemini with a key and on Vertex AI, telemetry, ServiceAccount identity, certificate identity, a parked spot (<code>spot.replicas: 0</code>), connectors. It checks that:</p>
   <ul>
     <li>the pod has no <code>env</code>, no rule names Secrets, no ClusterRole renders, and the ServiceAccount token is not mounted;</li>
     <li>nothing in the pod is loosened for a shell, and each mode mounts and opens only its own;</li>

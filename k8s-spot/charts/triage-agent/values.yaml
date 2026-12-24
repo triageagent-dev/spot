@@ -12,10 +12,10 @@ image:
   pullPolicy: IfNotPresent
   # image.repository is built without OBI and runs the controller and the OTLP
   # role. The eBPF DaemonSet needs the image built with OBI, published next to
-  # it as <repository>-obi (e.g. .../agent and .../agent-obi) with the same
+  # it as <repository>-ebpf (e.g. .../k8s-spot and .../k8s-spot-ebpf) with the same
   # tags. Name another repository here, or another tag, to override that.
   ebpf:
-    repository: ""   # empty → "<repository>-obi"
+    repository: ""   # empty → "<repository>-ebpf"
     tag: ""          # empty → image.tag, then "v" + Chart.appVersion
 
 replicaCount: 1

@@ -52,12 +52,12 @@ stays the plain semver per Helm convention.
 {{/*
 Image of the eBPF DaemonSet, the only workload that runs the eBPF role: the
 image built with OBI. image.ebpf.repository names it; empty means
-"<image.repository>-obi". image.ebpf.tag defaults to image.tag, then to "v" +
+"<image.repository>-ebpf". image.ebpf.tag defaults to image.tag, then to "v" +
 appVersion. The controller and the OTLP role run image.repository, built
 without OBI.
 */}}
 {{- define "triage-agent.ebpfImage" -}}
-{{- $repo := .Values.image.ebpf.repository | default (printf "%s-obi" .Values.image.repository) -}}
+{{- $repo := .Values.image.ebpf.repository | default (printf "%s-ebpf" .Values.image.repository) -}}
 {{- $tag := .Values.image.ebpf.tag | default .Values.image.tag | default (printf "v%s" .Chart.AppVersion) -}}
 {{- printf "%s:%s" $repo $tag -}}
 {{- end -}}

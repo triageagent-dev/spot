@@ -46,7 +46,7 @@ case "${1:-}" in
       echo "obi-checksum: $file does not match the tracked tree under $dir" >&2
       echo "  recorded: ${want:-<missing>}" >&2
       echo "  computed: $got" >&2
-      echo "  If the change to the fork is deliberate, run: make obi-checksum" >&2
+      echo "  If the change to the fork is deliberate, run: k8s-spot/hack/obi-checksum.sh --write" >&2
       exit 1
     fi
     echo "obi-checksum: ok ($got)"

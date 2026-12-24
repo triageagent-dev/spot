@@ -15,14 +15,12 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
 
 - **Commits** follow conventional commits (`feat:`, `fix:`, `docs:`,
   `refactor:`, `test:`, `chore:`). Do NOT add `Co-Authored-By` trailers.
-- **Tests before commit.** Run `make check` (gofmt, `go vet`, golangci-lint if
-  installed, `go test -race`, `helm lint` and `helm template` with every
-  `loop-spot/charts/loop-spot/ci/*-values.yaml`). Never commit a failing tree.
+- **Tests before commit.** Run `make test SPOT=<spot>` for the spot you changed. Never commit a failing tree.
 - **Push only when asked.** The remote `origin` is the public repository
   `triageagent-dev/spot`. Never push unasked, and never
   push a branch other than the one asked for. The image is built with ko only
-  (no Docker, no Dockerfile): `make image` only builds, and `make push
-  REGISTRY=...` publishes an image when the user has asked for a deploy.
+  (no Docker, no Dockerfile): `make package SPOT=<spot>` only builds, and `make release SPOT=<spot> V=<version>`
+  publishes, when the user has asked for a release.
 - **No hard-coded deployment names.** No cluster, tenant, company, customer or
   user names in code, charts, docs, tests or commit messages. Use placeholders
   (`example`, `<tenant>`). Everything specific to an install is a flag or a
@@ -63,7 +61,7 @@ Memory is X-Ray (MCP): `recall`, `search_graph`, `search_graph_docs` with `map: 
 - **The system prompt is not in the image.** It is a memory cell of the core
   (kind `spot_system_identity`, id `--instruction-cell`), read once at start;
   without it the spot does not run. The source text is `loop-spot/prompts/instruction.md`
-  and `make prompt-cell` renders the cell. Never embed it back.
+  and `loop-spot/prompts/cell.sh` renders the cell. Never embed it back.
 - **The prefix stays stable.** The tool list (sorted by name) and the system
   prompt are the cached prefix of every request. Nothing that changes between
   wakes (time, wake facts, budget, step cap, which connectors are down) goes in

@@ -93,7 +93,7 @@ bin
 /triage-agent
 /cmd/triage-agent/triage-agent
 
-# hack/build-obi.sh output, built binaries, never committed
+# make ebpf-code output, built binaries, never committed
 /dist/
 
 # Output of the go coverage tool, specifically when used with LiteIDE

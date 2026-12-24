@@ -97,7 +97,7 @@ jobs:
       # helm lint and helm template for the chart and for every loop-spot/charts/loop-spot/ci/*-values.yaml, plus the
       # assertions on the rendered manifests (the Makefile's chart-lint target).
       - name: Lint and render the chart
-        run: make chart-lint
+        run: loop-spot/charts/test.sh
 
   lint:
     needs: changes

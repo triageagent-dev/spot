@@ -1,4 +1,4 @@
-//go:build obi
+//go:build ebpf
 
 // Untagged, like ebpf_config.go itself — runs natively on the darwin dev
 // host (see that file's doc comment for why obi.LoadConfig/obi.Config are

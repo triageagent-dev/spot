@@ -38,14 +38,13 @@ make bin/triage-agent           # build binary (just go build, no codegen)
 make all                         # fmt, vet, lint, test, build
 
 # Container image — ko only, no Dockerfile anywhere in this repo
-make ko-image                    # build with -tags obi, local, no push
-make ko-push                     # build with -tags obi, build + push
+make package SPOT=k8s-spot                    # build with -tags ebpf, local, no push
 
 # Run locally against current kubeconfig
 ./bin/triage-agent
 
 # Test (no cluster or downloaded test binaries needed)
-make test                        # go test on every package with test files, -coverprofile cover.out
+make test SPOT=k8s-spot                        # go test on every package with test files, -coverprofile cover.out
 
 # Single test
 go test -v ./push/... -run "TestName"
@@ -99,33 +98,33 @@ ADR-0024. `hostPlatform` is what differs per system; `newHostPlatform` is in `ho
 ### Container images
 
 **ko only. There is no Dockerfile anywhere in this repo.** Two images come
-off the main package. `agent` (`.ko.yaml`, `make ko-image`/`ko-push`) is built
+off the main package. `k8s-spot` (`.ko.yaml`, `make package SPOT=k8s-spot`) is built
 without OBI: it links no OBI package, needs no generated eBPF bindings, and
 runs the controller Deployment and the OTLP role (`--mode=otlp`); `--mode role
-"ebpf"` fails fast in it (`ebpf_stub.go`). `agent-obi` (`hack/ko-obi/.ko.yaml`,
-`make ko-image-obi`/`ko-push-obi`, published to `<repo>-obi`) is built with
-`-tags obi` so it can run `--mode role "ebpf"` (`ebpf_obi.go`); the eBPF
+"ebpf"` fails fast in it (`ebpf_stub.go`). `k8s-spot-ebpf` (`hack/ko-ebpf/.ko.yaml`,
+`make package SPOT=k8s-spot`, published to `<repo>-ebpf`) is built with
+`-tags ebpf` so it can run `--mode role "ebpf"` (`ebpf_obi.go`); the eBPF
 DaemonSet in `charts/triage-agent` runs it (`image.ebpf.*`, default
-`<image.repository>-obi`). Only `agent-obi` requires
+`<image.repository>-obi`). Only `k8s-spot-ebpf` requires
 `third_party/obi/pkg/**/*_bpfel.{go,o}` to already be generated (`make
-obi-generate`, Docker required, wraps `third_party/obi`'s own
-`docker-generate` target; `hack/build-obi.sh` runs the same target locally).
+ebpf-code`, Docker required, wraps `third_party/obi`'s own
+`docker-generate` target; `make ebpf-code` runs the same target locally).
 It is a prerequisite, never a build step itself. Every file that imports OBI
 carries the `obi` build tag and CI checks that the plain build imports none,
 so plain `go vet`, `go test` and the `agent` image need no generated files.
-CI runs `make obi-generate` before the `-tags obi` build (cached on the
-vendored tree's git hash, see CI below). Details: `docs/release.md`,
+CI runs `make ebpf-code` before the `-tags ebpf` build (cached on the
+vendored tree's git hash, see CI below). Details: the README of the repository,
 `docs/todo/obi-embed.md`.
 
 ### Testing
 
 Test files build a `fake.NewClientBuilder()` Kubernetes client; no cluster and
-no downloaded test binaries are needed. `make test` runs `go test` on every
+no downloaded test binaries are needed. `make test SPOT=k8s-spot` runs `go test` on every
 package that has test files.
 
 ### CI (`./github/workflows/ci.yaml`)
 
-- **Every push/PR to `main`**: `make obi-generate` (skipped on a cache hit
+- **Every push/PR to `main`**: `make ebpf-code` (skipped on a cache hit
   keyed on `git rev-parse HEAD:third_party/obi` — see `test` job) + `go vet`
   + `go build`, then `go test -race` for the root module, `promevents` and
   the vendored HTTP/2 decoder (`third_party/obi/pkg/ebpf/common`).
@@ -133,7 +132,7 @@ package that has test files.
   image to `ghcr.io/<owner>/<repo>` with `ko build` (multi-arch,
   `linux/amd64`+`linux/arm64`), tagged with the short sha (+ `latest` on the
   default branch). It restores the same cached eBPF bindings as the `test`
-  job (`.ko.yaml` always builds with `-tags obi`, which needs them) rather
+  job (`.ko.yaml` always builds with `-tags ebpf`, which needs them) rather
   than regenerating them.
 - **Tag `v*`**: the `image` job additionally tags `X.Y.Z`, `X.Y`, `X`; the
   `release` job builds multi-arch binaries (`linux/amd64`, `linux/arm64`,

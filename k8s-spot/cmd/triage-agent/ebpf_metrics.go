@@ -1,4 +1,4 @@
-//go:build obi
+//go:build ebpf
 
 // Copyright 2026 Denys Vasyliev.
 // SPDX-License-Identifier: Apache-2.0

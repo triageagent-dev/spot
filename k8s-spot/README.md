@@ -81,7 +81,7 @@ curl -fsSL https://github.com/triageagent-dev/spot/releases/latest/download/inst
 
 It installs the release's deb or rpm after checking its SHA-256, writes `/etc/triage-agent/env`, puts the key in `/var/lib/triage-agent/join/enroll.key` (0600) and starts the service; the agent removes the key once its certificate is issued.
 
-`--mode=host` runs the agent as one systemd service on a VM or bare-metal host, with no Kubernetes API. The host is a cluster of one; each selected systemd unit is a virtual app, with USE from its cgroup, LOG from journald and RED from OBI (the release binaries are built with `-tags obi`). It needs a 5.8+ kernel with BTF, cgroup v2 and systemd 240+. See `docs/spec.html` and `docs/adr/0018-linux-host-mode.md`.
+`--mode=host` runs the agent as one systemd service on a VM or bare-metal host, with no Kubernetes API. The host is a cluster of one; each selected systemd unit is a virtual app, with USE from its cgroup, LOG from journald and RED from OBI (the release binaries are built with `-tags ebpf`). It needs a 5.8+ kernel with BTF, cgroup v2 and systemd 240+. See `docs/spec.html` and `docs/adr/0018-linux-host-mode.md`.
 
 ```bash
 # 1. Download the binary for your architecture (amd64 or arm64) and check it.
@@ -159,14 +159,13 @@ Security facts (ports, capabilities, token handling) are in `PASSPORT.md`.
 
 ```bash
 make bin/triage-agent                 # build the controller binary
-make test                             # unit tests (no cluster needed)
+make test SPOT=k8s-spot                             # unit tests (no cluster needed)
 make lint                             # golangci-lint
-make obi-generate                     # regenerate the vendored eBPF bindings (docker required)
-make ko-push KO_DOCKER_REPO=...       # build and push the image `agent` (no OBI); ko-push-obi builds `agent-obi` (-tags obi)
-make packages                         # host binaries (-tags obi) and deb/rpm in dist/ (needs nfpm)
+make ebpf-code                     # regenerate the vendored eBPF bindings (docker required)
+make package SPOT=k8s-spot       # build and push the image `k8s-spot` (no OBI); push-ebpf builds `k8s-spot-ebpf` (-tags ebpf)
 ```
 
-Two images come off the same binary: `agent` (no OBI) runs the controller and the otlp role; `agent-obi` (`-tags obi`) runs the eBPF DaemonSet, which the chart names as `image.ebpf.repository` (default `<image.repository>-obi`).
+Two images come off the same binary: `agent` (no OBI) runs the controller and the otlp role; `k8s-spot-ebpf` (`-tags ebpf`) runs the eBPF DaemonSet, which the chart names as `image.ebpf.repository` (default `<image.repository>-obi`).
 See `docs/` for ADRs and todos, and `docs/spec.html` for the agent specification.
 
 ## License

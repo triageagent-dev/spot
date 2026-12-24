@@ -1,6 +1,6 @@
 # Triage spot on macOS
 
-Run in the folder of the unzipped kit (`make macos-kit` builds
+Run in the folder of the unzipped kit (`make package SPOT=lap-spot` builds
 `dist/triage-spot-macos-arm64.zip` and `-amd64.zip`). The binary is not
 signed; if macOS refuses it, remove the download mark with
 `xattr -d com.apple.quarantine triage-spot`.
@@ -34,7 +34,7 @@ sudo sh install.sh --otlp <host:port> --token-file <file>
 
 The file holds a key of kind **devices** of the workspace, with one use for
 each laptop. The laptop makes its own key, in the Secure Enclave when the kit
-holds `triage-spot-enclave` (`make kits` builds it), else in a file for root
+holds `triage-spot-enclave` (`make package SPOT=lap-spot` builds it), else in a file for root
 only. Enrolment and renewal are as on Windows (`docs/windows.md`); the
 receiver must trust the core's agent CA.
 

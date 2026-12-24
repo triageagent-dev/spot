@@ -3,7 +3,7 @@
 For Windows 10, 11 and Server 2019 or later. Run everything in an **elevated**
 PowerShell, in the folder of the unzipped kit.
 
-The kit is built with `make windows-kit`: `dist/triage-spot-windows-amd64.zip`
+The kit is built with `make package SPOT=lap-spot`: `bin/lap-spot/win-amd64.tar`
 for Intel and AMD, `-arm64.zip` for ARM.
 
 ## 1. See what the agent can read (sends nothing)

@@ -13,8 +13,7 @@ The program is that of [k8s-spot](../k8s-spot) in host mode; this folder holds w
 is a laptop's own: the installers, the Mac's key helper and the packages.
 
 ```sh
-make linux      # or windows, mac; into bin/
-make kits       # all of them, on a Mac
+make package SPOT=lap-spot    # on a Mac: all three systems, into bin/lap-spot/
 ```
 
 A tag `lap-spot/v*` publishes the packages as tags of

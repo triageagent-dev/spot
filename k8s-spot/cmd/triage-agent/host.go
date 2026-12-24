@@ -283,7 +283,7 @@ func hostRoles(o hostOptions, units func() []string) (map[string]sensorstream.Ro
 			Units: units,
 		})
 	}
-	// RED and topology from OBI (phase 5); a build without -tags obi registers nothing.
+	// RED and topology from OBI (phase 5); a build without -tags ebpf registers nothing.
 	if (o.redMetrics || o.topology) && o.platform.requests == nil {
 		loops = append(loops, hostRED(roles, o, units)...)
 	}

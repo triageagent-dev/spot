@@ -36,7 +36,7 @@ require (
 // The published go.opentelemetry.io/obi module ships no pre-generated bpf2go
 // eBPF bytecode (docs/todo/obi-embed.md has the background). This points at
 // third_party/obi, a vendored, checked-in copy of the v0.12.2 tag; `make
-// obi-generate` (hack/build-obi.sh runs it locally) runs OBI's own
+// ebpf-code` (make ebpf-code runs it locally) runs OBI's own
 // `docker-generate` against that checkout so the missing *_bpfel.go/.o files
 // exist, gitignored, not committed (third_party/obi/.gitignore).
 replace go.opentelemetry.io/obi => ./third_party/obi
