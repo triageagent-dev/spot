@@ -19,7 +19,7 @@ KO     := VERSION=$(VER) GIT_COMMIT=$(COMMIT) BUILD_DATE=$(DATE) KO_DOCKER_REPO=
 help:
 	@echo "make build   SPOT=<spot>              build the program into bin/<spot>/"
 	@echo "make test    SPOT=<spot>              test it"
-	@echo "make package SPOT=<spot>              build its packages into bin/<spot>/ (deb and rpm: k8s-spot/dist/), publish nothing"
+	@echo "make package SPOT=<spot>              build its packages into bin/<spot>/, publish nothing"
 	@echo "make release SPOT=<spot> V=<version>  push the tag; GitHub builds and publishes the packages"
 	@echo
 	@echo "spots: $(SPOTS)"
@@ -62,6 +62,7 @@ package-k8s-spot: ebpf-code linux-packages
 	cd k8s-spot && $(KO) KO_CONFIG_PATH=hack/ko-ebpf ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-ebpf ./cmd/triage-agent
 	cd k8s-spot/cloud/prometheus && $(KO) ko build --push=false --oci-layout-path=$(OUT)/k8s-spot-prometheus .
 	helm package k8s-spot/charts/k8s-spot -d $(OUT)
+	cp k8s-spot/dist/*.deb k8s-spot/dist/*.rpm $(OUT)/
 
 # The deb and rpm of a Linux server. Needs nfpm.
 linux-packages: ebpf-code
