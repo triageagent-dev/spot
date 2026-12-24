@@ -4,7 +4,7 @@
   "description": "Traceparent extraction test client",
   "main": "service.js",
   "dependencies": {
-    "axios": "^1.6.0",
+    "axios": "^1.22.0",
     "express": "^5.0.0"
   }
 }
