@@ -130,10 +130,9 @@ func TestZerostack(t *testing.T) {
 		t.Errorf("note %q", note)
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	for _, x := range systems {
 		if !strings.HasPrefix(x, "YOU ARE A SPOT") || strings.Contains(x, "expert coding assistant") {
-			t.Fatalf("system prompt %q", clip(x, 200))
+			t.Errorf("system prompt %q", clip(x, 200))
 		}
 	}
 	slices.Sort(tools)
@@ -145,6 +144,7 @@ func TestZerostack(t *testing.T) {
 	}
 	// Another request has a process of its own, started ahead, and no memory.
 	plan = nil
+	mu.Unlock()
 	_, c := post(t, url, q)
 	if c.Status != statusDone || strings.TrimSpace(c.text()) != "END" {
 		t.Errorf("a second request: %+v", c)
