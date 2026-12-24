@@ -48,17 +48,8 @@ Requirements:
 1. First, generate all the eBPF Go bindings via `make docker-generate`. You need to re-run this make task
    each time you add or modify a C file under the [`bpf/`](./bpf) folder.
 2. To run linter, unit tests: `make fmt verify`.
-3. To run integration tests, run either:
 
-```bash
-make integration-test
-make integration-test-k8s
-make oats-test
-```
-
-, or all the above tasks. Each integration test target can take up to 50 minutes to complete, but you can
-use standard `go` command-line tooling to individually run each integration test suite under
-the [internal/test/integration](./internal/test/integration) and [internal/test/integration/k8s](./internal/test/integration/k8s) folder.
+The upstream integration tests (`internal/test/integration`, `oats` and the test programs) are not part of this copy.
 
 ## Zero-code Instrumentation
 
