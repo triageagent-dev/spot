@@ -592,8 +592,8 @@ const (
 		"service or subject you are about to post about, see what the workspace already has and what you said before, " +
 		"then call this again."
 	noteFirstText = "not run: write your note first. Call upsert_memory_item (or supersede_memory_item) with one small " +
-		"note about what you are about to say, tagged spot-note, so the next wake knows you said it; search first and " +
-		"extend your own note if one exists. Then call this again."
+		"note about what you are about to say, tagged spot-note, so the next wake knows you said it; search first, " +
+		"and if you hold one on this subject pass its id with the whole text. Then call this again."
 )
 
 // Held reports whether result is a gate holding a call back (the notes were

@@ -30,11 +30,11 @@ type Config struct {
 	ChatName string
 	// Description is what this spot is for, in a sentence or two, for its agent
 	// card (Card; the core's ADR-114). Empty = a default that names the
-	// workspace and the cluster work.
+	// workspace and the loop or the connectors.
 	Description string
 	// SkillsFile is a JSON array of Skill: what this spot declares it can do,
-	// beside the built-in cluster skill and one per connector. SkillsJSON is the
-	// same list inline; Skills is what they hold, loaded by Parse.
+	// beside one per connector. SkillsJSON is the same list inline; Skills is
+	// what they hold, loaded by Parse.
 	SkillsFile string
 	SkillsJSON string
 	Skills     []Skill
@@ -293,7 +293,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&c.ConnectorsFile, "connectors-file", "", "JSON file listing connectors, more MCP servers beside the core: [{name, url, tools, hint}]; the spot may call only the named tools and holds no credential for them; empty = none")
 	fs.StringVar(&c.ConnectorsJSON, "connectors-json", "", "the connectors as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --connectors-file")
 	fs.StringVar(&c.Description, "description", "", "what this spot is for, in a sentence or two, for its agent card (the core's ADR-114): Tria picks a spot by its card when the workspace has several; default names the workspace and the cluster work")
-	fs.StringVar(&c.SkillsFile, "skills-file", "", "JSON file listing the skills this spot declares on its agent card beside the built-in cluster skill and one per connector: [{id, name, description, tags}]; empty = none")
+	fs.StringVar(&c.SkillsFile, "skills-file", "", "JSON file listing the skills this spot declares on its agent card beside one per connector: [{id, name, description, tags}]; empty = none")
 	fs.StringVar(&c.SkillsJSON, "skills-json", "", "the skills as the JSON itself, for a runtime with no file to read them from (the substrate actor); not with --skills-file")
 	fs.StringVar(&c.LLMProvider, "llm-provider", ProviderAnthropic, "the model provider: anthropic or gemini, or none for a spot with no model, whose wake runs --command")
 	fs.BoolVar(&c.Fleet, "fleet", false, "substrate, with --llm-provider=none: take the reports of laptops (OTLP) on the listen port, compare each with the state the core holds, ask the decision model about a change and send an event when a laptop needs attention or is well again")
