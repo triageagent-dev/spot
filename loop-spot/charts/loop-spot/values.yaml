@@ -16,8 +16,7 @@ spot:
   # also answers to name. Empty = name.
   chatName: ""
   # The spot's agent card (the core's ADR-114): what this spot is for, in a
-  # sentence or two, and the skills it declares beside the built-in cluster
-  # skill and one per connector. Tria picks a spot by its card when the
+  # sentence or two, and the skills it declares beside one per connector. Tria picks a spot by its card when the
   # workspace has several. Empty = a default that names the workspace.
   description: ""
   skills: []
@@ -161,7 +160,7 @@ telemetry:
 
 # Supervisor settings (see loop-spot/docs/spec.html for each flag).
 agent:
-  instructionCell: spot-instruction  # id of the core's memory cell (kind spot_system_identity) with the system prompt; read once at start (loop-spot/prompts/cell.sh renders it)
+  instructionCell: loop-spot  # id of the core's memory cell (kind spot_system_identity) with the system prompt; read once at start (loop-spot/prompts/cell.sh renders it)
   coreTools: curated          # curated: the tools the loop names, destructive ones (resolve_issue, forget_issue, ...) refused; all: every core tool, bounded by core.verbs
   minWake: 2m
   maxWake: 2h

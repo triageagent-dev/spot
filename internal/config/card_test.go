@@ -7,8 +7,7 @@ import (
 )
 
 // The spot's card (the core's ADR-114) says what it is for and the skills it
-// declares: the given ones first, then one per connector. The built-in cluster
-// skill is declared only by a spot that was given none.
+// declares: the given ones first, then one per connector.
 func TestCardDeclaresTheGivenAndTheConnectorSkills(t *testing.T) {
 	c := Config{Tenant: "ws-1", Name: "ws-1-spot", ChatName: "Ops", Version: "0.9.6",
 		Connectors: []Connector{{Name: "Loki", URL: "http://loki", Tools: []string{"query_range", " Labels "}, Hint: "The logs of the cluster."}},

@@ -24,10 +24,8 @@ func TestInstructionHasNoUnfilledPlaceholders(t *testing.T) {
 		t.Fatalf("unfilled placeholder in: %s", s[strings.Index(s, "{{"):])
 	}
 	for _, want := range []string{
-		"example-spot", "`example`", "`schedule_next`", "`finish`", "2m0s", "2h0m0s", "`<server>__<tool>`", "`core__<tool>`",
-		"get_tenant_situation", "search_memory", "search_corpus",
-		"verify_hypothesis", "comment_on_issue", "Close an issue with `resolve_issue` only",
-		"Two failed fixes", "say_in_workspace", "read_workspace_file", "Answer first", "## Finding out", "## Your status line", "set_spot_status", "## Your notes to yourself", "spot-note,spot:example-spot", "## Learning", "Never call `approve_pattern`", "## Taking the initiative", "## Memory", "supersede_memory_item", "refute_memory_item", "get_memory_context", "inspect_service", "all well is not a new note", "with its `id`", "Never say the core has nothing", "general knowledge", "`ego__*` tools", `room: "bus"`, "reply_to", "hop", "The cluster boundary is the connector", "exit status 1", "from a listing you fetched in this wake", "is not a new note", "`get_ego_score` gives the share of turns", "`get_ego_errors` gives what the failures said", "Search your notes before you act", "`by: session` with `limit: 1`", "exactly as ego prints it", "do not ask them to repeat it", "not \"avoid this tool\"", "no progress narration", "nothing you post will go through until the hour", "send one short message saying what you will check", "`explain_session` is for a scored session only", "`get_session_spans` with `errors_only`", "note for the same finding because", "You have no shell", "Nothing is kept on a\ndisk for you",
+		"example-spot", "`example`", "2m0s", "2h0m0s", "`get_loop_pass`", "`finish_loop_pass`",
+		"While `more` is above zero", "never an order", "You do not post to the team", "You do not ask for a wake",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("instruction lacks %q", want)
@@ -113,9 +111,6 @@ func TestInstructionHasNoFilesNoShellAndNoCLI(t *testing.T) {
 		if strings.Contains(s, banned) {
 			t.Errorf("the instruction must not mention %q", banned)
 		}
-	}
-	if !strings.Contains(s, "You have no shell") {
-		t.Error("the instruction must say there is no shell")
 	}
 	if strings.Contains(Turn(Wake{Reason: Startup, Now: time.Now()}), "notes files") {
 		t.Error("the wake prompt must not send the agent to files")
