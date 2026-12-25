@@ -124,7 +124,8 @@ func fakeEngine() {
 				codes = append(codes, fmt.Sprint(c))
 			}
 			other, _ := post("/v1beta/other", "{}")
-			result("end_turn", strings.Join(codes, ",")+" other "+fmt.Sprint(other))
+			dear, _ := post("/v1beta/models/m-2:generateContent", "{}")
+			result("end_turn", strings.Join(codes, ",")+" other "+fmt.Sprint(other, " ", dear))
 		case "die":
 			os.Exit(3)
 		case "hang":
@@ -328,7 +329,7 @@ func TestTheModelIsReachedThroughTheGatewayWithinTheBudget(t *testing.T) {
 	if want := (runner{Version: "zerostack 9.9.9", Provider: "gemini"}); a.Runner != want {
 		t.Errorf("runner = %+v, want %+v", a.Runner, want)
 	}
-	if a.Status != statusDone || a.text() != "200,200,200 other 404" {
+	if a.Status != statusDone || a.text() != "200,200,200 other 404 403" {
 		t.Fatalf("%+v", a)
 	}
 	if want := (usage{Total: 321, Input: 300, Cached: 120, Output: 21}); a.Usage != want {
@@ -448,19 +449,30 @@ func TestACancelEndsTheEngineAndItsCommands(t *testing.T) {
 	}
 }
 
-// The effort is on every model request, beside what the engine set itself.
-func TestTheEffortReachesTheModel(t *testing.T) {
+// The effort is on every model request, beside what the engine set itself. The
+// spot's instructions are on those of the conversation, whatever the engine sent,
+// and not on a question this program asks aside.
+func TestWhatTheModelIsTold(t *testing.T) {
 	p := &engine{s: &Server{o: Options{Effort: "low", Dir: "/w"}}, spec: spec{System: "Be kind."}}
-	for in, want := range map[string]string{
-		`{"generationConfig":{"maxOutputTokens":5}}`: `{"generationConfig":{"maxOutputTokens":5,"thinkingConfig":{"thinkingLevel":"LOW"}}}`,
-		`{"contents":[]}`: `{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`,
+	for _, c := range []struct {
+		in, want string
+		talk     bool
+	}{
+		{`{"generationConfig":{"maxOutputTokens":5}}`, `{"generationConfig":{"maxOutputTokens":5,"thinkingConfig":{"thinkingLevel":"LOW"}}}`, false},
+		{`{"systemInstruction":{"parts":[{"text":"Search well."}]}}`, `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}},"systemInstruction":{"parts":[{"text":"Search well."}]}}`, false},
+		{`{"systemInstruction":{"parts":[{"text":"You are a coder."}]}}`, "Be kind.", true},
+		{`{}`, "Be kind.", true},
 	} {
-		r, n, err := p.instruct(strings.NewReader(in))
+		r, n, err := p.instruct(strings.NewReader(c.in), c.talk)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := io.ReadAll(r); string(got) != want || n != int64(len(want)) {
-			t.Errorf("%s became %s, want %s", in, got, want)
+		got, _ := io.ReadAll(r)
+		if n != int64(len(got)) || !c.talk && string(got) != c.want || c.talk && (!strings.Contains(string(got), c.want) || strings.Contains(string(got), "coder")) {
+			t.Errorf("%s became %s, want %s", c.in, got, c.want)
 		}
+	}
+	if _, err := New(Options{Zerostack: "x", Dir: t.TempDir(), Gateway: "x", Project: "x", Models: []string{"m"}, Effort: "lots"}); err == nil {
+		t.Error("an effort the model does not know is taken")
 	}
 }

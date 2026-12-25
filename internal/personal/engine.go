@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -403,6 +404,11 @@ func (p *engine) model(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !slices.Contains(p.s.o.Models, m[1]) {
+		// A command in the sandbox can ask here too.
+		refuse(w, http.StatusForbidden, "this model is not offered here")
+		return
+	}
 	if p.current() == nil {
 		// Nothing was asked yet, so nothing is spent.
 		refuse(w, http.StatusServiceUnavailable, "no request runs")
@@ -420,7 +426,7 @@ func (p *engine) model(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("alt") == "sse" {
 		u += "?alt=sse"
 	}
-	body, size, err := p.instruct(r.Body)
+	body, size, err := p.instruct(r.Body, r.Header.Get(aside) == "")
 	if err != nil {
 		refuse(w, http.StatusBadRequest, "unreadable request")
 		return
