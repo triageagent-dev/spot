@@ -6,14 +6,14 @@ package tools
 // CoreToolsDenied are refused by name even when they are also in the list.
 // With --core-tools all neither list applies: the core's Role is the bound.
 var CoreTools = []string{
-	"get_triage_instructions", "get_tenant_situation", "get_tenant_health", "get_tenant_goals",
-	"list_open_issues", "list_issues", "get_issue_detail", "get_issue_graph", "get_recent_events",
-	"search_memory", "search_corpus", "get_memory", "get_memory_context", "get_memory_items", "get_memory_cell",
-	"fetch_memory", "get_world_context", "get_service_analytics", "get_service_prediction",
-	"inspect_service", "list_services", "list_applications", "list_pattern_proposals", "analyze_issue", "verify_hypothesis",
-	"comment_on_issue", "upsert_memory_item", "supersede_memory_item", "refute_memory_item", "note_observation",
+	"get_tenant_situation", "get_tenant_health", "get_tenant_goals",
+	"list_open_issues", "list_issues", "get_issue_detail", "get_recent_events",
+	"search_memory", "search_corpus", "get_memory_context", "get_memory_items", "get_memory_cell",
+	"get_service_analytics", "get_service_prediction",
+	"inspect_service", "list_services", "list_applications", "list_pattern_proposals", "verify_hypothesis",
+	"comment_on_issue", "upsert_memory_item", "supersede_memory_item", "refute_memory_item",
 	"recognize_pattern", "link_pattern",
-	"say_in_workspace", "read_workspace_room", "read_workspace_file", "set_workspace_status", "set_spot_status",
+	"say_in_workspace", "read_workspace_room", "read_workspace_file", "set_spot_status",
 	// A loop's spot takes its pass and hands it back; the core refuses both to
 	// any other spot.
 	"get_loop_pass", "finish_loop_pass",
@@ -47,8 +47,8 @@ var EgoTools = []string{
 // ones that post or write, waits for a search_memory that succeeded. The ego
 // server's tools read only and are never held back.
 var RecallTools = []string{
-	"search_memory", "get_memory_items", "get_memory_context", "get_memory_cell", "get_memory", "fetch_memory",
-	"get_triage_instructions", "read_workspace_room", "set_workspace_typing", "set_spot_status",
+	"search_memory", "get_memory_items", "get_memory_context", "get_memory_cell",
+	"read_workspace_room", "set_workspace_typing", "set_spot_status",
 	// A pass is its own material: it does not wait for a search of the notes.
 	"get_loop_pass", "finish_loop_pass",
 }
@@ -58,7 +58,7 @@ var RecallTools = []string{
 // Registry.Limit): the notes, the room, a post and the status line. No
 // situation, issue or cluster reads; those wait for a wake the spot schedules.
 var HoldTools = []string{
-	"search_memory", "get_memory_context", "get_memory_items", "get_memory_cell", "get_memory",
+	"search_memory", "get_memory_context", "get_memory_items", "get_memory_cell",
 	"read_workspace_room", "say_in_workspace", "set_workspace_typing", "set_spot_status",
 	"upsert_memory_item", "supersede_memory_item",
 }
