@@ -33,6 +33,7 @@ release: known-spot
 	@case "$(SPOT)/$(V)" in spot/0.*) echo "spot starts at 1.0.0: its image shares a name with the loop spots up to 0.9.11" >&2; exit 1 ;; esac
 	@test -z "$$(git status --porcelain)" || { echo "commit first" >&2; exit 1; }
 	@git fetch -q origin main && git merge-base --is-ancestor HEAD origin/main || { echo "release a commit that is on main" >&2; exit 1; }
+	@test "$(SPOT)" != loop-spot || test -s "loop-spot/docs/releases/loop-spot-v$(V).md" || { echo "write loop-spot/docs/releases/loop-spot-v$(V).md first" >&2; exit 1; }
 	git tag -a "$(SPOT)/v$(V)" -m "$(SPOT) v$(V)"
 	git push origin "$(SPOT)/v$(V)"
 

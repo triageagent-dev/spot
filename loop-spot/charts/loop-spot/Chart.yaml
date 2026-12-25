@@ -3,5 +3,5 @@ name: loop-spot
 description: "A loop spot of one workspace: reflection, reasoning or RSI, or a spot with connectors, on its own agent loop. Off by default."
 type: application
 # The release sets both versions from its tag.
-version: 0.10.1
-appVersion: "0.10.1"
+version: 0.10.3
+appVersion: "0.10.3"
