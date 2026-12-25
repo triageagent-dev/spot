@@ -92,9 +92,8 @@ func cleanTags(tags []string) []string {
 
 // Card is the spot's agent card: its name, what it is for, its version and the
 // skills it declares: the skills it was given, then one per connector (id
-// connector:<name>, the tools as tags, the hint as the description). A spot
-// that was given none declares the built-in cluster skill. The card is sent
-// with every hello.
+// connector:<name>, the tools as tags, the hint as the description). The card is
+// sent with every hello.
 func (c Config) Card() *a2a.AgentCard {
 	name := c.ChatName
 	if name == "" {
@@ -120,25 +119,23 @@ func (c Config) Card() *a2a.AgentCard {
 	if desc == "" && c.LLMProvider == ProviderNone {
 		desc = "A spot of workspace " + c.Tenant + " with no model: a wake runs " + c.Command + "."
 	}
+	if desc == "" && len(c.Connectors) > 0 {
+		names := make([]string, 0, len(c.Connectors))
+		for _, cn := range c.Connectors {
+			names = append(names, cn.Name)
+		}
+		desc = "A spot of workspace " + c.Tenant + " that reaches " + strings.Join(names, ", ") + "."
+	}
 	if desc == "" {
-		desc = "The hands of workspace " + c.Tenant + " in its cluster: looks at live pods, logs, services and events, and reaches its connectors."
+		desc = "Runs a loop of workspace " + c.Tenant + " for the core: reflection, reasoning or RSI. It takes no requests."
 	}
 	version := c.Version
 	if version == "" {
 		version = "dev"
 	}
-	// The cluster skill is what a spot is taken for when it was told nothing.
-	// One that was given its skills declares those alone: a spot for GitHub
-	// that also said "cluster" was picked for questions it cannot answer.
+	// A skill is what a spot is picked for, so one that was told none and has no
+	// connector declares none.
 	var skills []Skill
-	// A spot with no model takes no questions, so it declares no skill.
-	if len(c.Skills) == 0 && c.LLMProvider != ProviderNone {
-		skills = append(skills, Skill{
-			ID: "cluster", Name: "Look inside the cluster",
-			Description: "Live pods, logs, services, events and the state of one workload, through the core's cluster tools.",
-			Tags:        []string{"kubernetes", "pods", "logs", "services", "events"},
-		})
-	}
 	for _, cn := range c.Connectors {
 		skills = append(skills, Skill{
 			ID: "connector:" + strings.ToLower(cn.Name), Name: cn.Name,

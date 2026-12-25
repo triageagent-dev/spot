@@ -9,7 +9,7 @@ import (
 // The spot's card (the core's ADR-114) says what it is for and the skills it
 // declares: the given ones first, then one per connector. The built-in cluster
 // skill is declared only by a spot that was given none.
-func TestCardDeclaresTheGivenTheClusterAndTheConnectorSkills(t *testing.T) {
+func TestCardDeclaresTheGivenAndTheConnectorSkills(t *testing.T) {
 	c := Config{Tenant: "ws-1", Name: "ws-1-spot", ChatName: "Ops", Version: "0.9.6",
 		Connectors: []Connector{{Name: "Loki", URL: "http://loki", Tools: []string{"query_range", " Labels "}, Hint: "The logs of the cluster."}},
 		Skills:     []Skill{{ID: "deploy", Name: "Deploy", Description: "rolls a release", Tags: []string{"argo"}}},
@@ -45,7 +45,7 @@ func TestCardDeclaresTheGivenTheClusterAndTheConnectorSkills(t *testing.T) {
 	}
 	// a spot with no chat name and no version
 	card = Config{Tenant: "ws-1", Name: "ws-1-spot"}.Card()
-	if card.Name != "ws-1-spot" || card.Version != "dev" || len(card.Skills) != 1 || card.Skills[0].ID != "cluster" || !strings.Contains(card.Description, "in its cluster") {
+	if card.Name != "ws-1-spot" || card.Version != "dev" || len(card.Skills) != 0 || !strings.Contains(card.Description, "Runs a loop of workspace ws-1") {
 		t.Fatalf("plain card %+v", card)
 	}
 }
