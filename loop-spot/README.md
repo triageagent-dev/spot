@@ -42,7 +42,7 @@ networkPolicy:
 The spot joins the core by certificate: a workspace admin mints a one-time
 spot key in the core (label `my-spot`), you put it in the Secret
 `my-spot-enroll-key` (key `key`), and the spot keeps its own key and certificate
-in `/state`. The core's `spot-instruction` cell must exist first (`loop-spot/prompts/cell.sh`). Every other credential is a file from a Secret. Egress is an
+in `/state`. The core's `loop-spot` cell must exist first (`loop-spot/prompts/cell.sh`). Every other credential is a file from a Secret. Egress is an
 allow list. Each
 setting is explained in [values.yaml](charts/loop-spot/values.yaml).
 

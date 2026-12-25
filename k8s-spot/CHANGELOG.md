@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v3.5.4] - 2026-12-25
+
+Every change since v3.0.0.
+
 ### Removed
 
 - **The OTLP receiver issues no computer certificates.** The enrolment and renewal gRPC service, `--otlp-enroll` and the chart value `otlp.enroll` are gone, and the agent no longer announces a `laptops-<cluster>` connector to the core. The receiver's own client CA for Collector senders (`otlp.ownCA`, `triage-agent otlp-cert`) is unchanged.

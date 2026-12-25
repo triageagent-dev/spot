@@ -3,7 +3,7 @@
 #   loop-spot/prompts/cell.sh | kubectl -n <core namespace> apply -f -
 # The cell name is <id>-<first 8 hex of sha1(id)>, as the core names its own.
 set -eu
-id=${1:-spot-instruction}
+id=${1:-loop-spot}
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 cat <<EOF
 apiVersion: xray.triageagent.dev/v1
@@ -18,7 +18,7 @@ spec:
   kind: spot_system_identity
   scope: system
   status: active
-  title: "Spot system prompt"
+  title: "Loop spot system prompt"
   confidence: "1.0"
   createdAt: "$now"
   updatedAt: "$now"

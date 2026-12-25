@@ -249,7 +249,7 @@ Flags only. No credential is a flag value or an environment variable. `loop-spot
 |---|---|---|
 | `--max-steps` | `40` | model requests per wake |
 | `--recall-first` | `true` | hold every tool but the memory and room reads until the spot has searched its notes in the wake |
-| `--instruction-cell` | `spot-instruction` | id of the core’s memory cell (kind `spot_system_identity`) that holds the system prompt template; read once at start with `get_memory_cell` and retried for two minutes, after which the spot exits. `loop-spot/prompts/cell.sh` prints the cell from `loop-spot/prompts/instruction.md` |
+| `--instruction-cell` | `loop-spot` | id of the core’s memory cell (kind `spot_system_identity`) that holds the system prompt template; read once at start with `get_memory_cell` and retried for two minutes, after which the spot exits. `loop-spot/prompts/cell.sh` prints the cell from `loop-spot/prompts/instruction.md` |
 | `--post-gate` | `true` | hold say_in_workspace and comment_on_issue until the spot has read the core's memory about its subject and written a note in the wake |
 | `--fence-results` | `true` | wrap every core and connector tool result in a data tag with a random id, so text from outside is marked as data and cannot close the tag |
 | `--max-turn-tokens` | `150000` | billable tokens per wake (input without cache reads, output, cache writes); past it the model is told to wrap up; 0 = none |
@@ -359,7 +359,7 @@ The spot holds no cluster RBAC; a cluster is reached through a connector, whose 
 | renewal | A certificate lives 24 hours. When a third of its life is left, the spot sends `renew` (the current certificate, a new request, a proof from the current key) in place of `hello`, and takes the new certificate. A failed renewal, or one that issued a certificate already due, is not tried again for 5 minutes; the current certificate keeps opening the stream. |
 | closes | Close code 1008 means the core does not accept the certificate (revoked, expired, not approved, wrong name): the spot drops the certificate, keeps its key and joins afresh, sending the enrollment key still in the Secret; a spot whose approval was revoked needs a new key. 1013 means the core cannot say yet: the certificate is kept. Any other close or error reconnects with `hello` and a backoff of 1 s doubling to 30 s. |
 | access token | After a good hello the core sends `{"token":{"value","exp"}}`: a CA-signed token (`spt1.…`) valid 30 minutes, sent again at half its life. The spot writes it to `<identity-dir>/token`; the core client reads that file on every request and the model never sees it. It is accepted by the core’s MCP endpoint only, as the caller `spot:<workspace>/<name>` with read and write on its workspace and never execute, ingest or voice. `control_spot_task` is refused to it. |
-| start | The stream starts before the system prompt is read. The spot waits for its first access token (“identity: the core accepted the spot”), then reads the `spot-instruction` cell (section 7), then opens its tools. |
+| start | The stream starts before the system prompt is read. The spot waits for its first access token (“identity: the core accepted the spot”), then reads the `loop-spot` cell (section 7), then opens its tools. |
 
 ### Enrolment of a substrate spot
 
@@ -474,7 +474,7 @@ Logs carry what happened, never what was said.
 | core identity `serviceAccount` | A projected token with audience `triage-core` plus the `<name>-core` Role and RoleBinding (section 9). |
 | core identity `secret` | The Secret `core.tokenSecret` mounted as a file, mode 0440 with `fsGroup`. |
 | core identity `certificate` | No core Secret volume, no Role or RoleBinding, no projected core token, and no cloud annotation: the identity is in `/state/identity` on the PVC. `core.apiUrl` and `core.caFingerprint` (`SHA256:<64 lowercase hex>`) are required, the chart fails to render without them. `core.enrollKeySecret.name` (key `key`) is mounted at `/secrets/enroll` and passed as `--enroll-key-file`; leave it empty once the spot has joined, or leave the spent key in place. |
-| system prompt | Not in the chart: the cell `spot-instruction` must exist in the workspace’s core before the spot starts (`loop-spot/prompts/cell.sh`), or the spot exits after two minutes. |
+| system prompt | Not in the chart: the cell `loop-spot` must exist in the workspace’s core before the spot starts (`loop-spot/prompts/cell.sh`), or the spot exits after two minutes. |
 | `llm.auth: key` (default) | The Secret from `llm.keySecret` (anthropic) or `llm.geminiKeySecret` (gemini, at `/secrets/gemini/<key>`), as a file. |
 | `llm.auth: vertex` | Nothing mounted. `llm.vertex.project` required, `region` defaults to `global`; the binding goes in `serviceAccount.annotations`. |
 | `llm.auth: federation` | A projected token volume at `/var/run/secrets/anthropic.com` (`tokenExpirationSeconds` 600; no Secret). `llm.federation.ruleId`, `orgId` and `serviceAccountId` are required, `workspaceId` is optional. Refused with `gemini`. |
