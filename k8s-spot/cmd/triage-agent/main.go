@@ -938,7 +938,13 @@ func main() {
 			// pressure and OOM kills are never aggregated (push/exclusion.go).
 			usePodExcluded = pusher.PodExcluded
 		}
-		var useIdentity usemetrics.IdentityResolver = &usemetrics.OwnerIdentityResolver{Client: mgr.GetClient(), ModeFor: useIdentityModeFor}
+		var useReader client.Reader = mgr.GetClient()
+		if pusher != nil {
+			// Also reads the pods of a namespace annotated after the start,
+			// which the manager's client cannot (push/pod_reader.go).
+			useReader = pusher.Reader()
+		}
+		var useIdentity usemetrics.IdentityResolver = &usemetrics.OwnerIdentityResolver{Client: useReader, ModeFor: useIdentityModeFor}
 		if noKube {
 			// No pod or owner reads: keep the sender's own service label.
 			useIdentity = usemetrics.NoIdentityResolver{}
