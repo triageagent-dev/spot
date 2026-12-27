@@ -21,7 +21,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/triageagent-dev/spot/internal/gatewaytools"
 	"github.com/triageagent-dev/spot/internal/llm"
 	"github.com/triageagent-dev/spot/internal/mcptools"
 )
@@ -78,10 +77,6 @@ type Options struct {
 	// Others are ego and the connectors. One that cannot be reached is left
 	// out of the turn.
 	Others []Server
-	// Gateway is the MCP gateway of the connected services, its URL empty for
-	// none. Its tools are not listed to the model: it is given one function that
-	// finds a tool and one that calls it (package gatewaytools).
-	Gateway Server
 	// CallTimeout bounds one tool call; zero = 60 seconds.
 	CallTimeout time.Duration
 	// ResultMax caps one result in bytes; zero = 12288.
@@ -172,7 +167,6 @@ type Registry struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	routes   map[string]route
-	services *gatewaytools.Run // the turn's use of the gateway, nil for none
 	down     []string
 	next     *ScheduleRequest
 	tasks    []TaskRequest
@@ -261,12 +255,9 @@ func (r *Registry) NotesRead() {
 // readable until the next Begin.
 func (r *Registry) End() {
 	r.mu.Lock()
-	ss, services := r.sessions, r.services
-	r.sessions, r.routes, r.services = nil, nil, nil
+	ss := r.sessions
+	r.sessions, r.routes = nil, nil
 	r.mu.Unlock()
-	if services != nil {
-		services.Close()
-	}
 	for _, s := range ss {
 		s.conn.Close()
 	}
@@ -390,15 +381,6 @@ func (r *Registry) List(ctx context.Context) ([]llm.ToolDef, error) {
 			defs = append(defs, llm.ToolDef{Name: name, Description: t.Description, InputSchema: t.InputSchema})
 		}
 	}
-	var services *gatewaytools.Run
-	if r.o.Gateway.URL != "" && !r.o.NotesOnly && !limited {
-		services = gatewaytools.New(gatewaytools.Options{URL: r.o.Gateway.URL, Bearer: bearer(r.o.Gateway), CallFor: r.o.CallTimeout, ResultMax: r.o.ResultMax, Log: r.log})
-		for _, f := range gatewaytools.Functions() {
-			name := r.o.Gateway.Name + Sep + f.Name
-			routes[name] = route{server: r.o.Gateway.Name, tool: f.Name}
-			defs = append(defs, llm.ToolDef{Name: name, Description: f.Description, InputSchema: f.Schema})
-		}
-	}
 	if !r.o.NotesOnly {
 		defs = append(defs, builtinDefs(r.tasksOn() && !limited, r.o.TasksViaCore)...)
 	}
@@ -406,7 +388,7 @@ func (r *Registry) List(ctx context.Context) ([]llm.ToolDef, error) {
 	sort.Strings(down)
 
 	r.mu.Lock()
-	r.sessions, r.routes, r.down, r.services = sessions, routes, down, services
+	r.sessions, r.routes, r.down = sessions, routes, down
 	r.mu.Unlock()
 	return defs, nil
 }
@@ -421,21 +403,13 @@ func connect(ctx context.Context, s Server, httpTimeout time.Duration) (*mcptool
 	if _, err := s.Token(ctx); err != nil {
 		return nil, fmt.Errorf("the token for %s: %w", s.Name, err)
 	}
-	return mcptools.ConnectBearer(ctx, s.URL, bearer(s), httpTimeout)
-}
-
-// bearer gives the server's token for each request, "" when there is none now.
-func bearer(s Server) func(context.Context) string {
-	if s.Token == nil {
-		return nil
-	}
-	return func(ctx context.Context) string {
+	return mcptools.ConnectBearer(ctx, s.URL, func(ctx context.Context) string {
 		tok, err := s.Token(ctx)
 		if err != nil {
 			return ""
 		}
 		return tok
-	}
+	}, httpTimeout)
 }
 
 // allowed applies the server's lists to an unprefixed tool name.
@@ -483,8 +457,7 @@ func (r *Registry) Call(ctx context.Context, name string, input json.RawMessage)
 	}
 	r.mu.Lock()
 	rt, ok := r.routes[name]
-	s, services := r.sessions[rt.server], r.services
-	viaGateway := ok && services != nil && rt.server == r.o.Gateway.Name
+	s := r.sessions[rt.server]
 	past, _ := ctx.Value(pastCapKey{}).(bool)
 	past = past && rt.server == CoreServer && rt.tool == sayInWorkspace
 	held := ok && !past && r.heldForRecall(rt)
@@ -493,7 +466,7 @@ func (r *Registry) Call(ctx context.Context, name string, input json.RawMessage)
 		gate = r.heldForPost(rt)
 	}
 	r.mu.Unlock()
-	if !ok || s == nil && !viaGateway {
+	if !ok || s == nil {
 		return fmt.Sprintf("unknown tool %q: it was not in your tool list", name), true
 	}
 	if held {
@@ -501,9 +474,6 @@ func (r *Registry) Call(ctx context.Context, name string, input json.RawMessage)
 	}
 	if gate != "" {
 		return gate, true
-	}
-	if viaGateway {
-		return services.Do(ctx, rt.tool, input)
 	}
 	args := input
 	if len(strings.TrimSpace(string(args))) == 0 {

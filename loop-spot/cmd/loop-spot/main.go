@@ -172,7 +172,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 				}
 				return sup.ReplyCheck(replyTo)
 			},
-			Core: coreServer(cfg, identityTokens), Others: otherServers(cfg), Gateway: gatewayServer(cfg, identityTokens),
+			Core: coreServer(cfg, identityTokens), Others: otherServers(cfg, identityTokens),
 			Reauth: func(ctx context.Context) error {
 				if link == nil {
 					return errors.New("the spot holds no link to the core")
@@ -495,8 +495,17 @@ func coreServer(cfg config.Config, identityTokens *idtoken.Source) tools.Server 
 // otherServers are ego, when configured, and the connectors. A connector holds
 // its own credentials, so the spot sends it none, except the placeholder bearer
 // of a connector with auth "injected" (substrate), which the egress replaces.
-func otherServers(cfg config.Config) []tools.Server {
+func otherServers(cfg config.Config, identityTokens *idtoken.Source) []tools.Server {
 	var out []tools.Server
+	if cfg.MCPGatewayURL != "" {
+		// The gateway lists for this spot the tools it may call, by the
+		// identity token the core signs: every tool it lists is offered.
+		token := func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.MCPGatewayAudience) }
+		if cfg.ActorIdentity {
+			token = placeholder
+		}
+		out = append(out, tools.Server{Name: config.MCPGatewayServer, URL: cfg.MCPGatewayURL, AllowAll: true, Token: token})
+	}
 	if cfg.EgoMCPURL != "" {
 		out = append(out, tools.Server{Name: tools.EgoServer, URL: cfg.EgoMCPURL, TokenFile: cfg.OtelTokenFile, Allow: tools.EgoTools})
 	}
@@ -508,20 +517,6 @@ func otherServers(cfg config.Config) []tools.Server {
 		out = append(out, srv)
 	}
 	return out
-}
-
-// gatewayServer is the MCP gateway, with no address when the spot has none. The
-// gateway lists for this spot the tools it may call, by the identity token the
-// core signs or by the platform's token of its actor.
-func gatewayServer(cfg config.Config, identityTokens *idtoken.Source) tools.Server {
-	if cfg.MCPGatewayURL == "" {
-		return tools.Server{}
-	}
-	token := func(ctx context.Context) (string, error) { return identityTokens.Token(ctx, cfg.MCPGatewayAudience) }
-	if cfg.ActorIdentity {
-		token = placeholder
-	}
-	return tools.Server{Name: config.MCPGatewayServer, URL: cfg.MCPGatewayURL, Token: token}
 }
 
 func level(s string) slog.Level {
