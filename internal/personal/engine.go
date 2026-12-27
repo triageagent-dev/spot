@@ -24,6 +24,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"github.com/triageagent-dev/spot/internal/gatewaytools"
 	"github.com/triageagent-dev/spot/internal/injected"
 	"github.com/triageagent-dev/spot/internal/llm"
 	"github.com/triageagent-dev/spot/internal/telemetry"
@@ -65,7 +66,9 @@ type engine struct {
 	once  sync.Once
 	trace *telemetry.Turn
 	addr  string // where this program answers it
-	write sync.Mutex
+	// services are the connected services' tools, nil for a spot that has none.
+	services *gatewaytools.Run
+	write    sync.Mutex
 
 	budget int64
 
@@ -93,6 +96,13 @@ func (s *Server) launch(sp spec) (*engine, error) {
 		return nil, err
 	}
 	p := &engine{s: s, spec: sp, home: home, gone: make(chan struct{}), ready: make(chan struct{}), calls: map[string]*call{}}
+	if s.o.Tools != "" {
+		p.services = gatewaytools.New(gatewaytools.Options{
+			URL: s.o.Tools, Log: s.o.Log,
+			// The egress puts the actor's own token in the placeholder's place.
+			Bearer: func(context.Context) string { return injected.Token },
+		})
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		_ = os.RemoveAll(home)
@@ -230,6 +240,9 @@ func (p *engine) close() {
 			<-p.gone
 		}
 		_ = p.web.Close()
+		if p.services != nil {
+			go p.services.Close() // tells the gateway, which nothing here waits for
+		}
 		_ = os.RemoveAll(p.home)
 	})
 }

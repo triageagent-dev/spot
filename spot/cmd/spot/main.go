@@ -48,6 +48,7 @@ func serve(log *slog.Logger) error {
 	models := flag.String("models", "", "the models that may be asked for, separated by commas; the first is the default (required)")
 	effort := flag.String("effort", "low", "how much effort the model puts into a step")
 	otel := flag.String("otel-endpoint", "", "the OTLP/HTTP address spans go to: names, times and token counts, no content; the egress puts the sender's token on")
+	services := flag.String("mcp-url", "", "the MCP address of the gateway that holds the connected services; empty = none")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -61,7 +62,7 @@ func serve(log *slog.Logger) error {
 		_ = tel.Shutdown(sctx)
 	}()
 	s, err := personal.New(personal.Options{
-		Zerostack: *zero, Dir: *dir, CAFile: os.Getenv("SSL_CERT_FILE"), Effort: *effort, Gateway: *gateway, Project: *project, Region: *region,
+		Zerostack: *zero, Dir: *dir, CAFile: os.Getenv("SSL_CERT_FILE"), Effort: *effort, Gateway: *gateway, Tools: *services, Project: *project, Region: *region,
 		Models: strings.FieldsFunc(*models, func(r rune) bool { return r == ',' || r == ' ' }), Log: log, Trace: tel,
 	})
 	if err != nil {

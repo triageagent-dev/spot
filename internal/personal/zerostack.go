@@ -18,6 +18,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/triageagent-dev/spot/internal/gatewaytools"
 )
 
 // zerostack (github.com/gi-dellav/zerostack, GPL-3.0) is the engine, a program of
@@ -201,7 +203,7 @@ func (p *engine) zeroUpdate(raw json.RawMessage, calls map[string]zeroCall, said
 func (p *engine) zeroDid(c zeroCall, text string) {
 	t := p.current()
 	name := strings.TrimPrefix(c.title, "mcp__"+mcpServer+"__")
-	if t == nil || (name != c.title && name != searchTool && name != viewTool) {
+	if t == nil || (name != c.title && name != searchTool && name != viewTool && name != gatewaytools.Find && name != gatewaytools.Call) {
 		return // a function of the caller, which books it itself
 	}
 	bad := name == "bash" && strings.Contains(text, "\nExit code: ")
@@ -313,6 +315,21 @@ func (p *engine) zeroTools(m *server.MCPServer) {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		return mcp.NewToolResultText(s), nil
+	}
+	if p.services != nil {
+		for _, f := range gatewaytools.Functions() {
+			m.AddTool(mcp.NewToolWithRawSchema(f.Name, f.Description, f.Schema), func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				raw, err := json.Marshal(r.GetArguments())
+				if err != nil {
+					return text("", errors.New("the arguments cannot be read"))
+				}
+				said, failed := p.services.Do(ctx, f.Name, raw)
+				if failed {
+					return mcp.NewToolResultError(said), nil
+				}
+				return mcp.NewToolResultText(said), nil
+			})
+		}
 	}
 	if p.spec.Search {
 		m.AddTool(mcp.NewTool(searchTool, mcp.WithDescription("Searches the web and answers from what it read, with the sources."), mcp.WithString("query", mcp.Required())),
