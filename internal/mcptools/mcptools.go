@@ -31,6 +31,8 @@ type Tool struct {
 	Description string
 	// InputSchema is the tool's JSON schema as the server sent it.
 	InputSchema json.RawMessage
+	// ReadOnly says that the server marks the tool as one that changes nothing.
+	ReadOnly bool
 }
 
 // Result is what a tool call returned.
@@ -187,18 +189,27 @@ func (c *Conn) Tools(ctx context.Context) ([]Tool, error) {
 			return nil, err
 		}
 		var page struct {
-			Tools []struct {
-				Name        string          `json:"name"`
-				Description string          `json:"description"`
-				InputSchema json.RawMessage `json:"inputSchema"`
-			} `json:"tools"`
-			NextCursor string `json:"nextCursor"`
+			Tools      []json.RawMessage `json:"tools"`
+			NextCursor string            `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw, &page); err != nil {
 			return nil, fmt.Errorf("tools/list: %w", err)
 		}
-		for _, t := range page.Tools {
-			out = append(out, Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+		for _, raw := range page.Tools {
+			var t struct {
+				Name        string          `json:"name"`
+				Description string          `json:"description"`
+				InputSchema json.RawMessage `json:"inputSchema"`
+				Annotations struct {
+					ReadOnlyHint any `json:"readOnlyHint"`
+				} `json:"annotations"`
+			}
+			// One tool that cannot be read does not take the others with it.
+			if json.Unmarshal(raw, &t) != nil || t.Name == "" {
+				continue
+			}
+			readOnly, _ := t.Annotations.ReadOnlyHint.(bool)
+			out = append(out, Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, ReadOnly: readOnly})
 		}
 		if page.NextCursor == "" || page.NextCursor == cursor {
 			break

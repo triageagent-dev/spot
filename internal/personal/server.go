@@ -76,7 +76,10 @@ type Options struct {
 	// Gateway is the address in front of Vertex AI, Project and Region the place
 	// there.
 	Gateway, Project, Region string
-	Log                      *slog.Logger
+	// Tools is the MCP address of the gateway that federates the connected
+	// services, empty for a spot that has none.
+	Tools string
+	Log   *slog.Logger
 	// Trace sends the turns' spans, nil for none. It is made without content:
 	// what a person says to their own spot is on no span.
 	Trace *telemetry.Provider
