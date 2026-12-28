@@ -60,6 +60,11 @@ spec:
         routes:
         # One route like this for each team: a lap-spot names its workspace, and the
         # report goes to that workspace's laptops spot, which checks the certificate.
+        # For more laptops the workspace gets more laptops spots, and each a route of
+        # its own before this one, with one more header in both matches: x-laptop-group,
+        # value regex, a part of the sixteen groups. For four spots: ^[0-3]$, ^[4-7]$,
+        # ^[89ab]$ and ^[c-f]$. A laptop's group never changes, so it stays with its
+        # spot. This route is then for a lap-spot older than 3.6.2, which names no group.
         - name: laptops-<team>
           matches:
           - path:

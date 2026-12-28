@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A computer reports over OTLP when something changed, and otherwise once an hour.** It was every five minutes. A moving reading of a part that is well is no change, a part that comes and goes is sent less and less often, and a computer that slept past its health check sends it on waking. `--export-otlp-interval` is the time between health checks.
 
+- **A lap-spot names its group with each report (`x-laptop-group`)**, one of sixteen that its name always gives, so that a gateway can share the laptops of a workspace among several spots.
 - **A lap-spot names its workspace with each report (`x-laptop-workspace`)**, so that a gateway can hand the report to the spot of that workspace. The spot goes by the certificate and refuses another workspace's.
 
 ### Fixed
