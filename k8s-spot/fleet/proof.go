@@ -40,6 +40,11 @@ const (
 	// gateway to find that workspace's spot by. Nothing believes it: the spot
 	// goes by the certificate, and refuses that of another workspace.
 	WorkspaceHeader = "x-laptop-workspace"
+	// GroupHeader is one of sixteen groups, a hex digit, that stays the same for
+	// the laptop's name. A workspace may have several spots for its laptops: the
+	// gateway gives each a part of the groups, so a laptop always reports to the
+	// same one. Like the workspace, nothing believes it.
+	GroupHeader = "x-laptop-group"
 	// proofDomain is the fixed word the signature is made over, so a
 	// signature made for anything else never passes.
 	proofDomain = "triage-laptop-report-v1"
@@ -70,19 +75,21 @@ func Prove(leafDER []byte, key crypto.Signer, body []byte, at time.Time) (cert, 
 		"t=" + strconv.FormatInt(at.Unix(), 10) + ",s=" + base64.StdEncoding.EncodeToString(sig), nil
 }
 
-// certWorkspace is the workspace a laptop's certificate was issued for, empty
-// for a certificate that names none.
-func certWorkspace(leafDER []byte) string {
+// certPlace is what a laptop's certificate says for the gateway: its workspace,
+// empty when it names none, and the group of its name.
+func certPlace(leafDER []byte) (workspace, group string) {
 	leaf, err := x509.ParseCertificate(leafDER)
 	if err != nil {
-		return ""
+		return "", ""
 	}
+	sum := sha256.Sum256([]byte(strings.TrimPrefix(leaf.Subject.CommonName, "device:")))
+	group = hex.EncodeToString(sum[:1])[:1]
 	for _, u := range leaf.URIs {
 		if ws, ok := strings.CutPrefix(u.Opaque, "tenant/"); ok && u.Scheme == "triage" && workspaceForm.MatchString(ws) {
-			return ws
+			return ws, group
 		}
 	}
-	return ""
+	return "", group
 }
 
 // workspaceForm keeps what goes into the header plain.
@@ -124,8 +131,8 @@ func (e *Exporter) sign(ctx context.Context, method string, req, reply any, cc *
 		return err
 	}
 	ctx = metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof)
-	if ws := certWorkspace(pair.Certificate[0]); ws != "" {
-		ctx = metadata.AppendToOutgoingContext(ctx, WorkspaceHeader, ws)
+	if ws, group := certPlace(pair.Certificate[0]); ws != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, WorkspaceHeader, ws, GroupHeader, group)
 	}
 	return invoker(ctx, method, req, reply, cc, opts...)
 }
