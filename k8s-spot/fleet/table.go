@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,8 +17,9 @@ import (
 )
 
 const (
-	// DefaultInterval is how often a computer reports when nothing changed.
-	DefaultInterval = 5 * time.Minute
+	// DefaultInterval is how often a computer sends its health check when
+	// nothing changed. A change is sent when it happens.
+	DefaultInterval = time.Hour
 	// DefaultRetention is how long a computer that does not report is kept:
 	// the core's retention of silent computers.
 	DefaultRetention = 24 * 24 * time.Hour
@@ -135,7 +137,7 @@ func (t *Table) Parts() []push.AppEvent {
 			t.unsaved = true
 			continue
 		}
-		link := Part{Name: PartLink, Kind: LinkKind, Ready: true, Note: "reports every " + t.opts.Interval.String()}
+		link := Part{Name: PartLink, Kind: LinkKind, Ready: true, Note: "reports a change at once, else every " + strings.TrimSuffix(strings.TrimSuffix(t.opts.Interval.String(), "0s"), "0m")}
 		if quiet >= silentAfter*t.opts.Interval {
 			link.Note = "no word since " + c.At.UTC().Format(stamp)
 		}

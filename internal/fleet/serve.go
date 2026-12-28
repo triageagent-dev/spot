@@ -93,6 +93,8 @@ type seenReq struct {
 type identity struct {
 	pub  *ecdsa.PublicKey
 	name string
+	// owner is the subject of the person the laptop belongs to, empty for none.
+	owner string
 }
 
 // identityKey is where Handler leaves the identity it checked for a gRPC call,
@@ -335,7 +337,7 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, id identity,
 // certificate of this workspace and one signature, from a laptop not revoked.
 func (s *Server) identify(ctx context.Context, certs, proofs []string) (identity, error) {
 	s.certChecks.Add(1)
-	pub, name, err := checkCert(certs, s.Roots, s.Workspace, time.Now())
+	pub, name, owner, err := checkCert(certs, s.Roots, s.Workspace, time.Now())
 	if err != nil {
 		return identity{}, err
 	}
@@ -345,7 +347,7 @@ func (s *Server) identify(ctx context.Context, certs, proofs []string) (identity
 	if err := s.allowed(ctx, name); err != nil {
 		return identity{}, err
 	}
-	return identity{pub: pub, name: name}, nil
+	return identity{pub: pub, name: name, owner: owner}, nil
 }
 
 // sender is who a request is from when nothing was checked before: the
@@ -378,6 +380,9 @@ func (s *Server) signed(ctx context.Context, id identity, proofs []string, body 
 	// checked, ahead of the body.
 	if err := s.allowed(ctx, who.Name); err != nil {
 		return "", err
+	}
+	if s.Gate != nil {
+		s.Gate.setOwner(who.Name, id.owner)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

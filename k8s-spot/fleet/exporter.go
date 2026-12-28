@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,6 +28,9 @@ import (
 )
 
 const (
+	// lookEvery is how often the exporter looks at the clock. It is the wall
+	// clock: a computer that slept past its health check sends it on waking.
+	lookEvery = 10 * time.Second
 	// settle joins the parts that change in one reading into one report.
 	settle = 2 * time.Second
 	// exportTimeout bounds one export.
@@ -55,11 +59,16 @@ type ExporterOptions struct {
 	// computer with no certificate in CertFile yet sends it to Core once
 	// and is given one.
 	TokenFile string
+	// Owner is the person the computer belongs to, as the company's device
+	// management names them. It goes with the enrolment; the core puts the
+	// person it finds by it into the certificate.
+	Owner string
 	// Insecure sends without TLS, to a receiver that authenticates nobody.
 	Insecure bool
 	// Host is the computer's name; SpotVersion the spot's version.
 	Host, SpotVersion string
-	// Interval is how often to report when nothing changed.
+	// Interval is how long nothing is sent before the health check: the
+	// same report, so whoever takes it knows the computer is well and on.
 	Interval time.Duration
 	Log      logr.Logger
 }
@@ -279,8 +288,12 @@ func (e *Exporter) Send(ev push.HostEvent) bool {
 	return err == nil
 }
 
-// Run reports when something changed and every interval, until ctx ends.
+// Run sends a report when the computer's state changed, and a health check
+// when nothing was sent for an interval, until ctx ends.
 func (e *Exporter) Run(ctx context.Context) error {
+	p := pace{every: e.opts.Interval, shift: rand.Float64()}
+	look := time.NewTicker(lookEvery)
+	defer look.Stop()
 	var due <-chan time.Time
 	for {
 		select {
@@ -292,12 +305,18 @@ func (e *Exporter) Run(ctx context.Context) error {
 			}
 			continue
 		case <-due:
-		case <-time.After(e.opts.Interval):
+			due = nil
+		case <-look.C:
 		}
-		due = nil
+		r, now := e.report(), time.Now()
+		if len(r.Parts) == 0 || !p.due(r.state(), now) {
+			continue
+		}
 		if err := e.Report(ctx); err != nil && ctx.Err() == nil {
 			e.opts.Log.Info("the report did not arrive; trying again", "error", err.Error(), "after", retryAfter.String())
-			due = time.After(retryAfter)
+			p.missed(now)
+			continue
 		}
+		p.sent(r.state(), now)
 	}
 }

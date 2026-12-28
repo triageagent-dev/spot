@@ -25,8 +25,16 @@
 #
 # On its own, to try it, with a local page at http://127.0.0.1:8088 :
 #   sudo sh install.sh
+#
+# --owner <address> names the person the computer belongs to, so that their own
+# spot looks after it; --owner auto takes what the company's device management
+# wrote on the computer (the key
+# "owner" of the configuration profile dev.triageagent.spot).
+# --update puts this kit's program in place of the installed one and changes
+# nothing else: the computer keeps its settings and its certificate.
 set -eu
 
+OWNER="" UPDATE=""
 CORE="" CA="" TENANT="" NAME="" KEY="" UI="" TELEMETRY="" OTLP="" CERT="" CERTKEY="" TOKEN="" TOKENFILE=""
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BINARY="$HERE/triage-spot"
@@ -53,6 +61,14 @@ check_name() {
 	[ "${#n}" -le 253 ] || die "the name is longer than 253 characters: pass --name"
 }
 
+# check_owner refuses an owner that is no name or address of one person.
+check_owner() {
+	case "$OWNER" in "" | [!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._:+-]*)
+		die "--owner is one person's address or sign-in name" ;;
+	esac
+	[ "${#OWNER}" -le 200 ] || die "--owner is longer than 200 characters"
+}
+
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--core) CORE="$2"; shift 2 ;;
@@ -67,12 +83,30 @@ while [ $# -gt 0 ]; do
 	--cert-key) CERTKEY="$2"; shift 2 ;;
 	--token) TOKEN="$2"; echo "install.sh: --token puts the token in the process list; use --token-file" >&2; shift 2 ;;
 	--token-file) TOKENFILE="$2"; shift 2 ;;
+	--owner) OWNER="$2"; shift 2 ;;
+	--update) UPDATE=yes; shift ;;
 	--binary) BINARY="$2"; shift 2 ;;
 	*) die "unknown argument $1" ;;
 	esac
 done
 
 [ "$(id -u)" -eq 0 ] || die "run with sudo"
+if [ -n "$UPDATE" ]; then
+	[ -x "$BINARY" ] || die "no agent binary at $BINARY"
+	[ -f /Library/LaunchDaemons/dev.triageagent.spot.plist ] || die "nothing to update: the spot is not installed"
+	# The new file takes the old one's place whole: a program that runs is
+	# never written over.
+	for f in triage-spot triage-spot-enclave; do
+		src="$(dirname "$BINARY")/$f"
+		[ "$f" != triage-spot ] || src="$BINARY"
+		[ -x "$src" ] || continue
+		install -m 0755 "$src" "/usr/local/bin/$f.new"
+		mv -f "/usr/local/bin/$f.new" "/usr/local/bin/$f"
+	done
+	launchctl kickstart -k system/dev.triageagent.spot
+	echo "triage-spot is updated and started. Log: /var/log/triage-spot.log"
+	exit 0
+fi
 if [ -n "$TOKENFILE" ]; then
 	[ -z "$TOKEN" ] || die "--token and --token-file are exclusive"
 	if [ "$TOKENFILE" = - ]; then
@@ -93,6 +127,12 @@ if [ -n "$OTLP" ]; then
 		check_ca
 	fi
 	[ -z "$TOKEN" ] || check_name
+	[ -z "$OWNER" ] || [ -n "$TOKEN" ] || die "--owner goes with the key of --token-file"
+	if [ "$OWNER" = auto ]; then
+		OWNER=$(defaults read "/Library/Managed Preferences/dev.triageagent.spot" owner 2>/dev/null) || OWNER=""
+		[ -n "$OWNER" ] || echo "install.sh: the device management names no owner; installing without one" >&2
+	fi
+	[ -z "$OWNER" ] || check_owner
 	if [ -z "$TOKEN" ]; then
 		[ -f "$CERT" ] && [ -f "$CERTKEY" ] || die "--otlp needs --token-file, or --cert and --cert-key, the files of this computer's client certificate"
 	fi
@@ -178,6 +218,7 @@ XML
 		[ -z "$TOKEN" ] || echo "    <string>--export-otlp-token-file=$STATE/otlp/fleet.token</string>"
 		echo "    <string>--join-state-dir=$STATE/join</string>"
 		[ -z "$NAME" ] || echo "    <string>--cluster-name=$NAME</string>"
+		[ -z "$OWNER" ] || echo "    <string>--export-otlp-owner=$OWNER</string>"
 	fi
 	[ -z "$UI" ] || echo "    <string>--ui-listen=$UI</string>"
 	cat <<XML

@@ -211,6 +211,8 @@ type deviceRequest struct {
 	Request     []byte `json:"request"`
 	Certificate []byte `json:"certificate,omitempty"`
 	Signature   []byte `json:"signature,omitempty"`
+	// Owner is ExporterOptions.Owner, with an enrolment only.
+	Owner string `json:"owner,omitempty"`
 }
 
 type deviceResponse struct {
@@ -444,7 +446,7 @@ func (e *Exporter) save(p *pendingEnrolment) error {
 }
 
 func (e *Exporter) firstCertificate(ctx context.Context, token string, p *pendingEnrolment) ([]byte, error) {
-	answer, err := e.ask(ctx, enrollTimeout, enrollPath, token, deviceRequest{Request: p.csr})
+	answer, err := e.ask(ctx, enrollTimeout, enrollPath, token, deviceRequest{Request: p.csr, Owner: e.opts.Owner})
 	if err != nil {
 		return nil, err
 	}

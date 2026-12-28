@@ -70,7 +70,7 @@ func TestGate_AFullInstanceTakesNoNewComputer(t *testing.T) {
 		t.Fatalf("%d warnings kept, want 3", len(g.fores))
 	}
 	// The silent are forgotten to make room.
-	now = now.Add(2 * time.Hour)
+	now = now.Add(2*liveWindow + time.Minute)
 	g.Observe(laptop("late", true))
 	if _, ok := g.marks["late"]; !ok || g.Len() != 1 {
 		t.Fatalf("no room was made: known=%d", g.Len())

@@ -177,7 +177,7 @@ func TestZerostack(t *testing.T) {
 		}
 	}
 	slices.Sort(tools)
-	if want := []string{"bash", "edit", "find_files", "grep", "list_dir", "read", "recall", "search_web", "view_file", "write"}; !slices.Equal(tools, want) {
+	if want := []string{"bash", "edit", "find_files", "grep", "list_dir", "quiet_events", "read", "recall", "search_web", "view_file", "write"}; !slices.Equal(tools, want) {
 		t.Errorf("tools %v, want %v", tools, want)
 	}
 	if got, want := a.Usage.Total+b.Usage.Total, int64(len(plan)+3)*110; got != want {

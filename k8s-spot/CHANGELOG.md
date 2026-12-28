@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A computer that reports over OTLP names its owner (`--export-otlp-owner`).** It goes with the enrolment, and the core puts the person it finds by it into the certificate. The installers take it as `--owner`, with `auto` for what the company's device management left on the computer.
+- **The installers update in place (`--update`, `-Update`).** The program is replaced; the settings, the certificate and the key stay.
+
+### Changed
+
+- **A computer reports over OTLP when something changed, and otherwise once an hour.** It was every five minutes. A moving reading of a part that is well is no change, a part that comes and goes is sent less and less often, and a computer that slept past its health check sends it on waking. `--export-otlp-interval` is the time between health checks.
+
 ## [v3.5.4] - 2026-12-25
 
 Every change since v3.0.0.

@@ -27,9 +27,9 @@ func TestGate_LookupNamesALaptopsStateWithoutAModel(t *testing.T) {
 		t.Fatalf("lookup names a laptop it was not asked about:\n%s", got)
 	}
 
-	now = now.Add(time.Hour)
-	if got := g.Lookup("beta-win"); !strings.Contains(got, "beta-win: silent, last report 1 h ago") {
-		t.Fatalf("a laptop not heard of for an hour is silent:\n%s", got)
+	now = now.Add(3 * time.Hour)
+	if got := g.Lookup("beta-win"); !strings.Contains(got, "beta-win: silent, last report 3 h ago") {
+		t.Fatalf("a laptop not heard of for three hours is silent:\n%s", got)
 	}
 }
 

@@ -60,6 +60,10 @@ func TestInstallScriptsRefuseBeforeChangingAnything(t *testing.T) {
 			{"not hex", "lap", []string{"--ca", "SHA256:" + strings.Repeat("zz", 32)}, "--ca must be"},
 			{"host name", "My_Box.example", nil, "pass --name"},
 			{"given name", "lap", []string{"--name", "lap-"}, "pass --name"},
+			{"owner is a sentence", "lap", []string{"--owner", "a b"}, "--owner is one"},
+			{"owner is an option", "lap", []string{"--owner", "--x"}, "--owner is one"},
+			{"owner", "lap", []string{"--owner", "ada.l@example.com"}, taken},
+			{"no owner found", "lap", []string{"--owner", "auto"}, taken},
 			{"capitals", "Lap-1.example", []string{"--ca", ca}, taken},
 			{"name given for the host", "My_Box", []string{"--name", "Lap.1"}, taken},
 		} {

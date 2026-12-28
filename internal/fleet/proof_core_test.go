@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"math/big"
 	"net/url"
 	"strings"
@@ -23,7 +24,7 @@ func coreSigned(t *testing.T, name, workspace string, life time.Duration) (*x509
 }
 
 // signedAs is coreSigned for any common name of the authority.
-func signedAs(t *testing.T, cn, workspace string, life time.Duration) (*x509.CertPool, []byte, *ecdsa.PrivateKey) {
+func signedAs(t *testing.T, cn, workspace string, life time.Duration, more ...*url.URL) (*x509.CertPool, []byte, *ecdsa.PrivateKey) {
 	t.Helper()
 	name := cn
 	caPub, caKey, _ := ed25519.GenerateKey(rand.Reader)
@@ -38,6 +39,7 @@ func signedAs(t *testing.T, cn, workspace string, life time.Duration) (*x509.Cer
 	leafT := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: cn}, NotBefore: time.Now().Add(-25 * time.Hour),
 		NotAfter: time.Now().Add(life), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		URIs: []*url.URL{{Scheme: "triage", Opaque: "device/" + name}, {Scheme: "triage", Opaque: "tenant/" + workspace}}}
+	leafT.URIs = append(leafT.URIs, more...)
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafT, ca, &key.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +90,24 @@ func TestOnlyADevicesCertificateIsALaptops(t *testing.T) {
 		}
 		if _, err := checkProof([]string{cert}, []string{proof}, body, roots, "ws-1", now); err == nil {
 			t.Fatalf("a certificate named %q was taken as a laptop's", cn)
+		}
+	}
+}
+
+// The owner a certificate names is read from it; one that does not read, or a
+// second one, spoils the certificate.
+func TestACertificateNamesItsLaptopsOwner(t *testing.T) {
+	uri := func(o string) *url.URL { return &url.URL{Scheme: "triage", Opaque: "owner/" + o} }
+	const ann = "Z2l0aHViOmFubg" // github:ann
+	for _, c := range []struct {
+		uris  []*url.URL
+		owner string
+		taken bool
+	}{{nil, "", true}, {[]*url.URL{uri(ann)}, "github:ann", true}, {[]*url.URL{uri("%")}, "", false}, {[]*url.URL{uri("")}, "", false}, {[]*url.URL{uri(ann), uri(ann)}, "", false}} {
+		roots, leaf, _ := signedAs(t, "device:lap", "ws-1", time.Hour, c.uris...)
+		_, name, owner, err := checkCert([]string{":" + base64.StdEncoding.EncodeToString(leaf) + ":"}, roots, "ws-1", time.Now())
+		if (err == nil) != c.taken || owner != c.owner || c.taken && name != "lap" {
+			t.Errorf("%v: %q %q %v", c.uris, name, owner, err)
 		}
 	}
 }

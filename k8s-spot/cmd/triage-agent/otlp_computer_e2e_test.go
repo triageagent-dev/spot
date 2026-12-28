@@ -118,7 +118,7 @@ func TestOTLPRole_AComputerReportsItsPartsOverOTLP(t *testing.T) {
 	if v := got[otlpAppKey{"Volume", "dens-mac", "volume-root"}]; v != want {
 		t.Fatalf("volume = %+v\nwant     %+v", v, want)
 	}
-	if l := got[otlpAppKey{fleet.LinkKind, "dens-mac", fleet.PartLink}]; !l.Ready || l.Note != "reports every 5m0s" {
+	if l := got[otlpAppKey{fleet.LinkKind, "dens-mac", fleet.PartLink}]; !l.Ready || l.Note != "reports a change at once, else every 1h" {
 		t.Fatalf("check-in part = %+v", l)
 	}
 	// The finding is counted with the computer's log records, which may come
@@ -139,15 +139,15 @@ func TestOTLPRole_AComputerReportsItsPartsOverOTLP(t *testing.T) {
 		t.Fatalf("the receiver counted %v warnings of the computer, want 1", warns)
 	}
 
-	// The laptop is shut: an hour later the receiver holds nothing of it,
-	// and it is still a computer, saying how it left.
-	now = now.Add(time.Hour)
+	// The laptop is shut: three health checks later the receiver holds nothing
+	// of it, and it is still a computer, saying how it left.
+	now = now.Add(3 * fleet.DefaultInterval)
 	silent := otlpApps{hub: &fakeAppHub{}, computers: table}.current()
 	if s := silent[otlpAppKey{"System", "dens-mac", "system"}]; s.Note != "shut down at 2026-12-18 18:02 UTC" {
-		t.Fatalf("after an hour of silence the system part = %+v (of %d)", s, len(silent))
+		t.Fatalf("after three health checks the system part = %+v (of %d)", s, len(silent))
 	}
 	if l := silent[otlpAppKey{fleet.LinkKind, "dens-mac", fleet.PartLink}]; len(l.Note) < 13 || l.Note[:13] != "no word since" {
-		t.Fatalf("after an hour of silence the check-in part = %+v", l)
+		t.Fatalf("after three health checks the check-in part = %+v", l)
 	}
 	// A restart of the agent: the computers are read from the state file.
 	again, err := fleet.NewTable(fleet.TableOptions{StatePath: filepath.Join(dir, "computers.json"), Now: func() time.Time { return now }})
