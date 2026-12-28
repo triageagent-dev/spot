@@ -686,7 +686,7 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			return events.Send(c, p)
 		}})
 	go func() { _ = gate.Start(ctx) }()
-	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin,
+	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin, TakeOver: events.Take,
 		File: filepath.Join(cfg.StateDir, "laptops-last.json")}
 	srv.LoadLast()
 	go srv.KeepLast(ctx)
@@ -709,6 +709,31 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			} else {
 				srv.SetRevoked(names)
 				wait = time.Minute
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+	}()
+	// And which laptops people took over to their own spots. A list that cannot be
+	// read keeps the last one.
+	go func() {
+		for {
+			wait, taken := time.Minute, gate.Taken()
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			owners, err := events.Owners(c)
+			cancel()
+			switch {
+			case errors.Is(err, fleet.ErrNoSpot):
+				// This core hands none over.
+				gate.SetOwners(nil, taken)
+				wait = 10 * time.Minute
+			case err != nil:
+				log.Warn("laptops: whose the laptops are was not read", "err", err)
+			default:
+				gate.SetOwners(owners, taken)
 			}
 			select {
 			case <-ctx.Done():

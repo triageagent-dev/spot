@@ -73,6 +73,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "otlp-cert" {
 		runOTLPCert()
 	}
+	if len(os.Args) > 1 && os.Args[1] == "handover" {
+		os.Exit(handoverCommand(os.Stdin, os.Stdout, os.Stderr, fleet.HandoverSocket()))
+	}
 	var modes modeList
 	var nodeExporterCgroupRoot string
 	var nodeExporterProcRoot, nodeExporterSysRoot string
@@ -160,7 +163,7 @@ func main() {
 	flag.StringVar(&exportF.cert, "export-otlp-cert-file", "", "host mode with --export-otlp-endpoint: PEM client certificate the receiver knows this sender by (with --export-otlp-core the computer gets and renews it itself).")
 	flag.StringVar(&exportF.token, "export-otlp-token-file", "", "host mode with --export-otlp-endpoint: file with the devices key of the computer's workspace. A computer with no certificate in --export-otlp-cert-file yet sends it to --export-otlp-core once, is given its certificate, and removes the file.")
 	flag.StringVar(&exportF.core, "export-otlp-core", "", "host mode with --export-otlp-endpoint: the core (host or host:port) that signs this computer's certificate: it enrols there with --export-otlp-token-file and renews there with the certificate it holds. When empty, the address of --export-otlp-endpoint.")
-	flag.StringVar(&exportF.owner, "export-otlp-owner", "", "host mode with --export-otlp-token-file: the person this computer belongs to, as the company's device management names them (an address or a sign-in name). The core puts the person it finds by it into the certificate.")
+	flag.StringVar(&exportF.socket, "export-otlp-handover-socket", fleet.HandoverSocket(), "host mode with --export-otlp-endpoint: the local socket at which the person at the computer hands it over to a spot of their own (the command handover). Empty turns it off.")
 	flag.StringVar(&exportF.coreCA, "export-otlp-core-ca-fingerprint", "", "host mode with --export-otlp-core: the core's CA fingerprint (SHA256:...); a certificate of an enrolment is kept only when that CA signed it.")
 	flag.StringVar(&exportF.key, "export-otlp-key-file", "", "host mode with --export-otlp-endpoint: the key of --export-otlp-cert-file.")
 	flag.StringVar(&exportF.ca, "export-otlp-ca-file", "", "host mode with --export-otlp-endpoint: PEM CA the receiver's certificate is checked against; the system's when empty.")

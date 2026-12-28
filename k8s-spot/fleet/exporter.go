@@ -59,10 +59,9 @@ type ExporterOptions struct {
 	// computer with no certificate in CertFile yet sends it to Core once
 	// and is given one.
 	TokenFile string
-	// Owner is the person the computer belongs to, as the company's device
-	// management names them. It goes with the enrolment; the core puts the
-	// person it finds by it into the certificate.
-	Owner string
+	// Socket is where the person at the computer hands it over to their own
+	// spot (handover.go). Empty: they cannot.
+	Socket string
 	// Insecure sends without TLS, to a receiver that authenticates nobody.
 	Insecure bool
 	// Host is the computer's name; SpotVersion the spot's version.
@@ -89,6 +88,8 @@ type Exporter struct {
 	parts   map[string]push.AppEvent
 	up      bool
 	changed chan struct{}
+	// now asks for a report although nothing changed.
+	now chan struct{}
 	// renewWait is when the certificate may be renewed next.
 	renewWait backoff
 	// The state of an enrolment, used only while sending is held: the key
@@ -119,7 +120,7 @@ func NewExporter(o ExporterOptions) (*Exporter, error) {
 	if o.CoreCAFingerprint != "" && !fingerprintForm.MatchString(o.CoreCAFingerprint) {
 		return nil, errors.New("fleet: the core's CA fingerprint is SHA256:<64 hex digits>")
 	}
-	e := &Exporter{opts: o, parts: map[string]push.AppEvent{}, changed: make(chan struct{}, 1), sending: make(chan struct{}, 1), creds: insecure.NewCredentials()}
+	e := &Exporter{opts: o, parts: map[string]push.AppEvent{}, changed: make(chan struct{}, 1), now: make(chan struct{}, 1), sending: make(chan struct{}, 1), creds: insecure.NewCredentials()}
 	if o.TokenFile != "" && (o.CertFile == "" || o.KeyFile == "") {
 		return nil, errors.New("fleet: enrolment needs the certificate and key files")
 	}
@@ -292,6 +293,9 @@ func (e *Exporter) Send(ev push.HostEvent) bool {
 // when nothing was sent for an interval, until ctx ends.
 func (e *Exporter) Run(ctx context.Context) error {
 	p := pace{every: e.opts.Interval, shift: rand.Float64()}
+	if e.opts.Socket != "" {
+		go e.serveHandover(ctx)
+	}
 	look := time.NewTicker(lookEvery)
 	defer look.Stop()
 	var due <-chan time.Time
@@ -306,6 +310,8 @@ func (e *Exporter) Run(ctx context.Context) error {
 			continue
 		case <-due:
 			due = nil
+		case <-e.now:
+			p.heard = false
 		case <-look.C:
 		}
 		r, now := e.report(), time.Now()

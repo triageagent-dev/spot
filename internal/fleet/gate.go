@@ -70,10 +70,11 @@ type GateOptions struct {
 	// with in a UTC day; past it a change goes to the core without a verdict.
 	// 0 is no cap of the spot's own: the core's allowance still holds.
 	DecisionTokensPerDay int64
-	// Person, when set, hands an event to the own spot of a laptop's owner,
+	// Person, when set, hands an event to the own spot of the person who took
+	// the laptop over,
 	// which decides about it in place of Decide. ErrNoSpot is its answer for a
 	// person without one: then the laptop is judged here, as one with no owner.
-	Person func(ctx context.Context, owner string, e events.Event) (events.Outcome, error)
+	Person func(ctx context.Context, owner, host string, e events.Event) (events.Outcome, error)
 	// Usage, when set, is told once a minute what the calls of the decision
 	// model cost since it was last told, and answers whether the core holds
 	// further calls (the workspace's allowance for the day is used up). What
@@ -163,7 +164,8 @@ type Gate struct {
 	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
 	fores   map[string]fore   // the laptops that warned of themselves
-	owners  map[string]string // whose a laptop is, from its certificate
+	owners  map[string]string // whose a laptop is, as the core says (person.go)
+	taken   uint64            // counts the laptops taken over while this runs
 	spend   spend
 	judge   chan judged
 	dirty   bool // the marks changed since they were last written to File
@@ -681,6 +683,9 @@ func (g *Gate) load() {
 	}
 	for h, m := range in.Marks {
 		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: max(m.Seen, m.Whole), owner: m.Owner, told: m.Told}
+		if m.Owner != "" {
+			g.owners[h] = m.Owner // until the core gives its list
+		}
 	}
 	for h, f := range in.Fores {
 		g.fores[h] = fore{key: f.Key, reason: cut(f.Reason, MaxName), at: f.At, calm: f.Calm}

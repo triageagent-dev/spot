@@ -21,7 +21,7 @@ type ownerSpot struct {
 	err error
 }
 
-func (o *ownerSpot) take(_ context.Context, owner string, e events.Event) (events.Outcome, error) {
+func (o *ownerSpot) take(_ context.Context, owner, _ string, e events.Event) (events.Outcome, error) {
 	if o.err != nil {
 		return events.Outcome{}, o.err
 	}
@@ -167,23 +167,93 @@ func TestEvents_Person(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Person string       `json:"person"`
+			Device string       `json:"device"`
 			Event  events.Event `json:"event"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		body = r.URL.Path + "|" + r.Header.Get("Authorization") + "|" + in.Person + "|" + in.Event.Topic
+		body = r.URL.Path + "|" + r.Header.Get("Authorization") + "|" + in.Person + "|" + in.Device + "|" + in.Event.Topic
 		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"do":"tell"}`))
 	}))
 	defer srv.Close()
 	e := &Events{URL: srv.URL + "/events/laptops/", Bearer: "p", PersonClient: srv.Client()}
-	out, err := e.Person(t.Context(), "github:ann", events.Event{Subject: "s", Topic: "disk", Text: "t"})
-	if err != nil || out.Do != events.Tell || body != "/events/person|Bearer p|github:ann|disk" {
+	out, err := e.Person(t.Context(), "github:ann", "lap", events.Event{Subject: "s", Topic: "disk", Text: "t"})
+	if err != nil || out.Do != events.Tell || body != "/events/person|Bearer p|github:ann|lap|disk" {
 		t.Fatalf("%+v %v %q", out, err, body)
 	}
 	for c, none := range map[int]bool{404: true, 403: true, 400: true, 405: true, 503: false, 429: false} {
 		code = c
-		if _, err := e.Person(t.Context(), "github:ann", events.Event{}); err == nil || errors.Is(err, ErrNoSpot) != none {
+		if _, err := e.Person(t.Context(), "github:ann", "lap", events.Event{}); err == nil || errors.Is(err, ErrNoSpot) != none {
 			t.Errorf("%d: %v", c, err)
 		}
+	}
+}
+
+func TestGate_ALaptopGivenBackIsJudgedHereAgain(t *testing.T) {
+	spot, model := &ownerSpot{out: events.Outcome{Do: events.Know}}, &yes{}
+	var told []State
+	opts := GateOptions{Decide: model, Person: spot.take, File: filepath.Join(t.TempDir(), "f"),
+		Send: func(p *Payload) bool { told = append(told, p.Changed...); return true }}
+	g := NewGate(opts)
+	before := g.Taken()
+	g.setOwner("lap", "github:ann")
+	g.SetOwners(nil, before) // read before the laptop was taken over
+	g.Observe(laptop("lap", false))
+	work(g)
+	if model.asked != 0 || spot.took() == "" {
+		t.Fatal("an old list took the laptop back")
+	}
+	// A new run knows it before the core gives the list.
+	g.save()
+	g = NewGate(opts)
+	g.Observe(laptop("lap", true))
+	work(g)
+	if spot.took() == "" {
+		t.Fatal("the new run did not tell the owner's spot")
+	}
+	g.SetOwners(map[string]string{"other": "github:bob"}, g.Taken())
+	g.flushChanged()
+	told = nil
+	g.Observe(laptop("lap", false))
+	work(g)
+	g.flushChanged()
+	if got := spot.took(); got != "" || model.asked != 1 || len(told) != 1 {
+		t.Fatalf("given back: %q, asked %d, told %+v", got, model.asked, told)
+	}
+	// Taken over again, the spot is told of the laptop again.
+	g.SetOwners(map[string]string{"lap": "github:ann"}, g.Taken())
+	g.Observe(laptop("lap", false))
+	work(g)
+	if got := spot.took(); !strings.Contains(got, "|connection|") || !strings.Contains(got, "|problem") {
+		t.Fatalf("taken over again: %q", got)
+	}
+}
+
+func TestEvents_TakeAndOwners(t *testing.T) {
+	code, got := http.StatusOK, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		got = r.Method + " " + r.URL.Path + " " + in["device"] + " " + in["pass"]
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(`{"person":"github:ann","devices":{"lap":"github:ann"}}`))
+	}))
+	defer srv.Close()
+	e := &Events{URL: srv.URL + "/events/laptops/", Client: srv.Client()}
+	who, err := e.Take(t.Context(), "lap", "p")
+	if err != nil || who != "github:ann" || got != "POST /events/person/devices lap p" {
+		t.Fatalf("%q %v %q", who, err, got)
+	}
+	all, err := e.Owners(t.Context())
+	if err != nil || all["lap"] != "github:ann" || got != "GET /events/person/devices  " {
+		t.Fatalf("%v %v %q", all, err, got)
+	}
+	code = http.StatusBadRequest
+	if _, err := e.Take(t.Context(), "lap", "p"); !errors.Is(err, ErrNoSpot) {
+		t.Fatal(err)
+	}
+	code = http.StatusServiceUnavailable
+	if _, err := e.Take(t.Context(), "lap", "p"); err == nil || errors.Is(err, ErrNoSpot) {
+		t.Fatal(err)
 	}
 }

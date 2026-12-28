@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,8 +41,11 @@ type Event struct {
 	Problem bool `json:"problem,omitempty"`
 	// Report asks that a problem, and its end, also go to those who look after
 	// the subject. They are told Subject, Topic and Since, never Text.
-	Report bool      `json:"report,omitempty"`
-	At     time.Time `json:"at,omitzero"`
+	Report bool `json:"report,omitempty"`
+	// Gone says the subject is no longer the person's: all that is kept of it goes.
+	// It needs no topic and no text.
+	Gone bool      `json:"gone,omitempty"`
+	At   time.Time `json:"at,omitzero"`
 }
 
 // What is done with an event.
@@ -193,6 +197,9 @@ var ErrBad = errors.New("an event needs a subject, a topic and a text")
 // Take decides about one event and keeps what it says.
 func (k *Book) Take(ctx context.Context, e Event) (Outcome, error) {
 	e.Subject, e.Topic, e.Text = line(e.Subject, maxName), line(e.Topic, maxName), line(e.Text, maxText)
+	if e.Gone && e.Subject != "" {
+		return k.gone(e.Subject)
+	}
 	if e.Subject == "" || e.Topic == "" || e.Text == "" || len(e.ID) > maxName {
 		return Outcome{}, ErrBad
 	}
@@ -249,6 +256,15 @@ func (k *Book) Take(ctx context.Context, e Event) (Outcome, error) {
 	}
 	k.trim(now)
 	return out, k.save(e.ID)
+}
+
+// gone forgets all that is kept of subject.
+func (k *Book) gone(subject string) (Outcome, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.b.Known = slices.DeleteFunc(k.b.Known, func(x known) bool { return x.Subject == subject })
+	k.b.Quiet = slices.DeleteFunc(k.b.Quiet, func(q quiet) bool { return strings.EqualFold(q.Subject, subject) })
+	return Outcome{Do: Drop, Why: "it is no longer the person's"}, k.save("")
 }
 
 // judge says what is done with an event that says something new.

@@ -36,35 +36,34 @@ part, a new version. A part that comes and goes is sent less and less often. Whe
 nothing changes, a laptop sends one health check an hour while it is on. A reading that
 moves while the part is well, such as how full a disk is, is no change.
 
-## A person's laptop
+## Who looks after a laptop
 
-The certificate of a laptop can name the person it belongs to. Their own spot is then
-told of its changes and decides whether to tell them, and what those who look after the
-laptops have to know goes to the core.
-
-| Who installs | Key | Owner |
+| Step | Who | What happens |
 |---|---|---|
-| The person | their own, from the app; for one laptop | the person |
-| The company, on many laptops | one key for all, minted with `ownerNamed` | `--owner`, which the core turns into the person (`spots.personal.devices.owner` of its policy) |
+| 1 | IT | Installs the laptops with one key for all of them. Nobody is named and nobody types a password. |
+| 2 | The shared spot | Gets the changes of every laptop and decides about them. IT sees all of them. |
+| 3 | The person | May hand theirs over to a spot of their own. |
+| 4 | Their spot | Is told of the laptop's changes and decides whether to tell them. IT goes on seeing the laptop's state and its problems. |
+| 5 | The person or IT | Gives it back. It also goes back when the person's spot is off or removed, and when IT enrols the laptop anew. |
 
-Device management runs the installer as root or as the system, so nobody is asked for a
-password. The key comes from a file only root can read:
+Device management runs the installer as root or as the system. The key comes from a file
+only root can read:
 
 ```sh
-sh install.sh --otlp <core-host>:443 --token-file <file> --owner auto      # Mac, Linux
-install.ps1 -Otlp <core-host>:443 -TokenFile <file> -Owner auto            # Windows
+sh install.sh --otlp <core-host>:443 --token-file <file>      # Mac, Linux
+install.ps1 -Otlp <core-host>:443 -TokenFile <file>           # Windows
 ```
 
-`auto` finds the owner where device management leaves it:
+To hand a laptop over, the person gets a pass in the app and gives it to the program on
+the laptop, without administrator rights:
 
-| System | Where |
-|---|---|
-| Windows | the account that joined the computer to Entra ID |
-| Mac | the key `owner` of a configuration profile for `dev.triageagent.spot`, filled in by the management's own variable for the user's address |
-| Linux | the first line of `/etc/triage-agent/owner` |
+```sh
+triage-spot handover
+```
 
-With no owner found the laptop is installed all the same and has none. A person can add
-theirs later by installing with a key of their own.
+(`triage-agent handover` on Linux.) The pass is good for ten minutes and one laptop. The
+program sends it to the shared spot signed with the laptop's key, so only somebody who is
+signed in and at the laptop can take it over.
 
 A new version is put in place with `--update` (`-Update`): the laptop keeps its settings,
-its certificate and its owner.
+its certificate and whose it is.

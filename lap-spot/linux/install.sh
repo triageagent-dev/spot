@@ -24,15 +24,11 @@
 # computer is then one computer in the core, not one application for each
 # service: a laptop. Without it every service is an application: a server.
 #
-# --owner <address> names the person the computer belongs to, so that their own
-# spot looks after it; --owner auto takes what the company's device management
-# wrote on the computer (the
-# first line of /etc/triage-agent/owner).
 # --update puts this kit's program in place of the installed one and changes
 # nothing else: the computer keeps its settings and its certificate.
 set -eu
 
-OWNER="" UPDATE=""
+UPDATE=""
 CORE="" CA="" TENANT="" NAME="" KEY="" TELEMETRY="" OTLP="" CERT="" CERTKEY="" TOKEN="" TOKENFILE=""
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -58,14 +54,6 @@ check_name() {
 	[ "${#n}" -le 253 ] || die "the name is longer than 253 characters: pass --name"
 }
 
-# check_owner refuses an owner that is no name or address of one person.
-check_owner() {
-	case "$OWNER" in "" | [!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._:+-]*)
-		die "--owner is one person's address or sign-in name" ;;
-	esac
-	[ "${#OWNER}" -le 200 ] || die "--owner is longer than 200 characters"
-}
-
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--core) CORE="$2"; shift 2 ;;
@@ -79,7 +67,6 @@ while [ $# -gt 0 ]; do
 	--cert-key) CERTKEY="$2"; shift 2 ;;
 	--token) TOKEN="$2"; echo "install.sh: --token puts the token in the process list; use --token-file" >&2; shift 2 ;;
 	--token-file) TOKENFILE="$2"; shift 2 ;;
-	--owner) OWNER="$2"; shift 2 ;;
 	--update) UPDATE=yes; shift ;;
 	*) die "unknown argument $1" ;;
 	esac
@@ -116,13 +103,6 @@ if [ -n "$OTLP" ]; then
 		check_ca
 	fi
 	[ -z "$TOKEN" ] || check_name
-	[ -z "$OWNER" ] || [ -n "$TOKEN" ] || die "--owner goes with the key of --token-file"
-	if [ "$OWNER" = auto ]; then
-		OWNER=""
-		if [ -f /etc/triage-agent/owner ]; then IFS= read -r OWNER </etc/triage-agent/owner || true; fi
-		[ -n "$OWNER" ] || echo "install.sh: /etc/triage-agent/owner names no owner; installing without one" >&2
-	fi
-	[ -z "$OWNER" ] || check_owner
 	if [ -z "$TOKEN" ]; then
 		[ -f "$CERT" ] && [ -f "$CERTKEY" ] || die "--otlp needs --token-file, or --cert and --cert-key, the files of this computer's client certificate"
 	fi
@@ -167,7 +147,7 @@ if [ -n "$OTLP" ]; then
 	if [ -n "$TOKEN" ]; then
 		rm -f "$O/tls.crt" "$O/tls.key"
 		printf '%s\n' "$TOKEN" >"$O/fleet.token"
-		TOKENARG=" --export-otlp-token-file=$O/fleet.token${OWNER:+ --export-otlp-owner=$OWNER}"
+		TOKENARG=" --export-otlp-token-file=$O/fleet.token"
 	else
 		install -m 0600 "$CERT" "$O/tls.crt"
 		install -m 0600 "$CERTKEY" "$O/tls.key"

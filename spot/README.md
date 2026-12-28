@@ -44,4 +44,4 @@ volume. It is in the spot's instructions, so it knows how things stand when it i
 `report` in the answer is for those who look after the subject: that there is a problem or that
 it is over, and since when, without the event's text. The end of a problem the person was told
 of is told too. One that comes and goes is told once a day. A person can ask the spot to be
-quiet about a subject. At most 10 messages and 200 questions to the model a day.
+quiet about a subject. An event with `"gone": true` and a subject has the spot forget it. At most 10 messages and 200 questions to the model a day.

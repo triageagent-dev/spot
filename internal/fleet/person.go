@@ -17,10 +17,12 @@ import (
 	"github.com/triageagent-dev/spot/internal/events"
 )
 
-// A laptop's certificate may name its owner. When that person has a spot of
-// their own, their spot is told what changes on the laptop and decides about it;
-// here is kept the view of all laptops, and what the spot reports goes to those
-// who look after them.
+// Every laptop is looked after here. A person who has a spot of their own may
+// take theirs over (handover.go): that spot is then told what changes on it and
+// decides about it; here is kept the view of all laptops, and what the spot
+// reports goes to those who look after them. The core keeps whose each laptop
+// is. A laptop that is given back, or whose person has no spot any more, is
+// judged here again.
 
 const (
 	// personTries and personRetry are for a spot that is at work or a core that
@@ -36,17 +38,40 @@ const (
 // ErrNoSpot is the answer for a person who has no spot that takes events.
 var ErrNoSpot = errors.New("this person has no spot that takes events")
 
-// setOwner keeps whose the laptop is, as its certificate says now.
+// setOwner keeps that a person took the laptop over.
 func (g *Gate) setOwner(host, owner string) {
-	if g.opts.Person == nil {
-		return
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if owner == "" {
-		delete(g.owners, host)
-	} else if _, known := g.owners[host]; known || len(g.owners) < g.opts.MaxComputers {
+	g.owners[host] = owner
+	g.taken++
+}
+
+// Taken is what SetOwners is given, read before the core is asked for its list.
+func (g *Gate) Taken() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.taken
+}
+
+// SetOwners takes the core's list of whose each laptop is. One read while a
+// laptop was taken over may not have it yet and is left for the next.
+func (g *Gate) SetOwners(owners map[string]string, taken uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if taken != g.taken {
+		return
+	}
+	g.owners = make(map[string]string, len(owners))
+	for host, owner := range owners {
 		g.owners[host] = owner
+	}
+	for host, m := range g.marks {
+		if m.owner != "" && g.owners[host] == "" {
+			// Given back: it is told whole at its next report, and is judged here.
+			m.owner, m.told, m.whole, m.asked = "", nil, 0, 0
+			g.marks[host] = m
+			g.dirty = true
+		}
 	}
 }
 
@@ -135,7 +160,7 @@ func (g *Gate) person(ctx context.Context, j judged) {
 	reported, likely, dropped := false, 0.0, true
 	for _, e := range evs {
 		c, cancel := context.WithTimeout(ctx, time.Minute)
-		out, err := g.opts.Person(c, j.owner, e)
+		out, err := g.opts.Person(c, j.owner, host, e)
 		cancel()
 		if err != nil {
 			g.notTold(ctx, j, err)
@@ -219,42 +244,73 @@ func (g *Gate) notTold(ctx context.Context, j judged, why error) {
 	}
 }
 
-// Person hands an event to the spot of the person with the subject owner, over
-// the core's route for events that are for one person.
-func (e *Events) Person(ctx context.Context, owner string, ev events.Event) (events.Outcome, error) {
+// Person hands an event about the laptop host to the spot of the person with the
+// subject owner, over the core's route for events that are for one person.
+func (e *Events) Person(ctx context.Context, owner, host string, ev events.Event) (events.Outcome, error) {
 	var out events.Outcome
+	return out, e.people(ctx, e.PersonClient, http.MethodPost, "/events/person", map[string]any{"person": owner, "device": host, "event": ev}, &out)
+}
+
+// Owners is whose each laptop is that a person took over.
+func (e *Events) Owners(ctx context.Context) (map[string]string, error) {
+	var out struct {
+		Devices map[string]string `json:"devices"`
+	}
+	return out.Devices, e.people(ctx, e.Client, http.MethodGet, "/events/person/devices", nil, &out)
+}
+
+// Take gives the laptop host to the person whose pass it showed, and answers
+// their subject.
+func (e *Events) Take(ctx context.Context, host, pass string) (string, error) {
+	var out struct {
+		Person string `json:"person"`
+	}
+	err := e.people(ctx, e.Client, http.MethodPost, "/events/person/devices", map[string]string{"device": host, "pass": pass}, &out)
+	if err == nil && out.Person == "" {
+		err = errors.New("the core named nobody for the pass")
+	}
+	return out.Person, err
+}
+
+// people sends one request about people to the core and reads its answer into out.
+func (e *Events) people(ctx context.Context, client *http.Client, method, path string, in, out any) error {
 	u, err := url.Parse(e.URL)
 	if err != nil {
-		return out, err
+		return err
 	}
-	u.Path, u.RawQuery = "/events/person", ""
-	body, err := json.Marshal(map[string]any{"person": owner, "event": ev})
-	if err != nil {
-		return out, err
+	u.Path, u.RawQuery = path, ""
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return out, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if e.Bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+e.Bearer)
 	}
-	resp, err := e.PersonClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return out, err
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return out, err
+		return err
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return out, json.Unmarshal(raw, &out)
+		return json.Unmarshal(raw, out)
 	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed:
-		// No spot, or a core that takes no such event: asking again changes nothing.
-		return out, fmt.Errorf("%w (%d)", ErrNoSpot, resp.StatusCode)
+		// No spot, a pass that is not good, or a core that knows none of this:
+		// asking again changes nothing.
+		return fmt.Errorf("%w (%d)", ErrNoSpot, resp.StatusCode)
 	}
-	return out, fmt.Errorf("the event for a person was answered %d", resp.StatusCode)
+	return fmt.Errorf("a request about a person was answered %d", resp.StatusCode)
 }

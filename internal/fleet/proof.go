@@ -93,37 +93,36 @@ func laptopName(name string) bool {
 // reads nothing of the request's body, so it runs before the body is
 // decompressed or decoded. An agent's or a spot's certificate of the same
 // authority is not a device's and is refused.
-func checkCert(certs []string, roots *x509.CertPool, workspace string, now time.Time) (pub *ecdsa.PublicKey, name, owner string, err error) {
+func checkCert(certs []string, roots *x509.CertPool, workspace string, now time.Time) (*ecdsa.PublicKey, string, error) {
 	if len(certs) != 1 {
-		return nil, "", "", errors.New("a laptop reports with its certificate and a signature of the report")
+		return nil, "", errors.New("a laptop reports with its certificate and a signature of the report")
 	}
 	v := strings.TrimSpace(certs[0])
 	if len(v) < 3 || v[0] != ':' || v[len(v)-1] != ':' {
-		return nil, "", "", errors.New("the certificate does not read")
+		return nil, "", errors.New("the certificate does not read")
 	}
 	der, err := base64.StdEncoding.DecodeString(v[1 : len(v)-1])
 	if err != nil {
-		return nil, "", "", errors.New("the certificate does not read")
+		return nil, "", errors.New("the certificate does not read")
 	}
 	leaf, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, "", "", errors.New("the certificate does not read")
+		return nil, "", errors.New("the certificate does not read")
 	}
 	name, device := strings.CutPrefix(leaf.Subject.CommonName, "device:")
 	if !device || !laptopName(name) {
-		return nil, "", "", errors.New("the certificate is not a device's")
+		return nil, "", errors.New("the certificate is not a device's")
 	}
-	var ok bool
-	pub, ok = leaf.PublicKey.(*ecdsa.PublicKey)
+	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
 	if !ok || pub.Curve != elliptic.P256() {
-		return nil, "", "", fmt.Errorf("certificate %q does not hold a device's key", name)
+		return nil, "", fmt.Errorf("certificate %q does not hold a device's key", name)
 	}
 	// A certificate that says what its key is for must say it signs.
 	if leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
-		return nil, "", "", fmt.Errorf("certificate %q is not for signing", name)
+		return nil, "", fmt.Errorf("certificate %q is not for signing", name)
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return nil, "", "", fmt.Errorf("certificate %q: %w", name, err)
+		return nil, "", fmt.Errorf("certificate %q: %w", name, err)
 	}
 	ours := false
 	for _, u := range leaf.URIs {
@@ -131,20 +130,11 @@ func checkCert(certs []string, roots *x509.CertPool, workspace string, now time.
 		if u.Scheme == "triage" && u.Opaque == "tenant/"+workspace {
 			ours = true
 		}
-		// And the person it belongs to, when there is one, as
-		// triage:owner/<base64url of the subject>.
-		if o, named := strings.CutPrefix(u.Opaque, "owner/"); named && u.Scheme == "triage" {
-			raw, err := base64.RawURLEncoding.DecodeString(o)
-			if err != nil || len(raw) == 0 || owner != "" {
-				return nil, "", "", fmt.Errorf("certificate %q names no owner that reads", name)
-			}
-			owner = string(raw)
-		}
 	}
 	if !ours {
-		return nil, "", "", fmt.Errorf("certificate %q is not of this workspace", name)
+		return nil, "", fmt.Errorf("certificate %q is not of this workspace", name)
 	}
-	return pub, name, owner, nil
+	return pub, name, nil
 }
 
 // checkProof verifies the certificate (checkCert) and the signature against
@@ -153,7 +143,7 @@ func checkProof(certs, proofs []string, body []byte, roots *x509.CertPool, works
 	if len(certs) != 1 || len(proofs) != 1 {
 		return proven{}, errors.New("a laptop reports with its certificate and a signature of the report")
 	}
-	pub, name, _, err := checkCert(certs, roots, workspace, now)
+	pub, name, err := checkCert(certs, roots, workspace, now)
 	if err != nil {
 		return proven{}, err
 	}

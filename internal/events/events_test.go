@@ -186,3 +186,22 @@ func TestASenderCannotStepOut(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatIsGoneIsForgotten(t *testing.T) {
+	b, _ := openBook(t, &model{})
+	for _, s := range []string{"laptop studio", "laptop book"} {
+		take(t, b, Event{Subject: s, Topic: "disk", Text: "Disk is full.", Problem: true})
+	}
+	if err := b.SetQuiet("laptop studio", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if out := take(t, b, Event{Subject: "laptop studio", Gone: true}); out.Do != Drop {
+		t.Fatalf("%+v", out)
+	}
+	if got := b.Brief(); strings.Contains(got, "studio") || !strings.Contains(got, "laptop book") {
+		t.Fatalf("known after it is gone: %s", got)
+	}
+	if _, err := b.Take(context.Background(), Event{Gone: true}); !errors.Is(err, ErrBad) {
+		t.Fatalf("nothing named: %v", err)
+	}
+}

@@ -46,6 +46,9 @@ type Server struct {
 	// Roots is the laptops' certificate authority.
 	Roots *x509.CertPool
 	Log   *slog.Logger
+	// TakeOver gives a laptop to the person whose pass it showed and answers who
+	// that is; ErrNoSpot is a pass that is not good. Nil: none is handed over.
+	TakeOver func(ctx context.Context, name, pass string) (owner string, err error)
 	// OnRequest is called at every report, before it is read.
 	OnRequest func()
 
@@ -93,8 +96,6 @@ type seenReq struct {
 type identity struct {
 	pub  *ecdsa.PublicKey
 	name string
-	// owner is the subject of the person the laptop belongs to, empty for none.
-	owner string
 }
 
 // identityKey is where Handler leaves the identity it checked for a gRPC call,
@@ -337,7 +338,7 @@ func (s *Server) signedPost(w http.ResponseWriter, r *http.Request, id identity,
 // certificate of this workspace and one signature, from a laptop not revoked.
 func (s *Server) identify(ctx context.Context, certs, proofs []string) (identity, error) {
 	s.certChecks.Add(1)
-	pub, name, owner, err := checkCert(certs, s.Roots, s.Workspace, time.Now())
+	pub, name, err := checkCert(certs, s.Roots, s.Workspace, time.Now())
 	if err != nil {
 		return identity{}, err
 	}
@@ -347,7 +348,7 @@ func (s *Server) identify(ctx context.Context, certs, proofs []string) (identity
 	if err := s.allowed(ctx, name); err != nil {
 		return identity{}, err
 	}
-	return identity{pub: pub, name: name, owner: owner}, nil
+	return identity{pub: pub, name: name}, nil
 }
 
 // sender is who a request is from when nothing was checked before: the
@@ -380,9 +381,6 @@ func (s *Server) signed(ctx context.Context, id identity, proofs []string, body 
 	// checked, ahead of the body.
 	if err := s.allowed(ctx, who.Name); err != nil {
 		return "", err
-	}
-	if s.Gate != nil {
-		s.Gate.setOwner(who.Name, id.owner)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -557,6 +555,12 @@ func (l logs) Export(ctx context.Context, req *collectorlogs.ExportLogsServiceRe
 	if name == "" {
 		return nil, status.Error(codes.Unauthenticated, "the warnings were not checked")
 	}
+	if pass, ok := passOf(req); ok {
+		if err := l.s.handover(ctx, name, pass); err != nil {
+			return nil, err
+		}
+		return &collectorlogs.ExportLogsServiceResponse{}, nil
+	}
 	l.s.warn(name, req)
 	return &collectorlogs.ExportLogsServiceResponse{}, nil
 }
@@ -574,6 +578,9 @@ func (s *Server) takeRawLogs(name string, raw []byte) error {
 	var req collectorlogs.ExportLogsServiceRequest
 	if err := proto.Unmarshal(raw, &req); err != nil {
 		return errors.New("the warnings are not an OTLP export")
+	}
+	if _, ok := passOf(&req); ok {
+		return errors.New("a laptop is handed over over gRPC")
 	}
 	s.warn(name, &req)
 	return nil

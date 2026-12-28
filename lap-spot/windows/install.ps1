@@ -20,9 +20,6 @@
 # On its own, to try it, with a local page at http://127.0.0.1:8088 :
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #
-# -Owner <address> names the person the computer belongs to, so that their own
-# spot looks after it; -Owner auto takes the person who joined the computer to
-# the company's directory (Entra ID).
 # -Update puts this kit's program in place of the installed one and changes
 # nothing else: the computer keeps its settings and its certificate.
 #
@@ -42,7 +39,6 @@ param(
   [string]$TokenFile,
   # The first line of the standard input holds the key.
   [switch]$TokenStdin,
-  [string]$Owner,
   [switch]$Update,
   # What is sent: full, or critical for only what a prognosis is made from.
   [ValidateSet('', 'full', 'critical')][string]$Telemetry = '',
@@ -93,13 +89,6 @@ if ($Otlp) {
     }
   }
   if ($Core -match '\s') { throw '-Core holds a space' }
-  if ($Owner -and -not $Token) { throw '-Owner goes with the key of -TokenFile or -TokenStdin' }
-  if ($Owner -eq 'auto') {
-    $Owner = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo' -ErrorAction SilentlyContinue |
-      ForEach-Object { $_.GetValue('UserEmail') } | Where-Object { $_ }) | Select-Object -First 1
-    if (-not $Owner) { Write-Warning 'the directory names no owner; installing without one' }
-  }
-  if ($Owner -and ($Owner.Length -gt 200 -or $Owner -cnotmatch '^[A-Za-z0-9][A-Za-z0-9@._:+-]*$')) { throw '-Owner is one person''s address or sign-in name' }
   if (-not $Token -and (-not $Cert -or -not $CertKey -or -not (Test-Path $Cert) -or -not (Test-Path $CertKey))) {
     throw '-Otlp needs -TokenFile or -TokenStdin, or -Cert and -CertKey, the files of this computer''s client certificate'
   }
@@ -161,7 +150,6 @@ if ($Otlp) {
   if ($Core) { $arguments += "--export-otlp-core=$Core" }
   if ($Ca) { $arguments += "--export-otlp-core-ca-fingerprint=$Ca" }
   if ($Token) { $arguments += "--export-otlp-token-file=`"$(Join-Path $otlpDir 'fleet.token')`"" }
-  if ($Owner) { $arguments += "--export-otlp-owner=$Owner" }
   if ($Name) { $arguments += "--cluster-name=$Name" }
 }
 if ($Ui) { $arguments += "--ui-listen=$Ui" }

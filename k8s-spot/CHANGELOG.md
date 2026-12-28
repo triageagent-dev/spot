@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **A computer that reports over OTLP names its owner (`--export-otlp-owner`).** It goes with the enrolment, and the core puts the person it finds by it into the certificate. The installers take it as `--owner`, with `auto` for what the company's device management left on the computer.
+- **The person at a computer can hand it over to a spot of their own.** `triage-spot handover` takes the pass from the app, with no administrator rights; the program sends it to the shared spot, signed. `--export-otlp-handover-socket` is where the program takes it.
 - **The installers update in place (`--update`, `-Update`).** The program is replaced; the settings, the certificate and the key stay.
 
 ### Changed
