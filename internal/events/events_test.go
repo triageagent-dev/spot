@@ -213,7 +213,7 @@ func TestTheAnswerToAnEventThatCameBefore(t *testing.T) {
 	e := Event{ID: "1", Subject: "laptop studio", Topic: "disk", Text: "Disk is full.", Problem: true, Report: true}
 	first := take(t, b, e)
 	again := take(t, b, e)
-	if first.Do != Tell || again.Do != Know || again.Ask != "" || again.Report == nil || !again.Report.Problem || !again.Judged || again.Likely != 0.9 {
+	if first.Do != Tell || again.Do != Know || again.Ask != "" || again.Report == nil || !again.Report.Problem || again.Likely != 0.9 {
 		t.Fatalf("first %+v, again %+v", first, again)
 	}
 	e.ID = "2"

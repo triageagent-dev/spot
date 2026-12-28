@@ -29,8 +29,8 @@ const (
 	// is away; after the last try the laptop is judged here.
 	personTries = 5
 	personRetry = 30 * time.Second
-	// personModel names who judged, where the decision model's name stands.
-	personModel = "the owner's spot"
+	// personLineMax bounds what waits for one person's spot.
+	personLineMax = 256
 	// connection is the topic of the first event about a laptop.
 	connection = "connection"
 )
@@ -83,14 +83,53 @@ func (g *Gate) ownerLocked(host string) string {
 	return g.owners[host]
 }
 
-// askPersonLocked queues j for the owner's spot and says whether there was room.
+// askPersonLocked puts j last in the line of its owner's spot, stamped so that
+// what the spot is told is in order, and says whether there was room.
 func (g *Gate) askPersonLocked(j judged) bool {
-	select {
-	case g.judge <- j:
-		return true
-	default:
+	j.at = g.opts.Now()
+	line, going := g.lines[j.owner]
+	if len(line) >= personLineMax {
 		g.Unjudged.Add(1)
 		return false
+	}
+	if !going {
+		select {
+		case g.judge <- judged{owner: j.owner}: // a worker for the line
+		default:
+			g.Unjudged.Add(1)
+			return false
+		}
+	}
+	g.lines[j.owner] = append(line, j)
+	return true
+}
+
+// personLine tells the spot of owner what stands in its line. One goroutine at a
+// time has a line. While the spot is at work or the core is away the line waits
+// as it is, and goes on with what it stopped at.
+func (g *Gate) personLine(ctx context.Context, owner string) {
+	for ctx.Err() == nil {
+		g.mu.Lock()
+		line := g.lines[owner]
+		if len(line) == 0 {
+			delete(g.lines, owner)
+			g.mu.Unlock()
+			return
+		}
+		j := line[0]
+		g.mu.Unlock()
+		wait := g.person(ctx, &j)
+		g.mu.Lock()
+		if wait > 0 {
+			g.lines[owner][0] = j
+		} else {
+			g.lines[owner] = g.lines[owner][1:]
+		}
+		g.mu.Unlock()
+		if wait > 0 {
+			time.AfterFunc(wait, func() { g.personLine(ctx, owner) })
+			return
+		}
 	}
 }
 
@@ -141,15 +180,16 @@ func personEvents(j judged, m mark) (out []events.Event) {
 	return out
 }
 
-// person tells the owner's spot of a change or a warning, and the core what the
-// spot reports.
-func (g *Gate) person(ctx context.Context, j judged) {
+// person tells the owner's spot of a change or a warning, and those who look
+// after the laptops what the spot reports. It answers how long to wait before
+// the rest of j is tried again, 0 when j is done with.
+func (g *Gate) person(ctx context.Context, j *judged) (wait time.Duration) {
 	host := j.cur.Host
 	g.mu.Lock()
 	m, known := g.marks[host]
 	g.mu.Unlock()
 	if j.warn == nil && (!known || m.state != j.mark) {
-		return // it changed since: that change is told, with what this one was
+		return 0 // it changed since: that change is told, with what this one was
 	}
 	if j.evs == nil {
 		if w := j.warn; w != nil {
@@ -157,7 +197,7 @@ func (g *Gate) person(ctx context.Context, j judged) {
 				Topic: cmp.Or(partTopic(Part{Kind: w.Kind, Name: w.Part}), cut(strings.TrimSpace(w.Reason), 100), "computer"),
 				Text:  cut("A forecast, every part is ready now: "+strings.Join(strings.Fields(w.Message), " "), 900), At: j.at}}
 		} else {
-			j.evs = personEvents(j, m)
+			j.evs = personEvents(*j, m)
 		}
 	}
 	for ; j.done < len(j.evs); j.done++ {
@@ -166,41 +206,21 @@ func (g *Gate) person(ctx context.Context, j judged) {
 		out, err := g.opts.Person(c, j.owner, host, e)
 		cancel()
 		if err != nil {
-			g.notTold(ctx, j, err)
-			return
+			return g.notTold(ctx, j, err)
 		}
 		j.tries = 0
-		j.likely = max(j.likely, out.Likely)
-		if out.Do != events.Drop {
-			j.kept = true
-			j.unsure = j.unsure || !out.Judged
-		}
+		j.kept = j.kept || out.Do != events.Drop
 		if j.warn == nil {
-			g.personTook(j, e, out)
+			g.personTook(*j, e, out)
 		}
 	}
 	g.Persons.Add(1)
-	if j.warn != nil {
-		g.personWarned(ctx, j)
-		return
+	// What the spot said is of its person: whether they have to hear of it now.
+	// Whether somebody has to act is judged here, as for every laptop.
+	if j.warn == nil || j.kept {
+		g.judgeHere(ctx, *j, false)
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	m, known = g.marks[host]
-	if !known || m.state != j.mark || !m.owed {
-		return // what is owed of an overtaken state goes with the state that stands
-	}
-	m.owed = false
-	g.marks[host] = m
-	g.dirty = true
-	var v *Verdict
-	for _, p := range j.cur.Parts {
-		if !p.Ready {
-			v = &Verdict{Attention: true, Model: personModel, Reason: ruleKind(p.Kind, p.Name)}
-			break
-		}
-	}
-	g.changed = append(g.changed, state(j.cur, j.mark, v, j.wasBad))
+	return 0
 }
 
 // personTook keeps that the owner's spot took one event: what it knows of the
@@ -225,45 +245,23 @@ func (g *Gate) personTook(j judged, e events.Event, out events.Outcome) {
 	g.dirty = true
 }
 
-// personWarned is what those who look after the laptops hear of a warning the
-// owner's spot took. A spot that did not judge it, as when its person wants
-// quiet, says nothing of whether it matters: it is judged here.
-func (g *Gate) personWarned(ctx context.Context, j judged) {
-	if !j.kept {
-		return
-	}
-	if j.unsure {
-		j.owner = ""
-		g.foresee(ctx, j)
-		return
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	v := &Verdict{Attention: j.likely >= 0.5, Reason: ruleKind(j.warn.Kind, j.warn.Part), Model: personModel}
-	if f, ok := g.fores[j.cur.Host]; ok && f.key == warningKey(*j.warn) {
-		f.calm = !v.Attention
-		g.fores[j.cur.Host] = f
-		g.dirty = true
-	}
-	g.changed = append(g.changed, State{Host: j.cur.Host, At: j.cur.At, Forecast: j.warn, Verdict: v})
-}
-
 // notTold is what becomes of j when the owner's spot did not take it: tried
-// again later, and judged here when the person has no spot or the tries are used up.
-func (g *Gate) notTold(ctx context.Context, j judged, why error) {
+// again after the wait it answers, and judged here alone when the person has no
+// spot or the tries are used up.
+func (g *Gate) notTold(ctx context.Context, j *judged, why error) (wait time.Duration) {
 	if j.tries++; !errors.Is(why, ErrNoSpot) && j.tries < personTries {
-		time.AfterFunc(time.Duration(j.tries)*personRetry, func() {
-			if ctx.Err() == nil {
-				g.mu.Lock()
-				defer g.mu.Unlock()
-				g.askPersonLocked(j)
-			}
-		})
-		return
+		return time.Duration(j.tries) * personRetry
 	}
 	if !errors.Is(why, ErrNoSpot) {
 		g.opts.Log.Warn("laptops: an owner's spot was not told; the laptop is judged here", "computer", j.cur.Host, "err", why)
 	}
+	g.judgeHere(ctx, *j, j.fresh)
+	return 0
+}
+
+// judgeHere tells those who look after the laptops of j, judged as any laptop
+// is: a warning, and a state that the owner's spot reported or that is news.
+func (g *Gate) judgeHere(ctx context.Context, j judged, news bool) {
 	j.owner = ""
 	if j.warn != nil {
 		g.foresee(ctx, j)
@@ -272,12 +270,14 @@ func (g *Gate) notTold(ctx context.Context, j judged, why error) {
 	now := g.opts.Now().Unix()
 	g.mu.Lock()
 	m, ok := g.marks[j.cur.Host]
-	if !ok || m.state != j.mark || (!j.fresh && !m.owed) {
-		// Overtaken, or nothing those who look after it do not know.
+	if !ok || m.state != j.mark || (!news && !m.owed) {
+		// Overtaken: what is owed goes with the state that stands. Or nothing they
+		// do not know.
 		g.mu.Unlock()
 		return
 	}
 	m.owed = false
+	j.asked = m.asked
 	ask := g.opts.Decide != nil && !healthy(j.cur) && now-m.asked >= int64(gateJudgeEvery/time.Second)
 	if ask {
 		m.asked = now
@@ -362,7 +362,11 @@ func (g *Gate) syncOwners(ctx context.Context) {
 // subject owner, over the core's route for events that are for one person.
 func (e *Events) Person(ctx context.Context, owner, host string, ev events.Event) (events.Outcome, error) {
 	var out events.Outcome
-	return out, e.people(ctx, e.PersonClient, http.MethodPost, "/events/person", map[string]any{"person": owner, "device": host, "event": ev}, &out)
+	client := e.PersonClient
+	if client == nil {
+		client = e.Client
+	}
+	return out, e.people(ctx, client, http.MethodPost, "/events/person", map[string]any{"person": owner, "device": host, "event": ev}, &out)
 }
 
 // Owners tells the core how the laptops of people stand and answers whose each is.

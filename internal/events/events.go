@@ -61,8 +61,6 @@ type Outcome struct {
 	Why string `json:"why"`
 	// Likely is how likely the model held it that the owner has to hear of it.
 	Likely float64 `json:"likely,omitempty"`
-	// Judged says the model was asked and answered: without it Likely says nothing.
-	Judged bool `json:"judged,omitempty"`
 	// Ask is what the spot is to be asked, so that it tells its owner (Tell).
 	Ask string `json:"ask,omitempty"`
 	// Report is set when those who look after the subject are to be told.
@@ -135,13 +133,12 @@ type seen struct {
 	ID      string  `json:"id"`
 	Dropped bool    `json:"dropped,omitempty"`
 	Likely  float64 `json:"likely,omitempty"`
-	Judged  bool    `json:"judged,omitempty"`
 	Report  *Report `json:"report,omitempty"`
 }
 
 // again is the answer to an event that came before. The owner is not told twice.
 func (x seen) again() Outcome {
-	out := Outcome{Do: Know, Why: "it came before", Likely: x.Likely, Judged: x.Judged, Report: x.Report}
+	out := Outcome{Do: Know, Why: "it came before", Likely: x.Likely, Report: x.Report}
 	if x.Dropped {
 		out.Do = Drop
 	}
@@ -301,7 +298,7 @@ func (b book) clone() book {
 // nothing of the event is known, so it is taken when it comes again.
 func (k *Book) keep(id string, out Outcome, before book) (Outcome, error) {
 	if id != "" {
-		k.b.Seen = append(k.b.Seen, seen{ID: id, Dropped: out.Do == Drop, Likely: out.Likely, Judged: out.Judged, Report: out.Report})
+		k.b.Seen = append(k.b.Seen, seen{ID: id, Dropped: out.Do == Drop, Likely: out.Likely, Report: out.Report})
 		if n := len(k.b.Seen) - maxIDs; n > 0 {
 			k.b.Seen = k.b.Seen[n:]
 		}
@@ -351,7 +348,7 @@ func (k *Book) judge(ctx context.Context, e Event, was, is *known, now time.Time
 		}
 		return Outcome{Do: Know, Why: "not judged"}
 	}
-	out := Outcome{Do: Know, Likely: likely, Judged: true, Why: "the person does not need to hear of it now"}
+	out := Outcome{Do: Know, Likely: likely, Why: "the person does not need to hear of it now"}
 	if likely >= k.o.Threshold {
 		out.Do, out.Why = Tell, "the person needs to hear of it"
 	}

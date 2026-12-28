@@ -172,7 +172,11 @@ type Gate struct {
 	changed []State
 	fores   map[string]fore   // the laptops that warned of themselves
 	owners  map[string]string // whose a laptop is, as the core says (person.go)
-	taken   uint64            // counts the laptops taken over while this runs
+	// lines is what each person's spot is still to be told, the oldest first, and
+	// has a person while a worker or a wait has their line: a spot takes one event
+	// at a time, and in the order things happened (person.go).
+	lines map[string][]judged
+	taken uint64 // counts the laptops taken over while this runs
 	// synced is when the core was last asked whose the laptops are, unix seconds,
 	// and syncWait how long that stands; 0 asks again at once.
 	synced, syncWait int64
@@ -229,11 +233,9 @@ type judged struct {
 	at time.Time
 	// evs is what the owner's spot is told, made once, and done how many it took,
 	// so a try after a failure goes on where the last one ended.
-	evs    []events.Event
-	done   int
-	likely float64
-	unsure bool // the spot kept one without judging it
-	kept   bool // the spot did not drop all of them
+	evs  []events.Event
+	done int
+	kept bool // the spot did not drop all of them
 }
 
 // NewGate returns a Gate; Start runs it.
@@ -256,7 +258,7 @@ func NewGate(o GateOptions) *Gate {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, owners: map[string]string{}, judge: make(chan judged, gateQueue)}
+	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, owners: map[string]string{}, lines: map[string][]judged{}, judge: make(chan judged, gateQueue)}
 	g.load()
 	return g
 }
@@ -530,7 +532,7 @@ func (g *Gate) Observe(r Report) {
 	if owner != "" && fresh {
 		g.synced = 0
 	}
-	if owned && g.askPersonLocked(judged{cur: r, mark: m, wasBad: wasBad, asked: old.asked, owner: owner, fresh: fresh, at: now}) {
+	if owned && g.askPersonLocked(judged{cur: r, mark: m, wasBad: wasBad, asked: old.asked, owner: owner, fresh: fresh}) {
 		g.mu.Unlock()
 		g.Changes.Add(1)
 		return
@@ -795,7 +797,7 @@ func (g *Gate) Start(ctx context.Context) error {
 					case j := <-g.judge:
 						switch {
 						case j.owner != "":
-							g.person(ctx, j)
+							g.personLine(ctx, j.owner)
 						case j.warn != nil:
 							g.foresee(ctx, j)
 						default:

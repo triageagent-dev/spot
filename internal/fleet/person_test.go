@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,12 +49,19 @@ func work(g *Gate) {
 	for len(g.judge) > 0 {
 		switch j := <-g.judge; {
 		case j.owner != "":
-			g.person(context.Background(), j)
+			g.personLine(context.Background(), j.owner)
 		case j.warn != nil:
 			g.foresee(context.Background(), j)
 		default:
 			g.decide(context.Background(), j)
 		}
+	}
+}
+
+// again goes on with every line that waits, as the end of its wait does.
+func again(g *Gate) {
+	for owner := range g.lines {
+		g.personLine(context.Background(), owner)
 	}
 }
 
@@ -87,7 +96,7 @@ func TestGate_AnOwnersSpotIsToldInPlaceOfTheModel(t *testing.T) {
 	if got := spot.took(); got != "github:ann|laptop lap|volume disk0|1 GB free of 476 GB|problem" {
 		t.Fatalf("a problem: %q", got)
 	}
-	if len(it) != 1 || it[0].Verdict == nil || !it[0].Verdict.Attention || it[0].Verdict.Reason != "storage" {
+	if len(it) != 1 || it[0].Verdict == nil || !it[0].Verdict.Attention || it[0].Verdict.Model == "the owner's spot" {
 		t.Fatalf("those who look after it: %+v", it)
 	}
 	// What the spot was told outlives this run.
@@ -108,7 +117,7 @@ func TestGate_AnOwnersSpotIsToldInPlaceOfTheModel(t *testing.T) {
 		t.Fatalf("a new owner: %q", got)
 	}
 	// A warning: the spot's word goes with it.
-	spot.out = events.Outcome{Do: events.Know, Likely: 0.1, Judged: true}
+	spot.out = events.Outcome{Do: events.Know, Likely: 0.1}
 	told = nil
 	g.Warn("lap", Warning{Kind: "volume", Part: "disk0", Reason: "r", Message: "full in 9 days"})
 	work(g)
@@ -116,11 +125,11 @@ func TestGate_AnOwnersSpotIsToldInPlaceOfTheModel(t *testing.T) {
 	if got := spot.took(); !strings.Contains(got, "|volume disk0|A forecast, every part is ready now: full in 9 days") {
 		t.Fatalf("a warning: %q", got)
 	}
-	if len(told) != 1 || told[0].Verdict.Attention {
+	if len(told) != 1 || told[0].Forecast == nil || (told[0].Verdict != nil && told[0].Verdict.Model == "the owner's spot") {
 		t.Fatalf("a warning, to those who look after it: %+v", told)
 	}
-	if model.asked != 0 {
-		t.Fatalf("the decision model was asked here %d times", model.asked)
+	if model.asked == 0 {
+		t.Fatal("what those who look after it hear was not judged here")
 	}
 }
 
@@ -143,21 +152,23 @@ func TestGate_ALaptopIsJudgedHereWithoutAnOwnersSpot(t *testing.T) {
 	spot.err = errors.New("at work")
 	g.setOwner("two", "github:ann")
 	g.Observe(laptop("two", false))
-	j := <-g.judge
-	g.person(context.Background(), j)
+	work(g)
 	if model.asked != 2 {
 		t.Fatal("judged here at the first failure")
 	}
-	j.tries = personTries - 1
-	g.person(context.Background(), j)
-	if model.asked != 3 {
-		t.Fatal("not judged here after the last try")
+	g.lines["github:ann"][0].tries = personTries - 1
+	again(g)
+	if model.asked != 3 || len(g.lines) != 0 {
+		t.Fatalf("not judged here after the last try: %d, %v", model.asked, g.lines)
 	}
 	// A change that another one has overtaken is not told.
+	g.setOwner("three", "github:ann")
+	g.Observe(laptop("three", false))
+	work(g)
 	spot.err = nil
-	g.Observe(laptop("two", true))
-	g.person(context.Background(), j)
-	if got := spot.took(); got != "" {
+	g.Observe(laptop("three", true))
+	again(g)
+	if got := spot.took(); strings.Contains(got, "problem") || strings.Count(got, "\n") != 0 {
 		t.Fatalf("an overtaken change: %q", got)
 	}
 }
@@ -200,7 +211,7 @@ func TestGate_ALaptopGivenBackIsJudgedHereAgain(t *testing.T) {
 	g.SetOwners(nil, before) // read before the laptop was taken over
 	g.Observe(laptop("lap", false))
 	work(g)
-	if model.asked != 0 || spot.took() == "" {
+	if model.asked > 1 || spot.took() == "" {
 		t.Fatal("an old list took the laptop back")
 	}
 	// A new run knows it before the core gives the list.
@@ -213,7 +224,7 @@ func TestGate_ALaptopGivenBackIsJudgedHereAgain(t *testing.T) {
 	}
 	g.SetOwners(map[string]string{"other": "github:bob"}, g.Taken())
 	g.flushChanged()
-	told = nil
+	told, model.asked = nil, 0
 	g.Observe(laptop("lap", false))
 	work(g)
 	g.flushChanged()
@@ -289,15 +300,12 @@ func TestGate_AReportOfSeveralEventsGoesOnWhereItStopped(t *testing.T) {
 		}})
 	g.setOwner("lap", "github:ann")
 	g.Observe(twoDown("lap"))
-	j := <-g.judge
-	g.person(t.Context(), j)
+	work(g)
 	if len(got) != 2 || len(g.marks["lap"].told) != 1 || !g.marks["lap"].owed {
 		t.Fatalf("%q, mark %+v", got, g.marks["lap"])
 	}
-	// As the try after the wait has it.
 	busy = false
-	j.evs, j.done = personEvents(j, mark{}), 2
-	g.person(t.Context(), j)
+	again(g)
 	g.flushChanged()
 	if len(got) != 3 || !strings.HasSuffix(got[2], "volume disk0") || len(told) != 1 || !told[0].Verdict.Attention || g.marks["lap"].owed {
 		t.Fatalf("%q, told %+v", got, told)
@@ -429,5 +437,70 @@ func TestGate_TheCoreHearsHowThePeoplesLaptopsStand(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	if sync() != 0 {
 		t.Fatal("asked such a core every minute")
+	}
+}
+
+// A spot at work for one event hears the next one after it, never before: what is
+// new would make what waits an old word.
+func TestGate_AOneSpotHearsInOrder(t *testing.T) {
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	var got []events.Event
+	var g *Gate
+	busy, at := true, 0
+	g = NewGate(GateOptions{Now: func() time.Time { now = now.Add(time.Millisecond); return now },
+		Person: func(_ context.Context, _, _ string, e events.Event) (events.Outcome, error) {
+			if at++; busy {
+				return events.Outcome{}, errors.New("at work")
+			}
+			got = append(got, e)
+			return events.Outcome{Do: events.Know}, nil
+		}})
+	g.setOwner("one", "github:ann")
+	g.setOwner("two", "github:ann")
+	g.Observe(laptop("one", false))
+	work(g)
+	g.Warn("two", Warning{Kind: "volume", Part: "disk0", Reason: "r", Message: "full soon"})
+	g.Observe(laptop("two", false))
+	work(g)
+	if at != 1 {
+		t.Fatalf("a spot at work was asked %d times", at)
+	}
+	busy = false
+	again(g)
+	for i := 1; i < len(got); i++ {
+		if got[i].At.Before(got[i-1].At) {
+			t.Fatalf("out of order: %+v", got)
+		}
+	}
+	if len(got) != 5 || got[0].Subject != "laptop one" || got[4].Subject != "laptop two" || !got[4].Problem || len(g.lines) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Run with -race: many laptops of one person at once, one event at a time.
+func TestGate_OneSpotHasOneWorker(t *testing.T) {
+	var in, most, n atomic.Int64
+	g := NewGate(GateOptions{Person: func(context.Context, string, string, events.Event) (events.Outcome, error) {
+		most.Store(max(most.Load(), in.Add(1)))
+		time.Sleep(time.Millisecond)
+		in.Add(-1)
+		n.Add(1)
+		return events.Outcome{Do: events.Know}, nil
+	}})
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = g.Start(ctx) }()
+	for i := range 40 {
+		host := fmt.Sprintf("lap-%d", i)
+		g.setOwner(host, "github:ann")
+		g.Observe(laptop(host, true))
+	}
+	for i := 0; n.Load() < 40 && i < 500; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	<-done
+	if n.Load() != 40 || most.Load() != 1 {
+		t.Fatalf("%d events, %d at once", n.Load(), most.Load())
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -26,7 +27,11 @@ func handoverCommand(args []string, in io.Reader, out, errs io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	_, _ = fmt.Fprint(out, "The pass from the app: ")
+	if f, ok := in.(*os.File); ok {
+		if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+			_, _ = fmt.Fprint(out, "The pass from the app: ") // somebody types it
+		}
+	}
 	line, err := bufio.NewReader(io.LimitReader(in, 256)).ReadString('\n')
 	if err != nil && line == "" {
 		_, _ = fmt.Fprintln(errs, "handover: no pass was given")
