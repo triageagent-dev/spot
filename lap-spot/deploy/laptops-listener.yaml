@@ -58,6 +58,39 @@ spec:
           key: /run/laptops-tls/tls.key
           root: /run/laptops-tls/ca.crt
         routes:
+        # One route like this for each team: a lap-spot names its workspace, and the
+        # report goes to that workspace's laptops spot, which checks the certificate.
+        - name: laptops-<team>
+          matches:
+          - path:
+              exact: /opentelemetry.proto.collector.metrics.v1.MetricsService/Export
+            headers:
+            - name: x-laptop-workspace
+              value:
+                exact: <workspace id>
+          - path:
+              exact: /opentelemetry.proto.collector.logs.v1.LogsService/Export
+            headers:
+            - name: x-laptop-workspace
+              value:
+                exact: <workspace id>
+          policies:
+            requestHeaderModifier:
+              set:
+                ate-target-actor: <atespace>/<laptops-spot-actor>
+              remove:
+              - authorization
+          backends:
+          - host: atenet-router.ate-system.svc:443
+            policies:
+              backendTLS:
+                cert: /run/podcert/credential-bundle.pem
+                key: /run/podcert/credential-bundle.pem
+                root: /run/podcert/ca.pem
+                hostname: atenet-router.ate-system.svc
+              http:
+                version: HTTP/2.0
+        # A lap-spot older than 3.6.1 names no workspace.
         - name: laptops
           matches:
           - path:

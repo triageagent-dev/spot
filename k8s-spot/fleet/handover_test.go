@@ -5,6 +5,7 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -98,6 +99,12 @@ func TestTheComputerIsHandedOverAtTheSocket(t *testing.T) {
 		if got := ask(pass); !strings.Contains(got, want) {
 			t.Errorf("%q: %q, want %q", pass, got, want)
 		}
+	}
+	if err := AskHandover(t.Context(), sock, testPass("away")); !errors.Is(err, ErrTryAgain) {
+		t.Errorf("a spot that is away: %v, want one to try again", err)
+	}
+	if err := AskHandover(t.Context(), sock, testPass("old")); errors.Is(err, ErrTryAgain) {
+		t.Errorf("a refusal is to be tried again: %v", err)
 	}
 	count := func() int { signed.mu.Lock(); defer signed.mu.Unlock(); return signed.names["lap-1"] }
 	// Whoever connects and says nothing holds the socket for a short while only.

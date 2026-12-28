@@ -10,11 +10,14 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -33,6 +36,10 @@ const (
 	ProofCertHeader = "x-laptop-certificate"
 	// ProofHeader carries the signature: t=<unix seconds>,s=<base64>.
 	ProofHeader = "x-laptop-proof"
+	// WorkspaceHeader names the workspace of the laptop's certificate, for the
+	// gateway to find that workspace's spot by. Nothing believes it: the spot
+	// goes by the certificate, and refuses that of another workspace.
+	WorkspaceHeader = "x-laptop-workspace"
 	// proofDomain is the fixed word the signature is made over, so a
 	// signature made for anything else never passes.
 	proofDomain = "triage-laptop-report-v1"
@@ -62,6 +69,24 @@ func Prove(leafDER []byte, key crypto.Signer, body []byte, at time.Time) (cert, 
 	return ":" + base64.StdEncoding.EncodeToString(leafDER) + ":",
 		"t=" + strconv.FormatInt(at.Unix(), 10) + ",s=" + base64.StdEncoding.EncodeToString(sig), nil
 }
+
+// certWorkspace is the workspace a laptop's certificate was issued for, empty
+// for a certificate that names none.
+func certWorkspace(leafDER []byte) string {
+	leaf, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		return ""
+	}
+	for _, u := range leaf.URIs {
+		if ws, ok := strings.CutPrefix(u.Opaque, "tenant/"); ok && u.Scheme == "triage" && workspaceForm.MatchString(ws) {
+			return ws
+		}
+	}
+	return ""
+}
+
+// workspaceForm keeps what goes into the header plain.
+var workspaceForm = regexp.MustCompile(`^[A-Za-z0-9._-]{1,253}$`)
 
 // ReportBody is the bytes of a request that the signature covers. The
 // server decodes the request and encodes it again with deterministic map
@@ -99,5 +124,8 @@ func (e *Exporter) sign(ctx context.Context, method string, req, reply any, cc *
 		return err
 	}
 	ctx = metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof)
+	if ws := certWorkspace(pair.Certificate[0]); ws != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, WorkspaceHeader, ws)
+	}
 	return invoker(ctx, method, req, reply, cc, opts...)
 }
