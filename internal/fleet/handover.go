@@ -43,7 +43,7 @@ func passOf(req *collectorlogs.ExportLogsServiceRequest) (string, bool) {
 
 // handover gives the laptop to the person whose pass it sent.
 func (s *Server) handover(ctx context.Context, name, pass string) error {
-	refused := status.Error(codes.FailedPrecondition, "the pass is not good, or your spot is off: get a new one in the app")
+	refused := status.Error(codes.FailedPrecondition, "not taken over: the pass is not good any more, your spot is off, or the laptop is another person's")
 	if s.TakeOver == nil {
 		return status.Error(codes.Unimplemented, "laptops are not handed over here")
 	}

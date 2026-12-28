@@ -74,7 +74,7 @@ func main() {
 		runOTLPCert()
 	}
 	if len(os.Args) > 1 && os.Args[1] == "handover" {
-		os.Exit(handoverCommand(os.Stdin, os.Stdout, os.Stderr, fleet.HandoverSocket()))
+		os.Exit(handoverCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	var modes modeList
 	var nodeExporterCgroupRoot string

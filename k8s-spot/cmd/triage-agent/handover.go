@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -18,7 +19,13 @@ import (
 // it over to a spot of their own with a pass from the app. The pass is read
 // from the input and not taken as an argument, which others on the computer
 // can see. It returns the process exit code.
-func handoverCommand(in io.Reader, out, errs io.Writer, socket string) int {
+func handoverCommand(args []string, in io.Reader, out, errs io.Writer) int {
+	fs := flag.NewFlagSet("handover", flag.ContinueOnError)
+	fs.SetOutput(errs)
+	socket := fs.String("socket", fleet.HandoverSocket(), "where the program takes the pass, when it runs with another --export-otlp-handover-socket")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 	_, _ = fmt.Fprint(out, "The pass from the app: ")
 	line, err := bufio.NewReader(io.LimitReader(in, 256)).ReadString('\n')
 	if err != nil && line == "" {
@@ -27,7 +34,7 @@ func handoverCommand(in io.Reader, out, errs io.Writer, socket string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if err := fleet.AskHandover(ctx, socket, strings.TrimSpace(line)); err != nil {
+	if err := fleet.AskHandover(ctx, *socket, strings.TrimSpace(line)); err != nil {
 		_, _ = fmt.Fprintln(errs, "handover:", err)
 		return 1
 	}

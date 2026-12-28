@@ -61,7 +61,7 @@ the laptop, without administrator rights:
 triage-spot handover
 ```
 
-(`triage-agent handover` on Linux.) The pass is good for ten minutes and one laptop. The
+(`triage-agent handover` on Linux, `& "$env:ProgramFiles\triage-spot\triage-spot.exe" handover` in PowerShell on Windows.) The pass is good for ten minutes and one laptop. The
 program sends it to the shared spot signed with the laptop's key, so only somebody who is
 signed in and at the laptop can take it over.
 

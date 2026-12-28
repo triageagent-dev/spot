@@ -61,6 +61,8 @@ type Outcome struct {
 	Why string `json:"why"`
 	// Likely is how likely the model held it that the owner has to hear of it.
 	Likely float64 `json:"likely,omitempty"`
+	// Judged says the model was asked and answered: without it Likely says nothing.
+	Judged bool `json:"judged,omitempty"`
 	// Ask is what the spot is to be asked, so that it tells its owner (Tell).
 	Ask string `json:"ask,omitempty"`
 	// Report is set when those who look after the subject are to be told.
@@ -117,13 +119,33 @@ type Book struct {
 }
 
 type book struct {
-	Known []known  `json:"known"`
-	IDs   []string `json:"ids,omitempty"`
-	Day   string   `json:"day,omitempty"`
-	Asked int      `json:"asked,omitempty"`
-	Told  int      `json:"told,omitempty"`
+	Known []known `json:"known"`
+	// Seen is the last events that came with an ID, and what was answered.
+	Seen  []seen `json:"seen,omitempty"`
+	Day   string `json:"day,omitempty"`
+	Asked int    `json:"asked,omitempty"`
+	Told  int    `json:"told,omitempty"`
 	// Quiet is what the owner does not want to be told of.
 	Quiet []quiet `json:"quiet,omitempty"`
+}
+
+// seen is an event that came, with what its sender is told again when it asks
+// again because the answer was lost.
+type seen struct {
+	ID      string  `json:"id"`
+	Dropped bool    `json:"dropped,omitempty"`
+	Likely  float64 `json:"likely,omitempty"`
+	Judged  bool    `json:"judged,omitempty"`
+	Report  *Report `json:"report,omitempty"`
+}
+
+// again is the answer to an event that came before. The owner is not told twice.
+func (x seen) again() Outcome {
+	out := Outcome{Do: Know, Why: "it came before", Likely: x.Likely, Judged: x.Judged, Report: x.Report}
+	if x.Dropped {
+		out.Do = Drop
+	}
+	return out
 }
 
 // quiet is a subject, or with Topic one side of it.
@@ -213,19 +235,20 @@ func (k *Book) Take(ctx context.Context, e Event) (Outcome, error) {
 		k.b.Day, k.b.Asked, k.b.Told = day, 0, 0
 	}
 	if e.ID != "" {
-		for _, id := range k.b.IDs {
-			if id == e.ID {
-				return Outcome{Do: Drop, Why: "it came before"}, nil
+		for _, x := range k.b.Seen {
+			if x.ID == e.ID {
+				return x.again(), nil
 			}
 		}
 	}
+	before := k.b.clone()
 	was := k.find(e.Subject, e.Topic)
 	if was != nil && e.At.Before(was.At) {
 		return Outcome{Do: Drop, Why: "a later one is known"}, nil
 	}
 	if was != nil && was.Problem == e.Problem && was.Text == e.Text {
 		was.At = e.At
-		return Outcome{Do: Drop, Why: "nothing changed"}, k.save(e.ID)
+		return k.keep(e.ID, Outcome{Do: Drop, Why: "nothing changed"}, before)
 	}
 
 	is := known{Subject: e.Subject, Topic: e.Topic, Text: e.Text, Problem: e.Problem, Since: e.At, At: e.At}
@@ -255,16 +278,40 @@ func (k *Book) Take(ctx context.Context, e Event) (Outcome, error) {
 		k.b.Known = append(k.b.Known, is)
 	}
 	k.trim(now)
-	return out, k.save(e.ID)
+	return k.keep(e.ID, out, before)
 }
 
 // gone forgets all that is kept of subject.
 func (k *Book) gone(subject string) (Outcome, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	before := k.b.clone()
 	k.b.Known = slices.DeleteFunc(k.b.Known, func(x known) bool { return x.Subject == subject })
 	k.b.Quiet = slices.DeleteFunc(k.b.Quiet, func(q quiet) bool { return strings.EqualFold(q.Subject, subject) })
-	return Outcome{Do: Drop, Why: "it is no longer the person's"}, k.save("")
+	return k.keep("", Outcome{Do: Drop, Why: "it is no longer the person's"}, before)
+}
+
+// clone is a copy that a change of b does not reach.
+func (b book) clone() book {
+	b.Known, b.Seen, b.Quiet = slices.Clone(b.Known), slices.Clone(b.Seen), slices.Clone(b.Quiet)
+	return b
+}
+
+// keep writes what is known, with the answer to the event id. When it cannot,
+// nothing of the event is known, so it is taken when it comes again.
+func (k *Book) keep(id string, out Outcome, before book) (Outcome, error) {
+	if id != "" {
+		k.b.Seen = append(k.b.Seen, seen{ID: id, Dropped: out.Do == Drop, Likely: out.Likely, Judged: out.Judged, Report: out.Report})
+		if n := len(k.b.Seen) - maxIDs; n > 0 {
+			k.b.Seen = k.b.Seen[n:]
+		}
+	}
+	if err := k.save(); err != nil {
+		k.b = before
+		return Outcome{}, err
+	}
+	k.show()
+	return out, nil
 }
 
 // judge says what is done with an event that says something new.
@@ -304,7 +351,7 @@ func (k *Book) judge(ctx context.Context, e Event, was, is *known, now time.Time
 		}
 		return Outcome{Do: Know, Why: "not judged"}
 	}
-	out := Outcome{Do: Know, Likely: likely, Why: "the person does not need to hear of it now"}
+	out := Outcome{Do: Know, Likely: likely, Judged: true, Why: "the person does not need to hear of it now"}
 	if likely >= k.o.Threshold {
 		out.Do, out.Why = Tell, "the person needs to hear of it"
 	}
@@ -366,6 +413,7 @@ func (k *Book) SetQuiet(subject, topic string, on bool) error {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	before := k.b.clone()
 	kept := k.b.Quiet[:0]
 	for _, x := range k.b.Quiet {
 		if !strings.EqualFold(x.Subject, q.Subject) || !strings.EqualFold(x.Topic, q.Topic) {
@@ -374,20 +422,16 @@ func (k *Book) SetQuiet(subject, topic string, on bool) error {
 	}
 	if k.b.Quiet = kept; on {
 		if len(kept) >= maxKept {
+			k.b = before
 			return errors.New("too many are quiet already")
 		}
 		k.b.Quiet = append(kept, q)
 	}
-	return k.save("")
+	_, err := k.keep("", Outcome{}, before)
+	return err
 }
 
-func (k *Book) save(id string) error {
-	defer k.show()
-	if id != "" {
-		if k.b.IDs = append(k.b.IDs, id); len(k.b.IDs) > maxIDs {
-			k.b.IDs = k.b.IDs[len(k.b.IDs)-maxIDs:]
-		}
-	}
+func (k *Book) save() error {
 	if k.o.File == "" {
 		return nil
 	}

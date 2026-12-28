@@ -164,7 +164,7 @@ func TestOrderAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := take(t, again, e); out.Do != Drop {
+	if out := take(t, again, e); out.Do == Tell || out.Ask != "" {
 		t.Errorf("sent twice, across a restart: %+v", out)
 	}
 	if out := take(t, again, Event{ID: "0", Subject: "s", Topic: "t", Text: "well", At: c.t.Add(-time.Hour)}); out.Do != Drop || !strings.Contains(again.Brief(), "PROBLEM") {
@@ -203,5 +203,40 @@ func TestWhatIsGoneIsForgotten(t *testing.T) {
 	}
 	if _, err := b.Take(context.Background(), Event{Gone: true}); !errors.Is(err, ErrBad) {
 		t.Fatalf("nothing named: %v", err)
+	}
+}
+
+// A sender that lost the answer asks again: it gets what it needs of the answer,
+// and the owner is not told twice.
+func TestTheAnswerToAnEventThatCameBefore(t *testing.T) {
+	b, _ := openBook(t, &model{yes: 0.9})
+	e := Event{ID: "1", Subject: "laptop studio", Topic: "disk", Text: "Disk is full.", Problem: true, Report: true}
+	first := take(t, b, e)
+	again := take(t, b, e)
+	if first.Do != Tell || again.Do != Know || again.Ask != "" || again.Report == nil || !again.Report.Problem || !again.Judged || again.Likely != 0.9 {
+		t.Fatalf("first %+v, again %+v", first, again)
+	}
+	e.ID = "2"
+	take(t, b, e)
+	if out := take(t, b, e); out.Do != Drop {
+		t.Fatalf("nothing changed, asked again: %+v", out)
+	}
+}
+
+// An event that could not be written is not known, and is taken when it comes again.
+func TestAnEventThatWasNotKeptIsTakenAgain(t *testing.T) {
+	b, _ := openBook(t, &model{yes: 0.9})
+	file := b.o.File
+	b.o.File = "/dev/null/x"
+	e := Event{ID: "1", Subject: "laptop studio", Topic: "disk", Text: "Disk is full.", Problem: true, Report: true}
+	if _, err := b.Take(context.Background(), e); err == nil {
+		t.Fatal("no error")
+	}
+	if b.Brief() != "" {
+		t.Fatalf("known: %s", b.Brief())
+	}
+	b.o.File = file
+	if out := take(t, b, e); out.Do != Tell || out.Report == nil {
+		t.Fatalf("%+v", out)
 	}
 }

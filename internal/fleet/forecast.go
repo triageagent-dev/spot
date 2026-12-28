@@ -95,7 +95,7 @@ func (g *Gate) Warn(host string, w Warning) {
 	}
 	g.mu.Unlock()
 	g.Forecasts.Add(1)
-	j := judged{cur: Report{Host: host, At: now}, warn: &w}
+	j := judged{cur: Report{Host: host, At: now}, warn: &w, at: now}
 	g.mu.Lock()
 	j.owner = g.ownerLocked(host)
 	asked := j.owner != "" && g.askPersonLocked(j)

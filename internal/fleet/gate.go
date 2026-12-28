@@ -75,6 +75,10 @@ type GateOptions struct {
 	// which decides about it in place of Decide. ErrNoSpot is its answer for a
 	// person without one: then the laptop is judged here, as one with no owner.
 	Person func(ctx context.Context, owner, host string, e events.Event) (events.Outcome, error)
+	// Owners, when set, tells the core how the laptops stand that people took over
+	// and answers whose each laptop is. It is called when one of them changed and
+	// once a minute while reports come. ErrNoSpot is a core that hands none over.
+	Owners func(ctx context.Context, mine map[string]Owned) (map[string]string, error)
 	// Usage, when set, is told once a minute what the calls of the decision
 	// model cost since it was last told, and answers whether the core holds
 	// further calls (the workspace's allowance for the day is used up). What
@@ -115,6 +119,9 @@ type mark struct {
 	// was last told are not ready (person.go).
 	owner string
 	told  []string
+	// owed says the owner's spot reported something of this laptop that those
+	// who look after it were not told yet.
+	owed bool
 }
 
 // Attention is what needs attention among the computers of an instance: how
@@ -166,9 +173,12 @@ type Gate struct {
 	fores   map[string]fore   // the laptops that warned of themselves
 	owners  map[string]string // whose a laptop is, as the core says (person.go)
 	taken   uint64            // counts the laptops taken over while this runs
-	spend   spend
-	judge   chan judged
-	dirty   bool // the marks changed since they were last written to File
+	// synced is when the core was last asked whose the laptops are, unix seconds,
+	// and syncWait how long that stands; 0 asks again at once.
+	synced, syncWait int64
+	spend            spend
+	judge            chan judged
+	dirty            bool // the marks changed since they were last written to File
 	// roomMade is when a full instance last swept for room.
 	roomMade time.Time
 	// toldState is when the group's state was last told; only Start's own
@@ -211,6 +221,19 @@ type judged struct {
 	// owner is set when the owner's spot is asked first, tries how often it was.
 	owner string
 	tries int
+	// fresh says the state is new, or due to be told whole again: without it the
+	// report is only for an owner's spot that does not know the laptop.
+	fresh bool
+	// at is when it was queued, by this instance's clock: the laptop's own may be
+	// another. What the owner's spot is told is put in order by it.
+	at time.Time
+	// evs is what the owner's spot is told, made once, and done how many it took,
+	// so a try after a failure goes on where the last one ended.
+	evs    []events.Event
+	done   int
+	likely float64
+	unsure bool // the spot kept one without judging it
+	kept   bool // the spot did not drop all of them
 }
 
 // NewGate returns a Gate; Start runs it.
@@ -463,8 +486,9 @@ func (g *Gate) Observe(r Report) {
 	}
 	owner := g.ownerLocked(r.Host)
 	// An owner's spot is told of a change, and of the laptop itself once.
+	fresh := !known || old.state != m || now.Unix()-old.whole >= int64(g.opts.Whole/time.Second)
 	owned := owner != "" && (!known || old.state != m || old.owner != owner)
-	if known && !owned && old.state == m && now.Unix()-old.whole < int64(g.opts.Whole/time.Second) {
+	if !owned && !fresh {
 		if now.Unix()-old.seen >= int64(liveWindow/time.Second)/2 {
 			// Kept in File now and then, so a run after this one knows who
 			// reported lately and forgets the silent ones in time.
@@ -480,7 +504,10 @@ func (g *Gate) Observe(r Report) {
 		return
 	}
 	wasBad := known && old.bad
-	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked, seen: now.Unix(), owner: old.owner, told: old.told}
+	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked, seen: now.Unix(), owner: old.owner, told: old.told, owed: old.owed}
+	if !fresh {
+		next.whole = old.whole
+	}
 	if next.bad {
 		next.why, next.since, next.note = g.kindOf(r), now.Unix(), noteOf(r)
 		if wasBad && old.since != 0 {
@@ -500,10 +527,17 @@ func (g *Gate) Observe(r Report) {
 	if next.bad {
 		delete(g.fores, r.Host)
 	}
-	if owned && g.askPersonLocked(judged{cur: r, mark: m, wasBad: wasBad, asked: old.asked, owner: owner}) {
+	if owner != "" && fresh {
+		g.synced = 0
+	}
+	if owned && g.askPersonLocked(judged{cur: r, mark: m, wasBad: wasBad, asked: old.asked, owner: owner, fresh: fresh, at: now}) {
 		g.mu.Unlock()
 		g.Changes.Add(1)
 		return
+	}
+	if !fresh {
+		g.mu.Unlock()
+		return // there was no room, and nothing is new: the next report tries again
 	}
 	// A verdict is asked when a part is not ready and that state is new. A
 	// computer whose parts are all ready again needs no judging.
@@ -642,7 +676,7 @@ func (g *Gate) save() {
 		out.Owed = &savedUsage{Model: o.Model, Calls: o.Calls, Input: o.Input, Output: o.Output}
 	}
 	for h, m := range g.marks {
-		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen, Owner: m.owner, Told: m.told}
+		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen, Owner: m.owner, Told: m.told, Owed: m.owed}
 	}
 	for h, f := range g.fores {
 		out.Fores[h] = savedFore{Key: f.key, Reason: f.reason, At: f.at, Calm: f.calm}
@@ -682,7 +716,7 @@ func (g *Gate) load() {
 		}
 	}
 	for h, m := range in.Marks {
-		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: max(m.Seen, m.Whole), owner: m.Owner, told: m.Told}
+		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: max(m.Seen, m.Whole), owner: m.Owner, told: m.Told, owed: m.Owed}
 		if m.Owner != "" {
 			g.owners[h] = m.Owner // until the core gives its list
 		}
@@ -732,6 +766,7 @@ type savedMark struct {
 	Seen  int64    `json:"e,omitempty"`
 	Owner string   `json:"o,omitempty"`
 	Told  []string `json:"t,omitempty"`
+	Owed  bool     `json:"d,omitempty"`
 }
 
 // savedFore is a laptop's warning as File holds it.
@@ -797,6 +832,7 @@ func (g *Gate) Start(ctx context.Context) error {
 			return nil
 		case <-changed.C:
 			g.flushChanged()
+			g.syncOwners(ctx)
 			if g.Reports.Load() != heard && g.opts.Now().Unix()-last >= int64(gateHeardEvery/time.Second) {
 				everyMinute()
 				minute.Reset(gateHeardEvery)
