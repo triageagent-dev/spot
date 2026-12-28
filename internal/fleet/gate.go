@@ -280,11 +280,26 @@ func (g *Gate) forgetSilentLocked() {
 	gone := g.opts.Now().Add(-g.opts.ForgetAfter).Unix()
 	for host, m := range g.marks {
 		if max(m.seen, m.whole) < gone {
-			delete(g.marks, host)
-			delete(g.fores, host)
-			delete(g.owners, host)
-			g.Forgotten.Add(1)
-			g.dirty = true
+			g.forgetLocked(host)
+		}
+	}
+}
+
+func (g *Gate) forgetLocked(host string) {
+	delete(g.marks, host)
+	delete(g.fores, host)
+	delete(g.owners, host)
+	g.Forgotten.Add(1)
+	g.dirty = true
+}
+
+// Forget drops the computers of hosts: they were revoked and report no more.
+func (g *Gate) Forget(hosts []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, host := range hosts {
+		if _, known := g.marks[host]; known {
+			g.forgetLocked(host)
 		}
 	}
 }

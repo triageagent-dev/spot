@@ -131,13 +131,17 @@ func ParseRoots(b64 string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// SetRevoked replaces the list of revoked laptops; an empty list is a list.
+// SetRevoked replaces the list of revoked laptops, which the gate forgets; an
+// empty list is a list.
 func (s *Server) SetRevoked(names []string) {
 	m := make(map[string]struct{}, len(names))
 	for _, n := range names {
 		m[n] = struct{}{}
 	}
 	s.revoked.Store(&m)
+	if s.Gate != nil {
+		s.Gate.Forget(names)
+	}
 	s.listedOnce.Do(func() { close(s.wait()) })
 }
 

@@ -203,7 +203,12 @@ func TestServer_ARevocationAfterTheCertificateCheckStillHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.Gate.Observe(Report{Host: "lap-1", At: time.Now()})
+	srv.Gate.Observe(Report{Host: "lap-2", At: time.Now()})
 	srv.SetRevoked([]string{"lap-1"})
+	if n := srv.Gate.Len(); n != 1 {
+		t.Fatalf("%d laptops known after one of two was revoked", n)
+	}
 	if _, err := srv.signed(context.Background(), id, []string{proof}, []byte("report")); err == nil {
 		t.Fatal("a laptop revoked after the certificate was checked was taken")
 	}
