@@ -710,6 +710,11 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			}
 		}
 	}()
+	// The spot sets itself up when the core's first request comes, which may be
+	// the one for the list: that is answered from the start.
+	l.SetControl(withLaptops(gate, func(_ context.Context, c triggers.Control) triggers.ControlResult {
+		return triggers.ControlResult{ID: c.ID, Msg: "this spot is starting: try again"}
+	}))
 	return gate, srv.Handler(next), nil
 }
 
