@@ -8,6 +8,8 @@ import (
 	"time"
 
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+
+	"github.com/triageagent-dev/spot/internal/decide"
 )
 
 // Warning is what a laptop says of itself ahead of a part failing: the
@@ -163,16 +165,15 @@ func (d *DecisionModel) Foresee(ctx context.Context, host, description string, w
 	}
 	fmt.Fprintf(&b, "- %s %s: %s\n", quoted(w.Kind), quoted(w.Part), quoted(w.Message))
 	b.WriteString(quoteClose + "\n")
-	yes, reason, err := d.ask(ctx, b.String(), decisionQuestion{Type: "noul",
-		Instructions: "If nobody acts, will this computer need a person's attention because of what it warns of?",
-		Criteria: map[string]string{
-			"true_description":  "The reading moves steadily toward a limit the warning names, and the part will be full, worn out or failing when it gets there.",
-			"false_description": "The warning names no limit that will be reached, or what it describes clears by itself.",
-		}})
+	yes, reason, err := d.Ask(ctx, b.String(), decide.Question{
+		Text: "If nobody acts, will this computer need a person's attention because of what it warns of?",
+		Yes:  "The reading moves steadily toward a limit the warning names, and the part will be full, worn out or failing when it gets there.",
+		No:   "The warning names no limit that will be reached, or what it describes clears by itself.",
+	}, decisionKinds)
 	if err != nil {
 		return Verdict{}, err
 	}
-	v := Verdict{Attention: yes >= 0.5, Reason: reason, Model: d.Model}
+	v := Verdict{Attention: yes >= 0.5, Reason: reason, Model: d.Name}
 	v.Summary = fmt.Sprintf("will need attention: %.0f%% likely", yes*100)
 	if reason != "" {
 		v.Summary += ", about " + reason

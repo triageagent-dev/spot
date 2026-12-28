@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/triageagent-dev/spot/internal/decide"
+	"github.com/triageagent-dev/spot/internal/events"
 	"github.com/triageagent-dev/spot/internal/injected"
 	"github.com/triageagent-dev/spot/internal/personal"
 	"github.com/triageagent-dev/spot/internal/telemetry"
@@ -49,6 +51,7 @@ func serve(log *slog.Logger) error {
 	effort := flag.String("effort", "low", "how much effort the model puts into a step")
 	otel := flag.String("otel-endpoint", "", "the OTLP/HTTP address spans go to: names, times and token counts, no content; the egress puts the sender's token on")
 	services := flag.String("mcp-url", "", "the MCP address of the gateway that holds the connected services; empty = none")
+	decisions := flag.String("decisions-url", "", "the address of the decision model that judges events; empty = every new problem is told")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -61,7 +64,14 @@ func serve(log *slog.Logger) error {
 		defer cancel()
 		_ = tel.Shutdown(sctx)
 	}()
+	var judge events.Asker
+	if *decisions != "" {
+		m := decide.New(*decisions, "")
+		m.Bearer = injected.Token
+		judge = m
+	}
 	s, err := personal.New(personal.Options{
+		Events:    judge,
 		Zerostack: *zero, Dir: *dir, CAFile: os.Getenv("SSL_CERT_FILE"), Effort: *effort, Gateway: *gateway, Tools: *services, Project: *project, Region: *region,
 		Models: strings.FieldsFunc(*models, func(r rune) bool { return r == ',' || r == ' ' }), Log: log, Trace: tel,
 	})
