@@ -80,3 +80,20 @@ func TestGate_LookupListsTheFewReporting(t *testing.T) {
 		t.Fatalf("lookup: %s", got)
 	}
 }
+
+// TestGate_ChangedNumbersAreToldSoon: a spot sleeps soon after a report, so a
+// laptop that comes is told of within seconds and not at the minute.
+func TestGate_ChangedNumbersAreToldSoon(t *testing.T) {
+	told := make(chan Attention, 8)
+	g := NewGate(GateOptions{State: func(a Attention) { told <- a }})
+	go func() { _ = g.Start(t.Context()) }()
+	g.Observe(Report{Host: "lap", At: time.Now(), Parts: []Part{{Name: "disk0", Kind: "volume", Ready: true}}})
+	select {
+	case a := <-told:
+		if a.Of != 1 {
+			t.Fatalf("told %d reporting, want 1", a.Of)
+		}
+	case <-time.After(gateNumbersEvery + 2*gateChangedEvery):
+		t.Fatal("the laptop that came was not told of")
+	}
+}

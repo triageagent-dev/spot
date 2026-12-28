@@ -37,6 +37,7 @@ func TestAnEventForThePerson(t *testing.T) {
 	defer s.Close()
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
+	var cost asked
 	send := func(body string) (int, events.Outcome) {
 		t.Helper()
 		resp, err := http.Post(srv.URL+"/events", "application/json", strings.NewReader(body))
@@ -44,20 +45,24 @@ func TestAnEventForThePerson(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = resp.Body.Close() }()
-		var out events.Outcome
+		var out struct {
+			events.Outcome
+			Asked asked `json:"asked"`
+		}
 		_ = json.NewDecoder(resp.Body).Decode(&out)
-		return resp.StatusCode, out
+		cost = out.Asked
+		return resp.StatusCode, out.Outcome
 	}
 	code, out := send(`{"subject":"laptop studio","topic":"disk","text":"Disk is 97% full.","problem":true,"report":true}`)
 	if code != http.StatusOK || out.Do != events.Tell || out.Report == nil || !strings.Contains(question, "97% full") {
 		t.Fatalf("%d %+v, asked %s", code, out, question)
 	}
-	if _, in, _ := m.Cost(); in != 400 {
-		t.Errorf("counted %d tokens", in)
-	}
 	yes = "0.05"
 	if _, out = send(`{"subject":"repository example","topic":"build","text":"Build 7 passed."}`); out.Do != events.Know {
 		t.Errorf("news: %+v", out)
+	}
+	if cost != (asked{Model: m.Name, Calls: 1, Input: 400}) {
+		t.Errorf("the second event cost %+v", cost)
 	}
 	p := &engine{s: s, spec: spec{System: "YOU ARE A SPOT"}}
 	r, _, err := p.instruct(strings.NewReader(`{"contents":[]}`), true)

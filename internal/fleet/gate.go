@@ -25,6 +25,9 @@ const (
 	// state after changes: it is a snapshot, and the intake limits how fast
 	// the sources of a workspace may send, all its spots together.
 	gateStateEvery = 15 * time.Second
+	// gateNumbersEvery is the same for the numbers of it, when they changed:
+	// shorter than a spot stays awake after a report, so none is left untold.
+	gateNumbersEvery = 5 * time.Second
 	// gateChangedPerFrame is one: a computer whose event the intake did not
 	// take is offered again alone, and none is sent twice.
 	gateChangedPerFrame = 1
@@ -187,7 +190,8 @@ type Gate struct {
 	roomMade time.Time
 	// toldState is when the group's state was last told; only Start's own
 	// goroutine reads and writes it.
-	toldState time.Time
+	toldState   time.Time
+	toldNumbers [3]int
 
 	// Counters, for the log and the tests.
 	Reports, Changes, Decisions, DecideErrors, Unjudged atomic.Int64
@@ -424,11 +428,15 @@ func (g *Gate) kindName(why uint8) string {
 }
 
 func (g *Gate) tellState() {
-	g.toldState = g.opts.Now()
+	a := g.NeedAttention()
+	g.toldState, g.toldNumbers = g.opts.Now(), a.numbers()
 	if g.opts.State != nil {
-		g.opts.State(g.NeedAttention())
+		g.opts.State(a)
 	}
 }
+
+// numbers is how many computers report, need attention and are silent.
+func (a Attention) numbers() [3]int { return [3]int{a.Of, a.Need, a.Silent} }
 
 func markText(v uint64) string { return strconv.FormatUint(v, 16) }
 
@@ -838,6 +846,9 @@ func (g *Gate) Start(ctx context.Context) error {
 			if g.Reports.Load() != heard && g.opts.Now().Unix()-last >= int64(gateHeardEvery/time.Second) {
 				everyMinute()
 				minute.Reset(gateHeardEvery)
+			}
+			if g.opts.Now().Sub(g.toldState) >= gateNumbersEvery && g.NeedAttention().numbers() != g.toldNumbers {
+				g.tellState()
 			}
 		case <-minute.C:
 			everyMinute()

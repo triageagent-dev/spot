@@ -336,7 +336,7 @@ func (e *Events) Revoked(ctx context.Context) ([]string, error) {
 // that went without a verdict: the model did not answer, the queue was full,
 // or a cap held the question back. decision-tokens is the day's.
 func Counts(a Attention, g *Gate, refused int64) map[string]int64 {
-	out := map[string]int64{"laptops": int64(a.Of), "need-attention": int64(a.Need), "new-last-hour": int64(a.New),
+	out := map[string]int64{"laptops": int64(a.Of), "need-attention": int64(a.Need), "silent": int64(a.Silent), "new-last-hour": int64(a.New),
 		"reports": g.Reports.Load(), "changes": g.Changes.Load(), "decisions": g.Decisions.Load(),
 		"not-judged": g.DecideErrors.Load() + g.Unjudged.Load() + g.Capped.Load(), "decision-tokens": g.DecisionTokens(), "refused": refused,
 		"forecast": int64(a.Forecast), "forecasts-told": g.Forecasts.Load(), "turned-bad-foreseen": g.Foreseen.Load(), "turned-bad-unforeseen": g.Unforeseen.Load()}

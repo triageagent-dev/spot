@@ -645,11 +645,9 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 	// also tells how many the server refused.
 	var srv *fleet.Server
 	var gate *fleet.Gate
-	const helloEvery = time.Minute
 	// The interval the hello names: the spot sleeps between the reports of the
 	// laptops, and one that is well sends a health check an hour.
 	const helloNamed = time.Hour
-	var lastHello time.Time // touched by the gate's one state teller only
 	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Person: events.Person, Owners: events.Owners, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
 		DecisionTokensPerDay: cfg.FleetDecisionsDailyTokens,
 		// The core counts the decision model's calls against the workspace's
@@ -670,14 +668,9 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			if srv != nil {
 				refused = srv.Refused.Load()
 			}
-			// The hello is the spot's own, under its own name, once a minute: the
-			// state above is told after every change as well.
-			// Wall time: the monotonic clock need not run while the spot sleeps.
-			if now := time.Now().Round(0); now.Sub(lastHello) >= helloEvery-5*time.Second {
-				lastHello = now
-				if err := events.Hello(c, cfg.Name, cfg.Version, helloNamed, fleet.Counts(a, gate, refused), fleet.AttentionNote(a)); err != nil {
-					log.Warn("laptops: the hello was not taken", "err", err)
-				}
+			// The hello is the spot's own, under its own name, with its numbers.
+			if err := events.Hello(c, cfg.Name, cfg.Version, helloNamed, fleet.Counts(a, gate, refused), fleet.AttentionNote(a)); err != nil {
+				log.Warn("laptops: the hello was not taken", "err", err)
 			}
 		},
 		Send: func(p *fleet.Payload) bool {

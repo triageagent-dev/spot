@@ -10,6 +10,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"github.com/triageagent-dev/spot/internal/decide"
 	"github.com/triageagent-dev/spot/internal/events"
 )
 
@@ -24,6 +25,7 @@ func (s *Server) event(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "the event does not read")
 		return
 	}
+	before := s.asked()
 	out, err := s.events.Take(r.Context(), e)
 	if errors.Is(err, events.ErrBad) {
 		refuse(w, http.StatusBadRequest, err.Error())
@@ -34,14 +36,33 @@ func (s *Server) event(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusInternalServerError, "the event could not be kept")
 		return
 	}
+	// The caller sends one event at a time, so what was asked since is this one's.
+	now := s.asked()
+	cost := asked{Model: now.Model, Calls: now.Calls - before.Calls, Input: now.Input - before.Input, Output: now.Output - before.Output}
 	// What it says is the person's: only what was done with it is logged.
-	calls := int64(0)
-	if m, ok := s.o.Events.(interface{ Cost() (int64, int64, int64) }); ok {
-		calls, _, _ = m.Cost()
-	}
-	s.o.Log.Info("event", "do", out.Do, "why", out.Why, "likely", out.Likely, "reported", out.Report != nil, "asked", calls)
+	s.o.Log.Info("event", "do", out.Do, "why", out.Why, "likely", out.Likely, "reported", out.Report != nil, "asked", cost.Calls)
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
+	_ = json.NewEncoder(w).Encode(struct {
+		events.Outcome
+		Asked asked `json:"asked"`
+	}{out, cost})
+}
+
+// asked is the calls of the decision model and the tokens they took.
+type asked struct {
+	Model  string `json:"model,omitempty"`
+	Calls  int64  `json:"calls"`
+	Input  int64  `json:"input"`
+	Output int64  `json:"output"`
+}
+
+// asked is what the decision model was asked since the program started.
+func (s *Server) asked() (a asked) {
+	if m, ok := s.o.Events.(*decide.Model); ok {
+		a.Model = m.Name
+		a.Calls, a.Input, a.Output = m.Cost()
+	}
+	return a
 }
 
 // known is what the spot knows from events, as a part of its instructions.
