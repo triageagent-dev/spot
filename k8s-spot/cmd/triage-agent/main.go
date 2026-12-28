@@ -69,6 +69,15 @@ func logOptions() zap.Options {
 	return zap.Options{Development: true, Level: zapcore.InfoLevel}
 }
 
+// noWords refuses what is left after the flags. A command this version does not
+// know must not start it as an agent of the cluster kubectl points at.
+func noWords(rest []string) error {
+	if len(rest) == 0 {
+		return nil
+	}
+	return fmt.Errorf("unknown command or argument %q: this program takes flags, or one of the commands otlp-cert and handover first", rest[0])
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "otlp-cert" {
 		runOTLPCert()
@@ -354,6 +363,10 @@ func main() {
 	opts := logOptions()
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
+	if err := noWords(flag.Args()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 
 	if logFile != "" {
 		w, err := openLogFile(logFile)

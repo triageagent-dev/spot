@@ -41,6 +41,10 @@ const (
 // passForm is a pass as the core makes it.
 var passForm = regexp.MustCompile(`^tdp_[A-Za-z0-9_-]{20,190}$`)
 
+// ErrTryAgain ends an answer that may be another one in a moment. Its words are
+// how the program that runs tells the command so.
+var ErrTryAgain = errors.New("try again")
+
 var errBadPass = errors.New("this is no pass: copy it from the app")
 
 // Handover sends the pass to the shared spot. The error is in words for the
@@ -63,7 +67,7 @@ func (e *Exporter) Handover(ctx context.Context, pass string) error {
 	switch {
 	case err != nil:
 		e.opts.Log.Info("the computer was not handed over", "error", err.Error())
-		return errors.New("the spot that looks after this computer was not reached: try again")
+		return fmt.Errorf("the spot that looks after this computer was not reached: %w", ErrTryAgain)
 	case answer != nil:
 		return answer
 	case len(header.Get(handoverHeader)) == 0:
@@ -154,7 +158,7 @@ func AskHandover(ctx context.Context, socket, pass string) error {
 	}
 	c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
-		return fmt.Errorf("the spot does not run on this computer, or is an older one: %w", err)
+		return fmt.Errorf("the spot does not run on this computer, or is an older one (%v): %w", err, ErrTryAgain)
 	}
 	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(handoverTimeout + 5*time.Second))
@@ -169,8 +173,12 @@ func AskHandover(ctx context.Context, socket, pass string) error {
 	if said == handoverTaken {
 		return nil
 	}
-	if why, ok := strings.CutPrefix(said, "error "); ok {
-		return errors.New(why)
+	why, ok := strings.CutPrefix(said, "error ")
+	if !ok {
+		why = "the spot did not answer: " + ErrTryAgain.Error()
 	}
-	return errors.New("the spot did not answer: try again")
+	if why, again := strings.CutSuffix(why, ErrTryAgain.Error()); again {
+		return fmt.Errorf("%s%w", why, ErrTryAgain)
+	}
+	return errors.New(why)
 }

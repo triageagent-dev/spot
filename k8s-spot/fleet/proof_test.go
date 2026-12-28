@@ -128,6 +128,9 @@ func (s *signedServer) check(ctx context.Context, req any, _ *grpc.UnaryServerIn
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, err.Error())
 	}
+	if ws := md.Get(WorkspaceHeader); len(ws) != 1 || ws[0] != "ws-1" {
+		return nil, status.Errorf(codes.NotFound, "the gateway finds no spot by %q", ws)
+	}
 	at := int64(0)
 	for _, part := range strings.Split(md.Get(ProofHeader)[0], ",") {
 		if v, ok := strings.CutPrefix(part, "t="); ok {
