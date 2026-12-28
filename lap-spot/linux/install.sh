@@ -23,8 +23,12 @@
 # --telemetry critical sends only what a prognosis is made from, and the
 # computer is then one computer in the core, not one application for each
 # service: a laptop. Without it every service is an application: a server.
+#
+# --update puts this kit's program in place of the installed one and changes
+# nothing else: the computer keeps its settings and its certificate.
 set -eu
 
+UPDATE=""
 CORE="" CA="" TENANT="" NAME="" KEY="" TELEMETRY="" OTLP="" CERT="" CERTKEY="" TOKEN="" TOKENFILE=""
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -63,11 +67,23 @@ while [ $# -gt 0 ]; do
 	--cert-key) CERTKEY="$2"; shift 2 ;;
 	--token) TOKEN="$2"; echo "install.sh: --token puts the token in the process list; use --token-file" >&2; shift 2 ;;
 	--token-file) TOKENFILE="$2"; shift 2 ;;
+	--update) UPDATE=yes; shift ;;
 	*) die "unknown argument $1" ;;
 	esac
 done
 
 [ "$(id -u)" -eq 0 ] || die "run with sudo"
+if [ -n "$UPDATE" ]; then
+	[ -f "$HERE/triage-agent" ] && [ -f "$HERE/triage-agent.service" ] || die "the kit is not complete in $HERE"
+	[ -f /etc/triage-agent/env ] || die "nothing to update: the spot is not installed"
+	install -m 0755 "$HERE/triage-agent" /usr/bin/triage-agent.new
+	mv -f /usr/bin/triage-agent.new /usr/bin/triage-agent
+	install -m 0644 "$HERE/triage-agent.service" /etc/systemd/system/triage-agent.service
+	systemctl daemon-reload
+	systemctl restart triage-agent
+	echo "triage-agent is updated and started. Follow it with: journalctl -u triage-agent -f"
+	exit 0
+fi
 if [ -n "$TOKENFILE" ]; then
 	[ -z "$TOKEN" ] || die "--token and --token-file are exclusive"
 	if [ "$TOKENFILE" = - ]; then

@@ -265,7 +265,7 @@ func (p *engine) instruct(body io.Reader, talk bool) (io.Reader, int64, error) {
 		return nil, 0, err
 	}
 	if talk {
-		q["systemInstruction"], _ = json.Marshal(content("", part{Text: p.spec.System + "\n\nYou work in the directory " + p.s.o.Dir + ". `write` makes a new file, `edit` changes one, after `read`. " + sandboxTools}))
+		q["systemInstruction"], _ = json.Marshal(content("", part{Text: p.spec.System + "\n\nYou work in the directory " + p.s.o.Dir + ". `write` makes a new file, `edit` changes one, after `read`. " + sandboxTools + p.s.known()}))
 	}
 	if p.s.o.Effort != "" {
 		// zerostack has a setting for this and does not pass it on, and without it
@@ -310,6 +310,7 @@ func searchAsk(day time.Time) string {
 
 // zeroTools are the functions zerostack gets beside the caller's.
 func (p *engine) zeroTools(m *server.MCPServer) {
+	p.s.eventTools(m)
 	text := func(s string, err error) (*mcp.CallToolResult, error) {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil

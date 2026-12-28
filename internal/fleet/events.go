@@ -28,6 +28,9 @@ type Events struct {
 	// replaces with the source's token.
 	Bearer string
 	Client *http.Client
+	// PersonClient sends the events for one person: their spot is woken and
+	// decides before the answer comes, which takes longer than an intake does.
+	PersonClient *http.Client
 	// Group, when set, is the service these laptops are in the workspace's
 	// graph: every event has it as its source and names the laptop in its
 	// message, and State reports the group's state. Empty sends each event

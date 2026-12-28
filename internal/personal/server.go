@@ -10,6 +10,7 @@
 //	POST /interactions               starts a turn, or goes on with the results of functions
 //	GET  /interactions/{id}          its state; answers at its end, or after a while
 //	POST /interactions/{id}/cancel   stops it
+//	POST /events                     an event for the person: drop, know or tell (events.go)
 //
 // Every request gets an engine of its own: the chat comes with the request, so what
 // a person deleted there is gone here too, and no conversation grows for ever.
@@ -39,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/triageagent-dev/spot/internal/events"
 	"github.com/triageagent-dev/spot/internal/llm"
 	"github.com/triageagent-dev/spot/internal/telemetry"
 )
@@ -79,7 +81,10 @@ type Options struct {
 	// Tools is the MCP address of the gateway that federates the connected
 	// services, empty for a spot that has none.
 	Tools string
-	Log   *slog.Logger
+	// Events judges what is sent to POST /events with this model; without one a new
+	// problem is always told.
+	Events events.Asker
+	Log    *slog.Logger
 	// Trace sends the turns' spans, nil for none. It is made without content:
 	// what a person says to their own spot is on no span.
 	Trace *telemetry.Provider
@@ -90,6 +95,7 @@ type Server struct {
 	o      Options
 	env    string // the sandbox's id: the workspace's, not the process's
 	client *http.Client
+	events *events.Book
 	runner runner
 	after  sync.WaitGroup // what still runs for requests that ended
 
@@ -196,6 +202,9 @@ func New(o Options) (*Server, error) {
 		}
 	}
 	s := &Server{o: o, env: strings.TrimSpace(string(id)), client: &http.Client{Timeout: 5 * time.Minute}, turns: map[string]*turn{}}
+	if s.events, err = events.Open(events.Options{File: filepath.Join(o.Dir, stateDir, "events.json"), Model: o.Events, Log: o.Log}); err != nil {
+		return nil, err
+	}
 	s.runner = runner{Version: engineVersion(o.Zerostack), Provider: "gemini"}
 	if raw, err := os.ReadFile(s.specFile()); err == nil {
 		var sp spec
@@ -270,6 +279,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /interactions", s.start)
 	mux.HandleFunc("GET /interactions/{id}", s.read)
 	mux.HandleFunc("POST /interactions/{id}/cancel", s.stop)
+	mux.HandleFunc("POST /events", s.event)
 	return mux
 }
 

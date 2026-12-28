@@ -639,17 +639,18 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 		decide = m
 	}
 	events := &fleet.Events{URL: cfg.FleetEventsURL, Bearer: injected.Token, Client: &http.Client{Timeout: 20 * time.Second},
-		Group: cfg.FleetGroup, Reporter: cfg.Name, DegradedShare: cfg.FleetDegradedShare}
+		PersonClient: &http.Client{Timeout: time.Minute},
+		Group:        cfg.FleetGroup, Reporter: cfg.Name, DegradedShare: cfg.FleetDegradedShare}
 	// The server is made after the gate it hands reports to; the gate's state
 	// also tells how many the server refused.
 	var srv *fleet.Server
 	var gate *fleet.Gate
 	const helloEvery = time.Minute
 	// The interval the hello names: the spot sleeps between the reports of the
-	// laptops, which come every five minutes.
-	const helloNamed = 5 * time.Minute
+	// laptops, and one that is well sends a health check an hour.
+	const helloNamed = time.Hour
 	var lastHello time.Time // touched by the gate's one state teller only
-	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
+	gate = fleet.NewGate(fleet.GateOptions{Decide: decide, Person: events.Person, Owners: events.Owners, Log: log, File: filepath.Join(cfg.StateDir, "laptops.json"),
 		DecisionTokensPerDay: cfg.FleetDecisionsDailyTokens,
 		// The core counts the decision model's calls against the workspace's
 		// allowance, and says when it is used up.
@@ -685,7 +686,7 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			return events.Send(c, p)
 		}})
 	go func() { _ = gate.Start(ctx) }()
-	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin,
+	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin, TakeOver: events.Take,
 		File: filepath.Join(cfg.StateDir, "laptops-last.json")}
 	srv.LoadLast()
 	go srv.KeepLast(ctx)

@@ -46,6 +46,9 @@ type Server struct {
 	// Roots is the laptops' certificate authority.
 	Roots *x509.CertPool
 	Log   *slog.Logger
+	// TakeOver gives a laptop to the person whose pass it showed and answers who
+	// that is; ErrNoSpot is a pass that is not good. Nil: none is handed over.
+	TakeOver func(ctx context.Context, name, pass string) (owner string, err error)
 	// OnRequest is called at every report, before it is read.
 	OnRequest func()
 
@@ -552,6 +555,12 @@ func (l logs) Export(ctx context.Context, req *collectorlogs.ExportLogsServiceRe
 	if name == "" {
 		return nil, status.Error(codes.Unauthenticated, "the warnings were not checked")
 	}
+	if pass, ok := passOf(req); ok {
+		if err := l.s.handover(ctx, name, pass); err != nil {
+			return nil, err
+		}
+		return &collectorlogs.ExportLogsServiceResponse{}, nil
+	}
 	l.s.warn(name, req)
 	return &collectorlogs.ExportLogsServiceResponse{}, nil
 }
@@ -569,6 +578,9 @@ func (s *Server) takeRawLogs(name string, raw []byte) error {
 	var req collectorlogs.ExportLogsServiceRequest
 	if err := proto.Unmarshal(raw, &req); err != nil {
 		return errors.New("the warnings are not an OTLP export")
+	}
+	if _, ok := passOf(&req); ok {
+		return errors.New("a laptop is handed over over gRPC")
 	}
 	s.warn(name, &req)
 	return nil

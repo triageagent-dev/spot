@@ -20,6 +20,9 @@
 # On its own, to try it, with a local page at http://127.0.0.1:8088 :
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #
+# -Update puts this kit's program in place of the installed one and changes
+# nothing else: the computer keeps its settings and its certificate.
+#
 # Run it in an elevated PowerShell.
 #Requires -RunAsAdministrator
 param(
@@ -36,6 +39,7 @@ param(
   [string]$TokenFile,
   # The first line of the standard input holds the key.
   [switch]$TokenStdin,
+  [switch]$Update,
   # What is sent: full, or critical for only what a prognosis is made from.
   [ValidateSet('', 'full', 'critical')][string]$Telemetry = '',
   # Address of the local page; empty turns it off. It has no sign-in.
@@ -51,6 +55,14 @@ $join = Join-Path $data 'join'
 $exe = Join-Path $programs 'triage-spot.exe'
 
 if (-not (Test-Path $Binary)) { throw "no agent binary at $Binary" }
+if ($Update) {
+  if (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) { throw 'nothing to update: the spot is not installed' }
+  Stop-Service -Name $service -Force
+  Copy-Item -Force -Path $Binary -Destination $exe
+  Start-Service -Name $service
+  Write-Host "triage-spot is updated and started. Log: $(Join-Path $data 'agent.log')"
+  return
+}
 if (@($Token, $TokenFile, $TokenStdin.IsPresent).Where({ $_ }).Count -gt 1) { throw '-Token, -TokenFile and -TokenStdin are exclusive' }
 if ($Token) { Write-Warning '-Token puts the token in the process list; use -TokenFile or -TokenStdin' }
 if ($TokenFile -or $TokenStdin) {

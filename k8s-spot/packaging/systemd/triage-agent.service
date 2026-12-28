@@ -38,6 +38,9 @@ MemoryMax=1G
 ReadWritePaths=/var/lib/triage-agent/join
 StateDirectory=triage-agent/join
 StateDirectoryMode=0700
+# The socket at which the person at the computer hands it over (handover).
+RuntimeDirectory=triage-agent
+RuntimeDirectoryMode=0755
 # Every flag but --mode comes from the environment file: each variable below
 # holds a whole flag (for example TA_ENDPOINT=--triage-endpoint=wss://...), and
 # a variable left unset expands to nothing.

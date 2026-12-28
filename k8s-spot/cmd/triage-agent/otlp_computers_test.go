@@ -103,7 +103,7 @@ func TestComputerKeeper_EveryReplicaHoldsTheSameComputers(t *testing.T) {
 		t.Fatalf("the new replica holds %d computers, want 1", c.table.Len())
 	}
 	// And it lists it as silent, with what it said last.
-	now = now.Add(time.Hour)
+	now = now.Add(3 * fleet.DefaultInterval)
 	var link string
 	for _, ev := range c.table.Parts() {
 		if ev.Name == fleet.PartLink {

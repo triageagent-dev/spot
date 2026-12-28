@@ -20,11 +20,11 @@ func TestGate_CountsReportingLaptopsAndForgetsSilentOnes(t *testing.T) {
 	rep("off", false)
 	rep("old", true)
 
-	now = now.Add(time.Hour)
+	now = now.Add(liveWindow + time.Minute)
 	rep("on", true) // unchanged: not told whole, but heard of
 	a := g.NeedAttention()
 	if a.Of != 1 || a.Need != 0 || a.Silent != 2 {
-		t.Fatalf("an hour on, one reports: got of=%d need=%d silent=%d", a.Of, a.Need, a.Silent)
+		t.Fatalf("past the live window, one reports: got of=%d need=%d silent=%d", a.Of, a.Need, a.Silent)
 	}
 
 	now = now.Add(13 * time.Hour)
@@ -58,7 +58,7 @@ func TestGate_ForgetsBySilenceNotByTheLastWholeReport(t *testing.T) {
 	rep(g, "steady")
 	rep(g, "gone")
 	for i := 0; i < 50; i++ {
-		now = now.Add(time.Minute)
+		now = now.Add(10 * time.Minute)
 		rep(g, "steady")
 	}
 	g.save()

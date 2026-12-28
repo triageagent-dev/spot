@@ -25,8 +25,12 @@
 #
 # On its own, to try it, with a local page at http://127.0.0.1:8088 :
 #   sudo sh install.sh
+#
+# --update puts this kit's program in place of the installed one and changes
+# nothing else: the computer keeps its settings and its certificate.
 set -eu
 
+UPDATE=""
 CORE="" CA="" TENANT="" NAME="" KEY="" UI="" TELEMETRY="" OTLP="" CERT="" CERTKEY="" TOKEN="" TOKENFILE=""
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BINARY="$HERE/triage-spot"
@@ -67,12 +71,29 @@ while [ $# -gt 0 ]; do
 	--cert-key) CERTKEY="$2"; shift 2 ;;
 	--token) TOKEN="$2"; echo "install.sh: --token puts the token in the process list; use --token-file" >&2; shift 2 ;;
 	--token-file) TOKENFILE="$2"; shift 2 ;;
+	--update) UPDATE=yes; shift ;;
 	--binary) BINARY="$2"; shift 2 ;;
 	*) die "unknown argument $1" ;;
 	esac
 done
 
 [ "$(id -u)" -eq 0 ] || die "run with sudo"
+if [ -n "$UPDATE" ]; then
+	[ -x "$BINARY" ] || die "no agent binary at $BINARY"
+	[ -f /Library/LaunchDaemons/dev.triageagent.spot.plist ] || die "nothing to update: the spot is not installed"
+	# The new file takes the old one's place whole: a program that runs is
+	# never written over.
+	for f in triage-spot triage-spot-enclave; do
+		src="$(dirname "$BINARY")/$f"
+		[ "$f" != triage-spot ] || src="$BINARY"
+		[ -x "$src" ] || continue
+		install -m 0755 "$src" "/usr/local/bin/$f.new"
+		mv -f "/usr/local/bin/$f.new" "/usr/local/bin/$f"
+	done
+	launchctl kickstart -k system/dev.triageagent.spot
+	echo "triage-spot is updated and started. Log: /var/log/triage-spot.log"
+	exit 0
+fi
 if [ -n "$TOKENFILE" ]; then
 	[ -z "$TOKEN" ] || die "--token and --token-file are exclusive"
 	if [ "$TOKENFILE" = - ]; then

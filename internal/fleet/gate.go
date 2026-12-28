@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"log/slog"
+
+	"github.com/triageagent-dev/spot/internal/events"
 )
 
 const (
@@ -68,6 +70,15 @@ type GateOptions struct {
 	// with in a UTC day; past it a change goes to the core without a verdict.
 	// 0 is no cap of the spot's own: the core's allowance still holds.
 	DecisionTokensPerDay int64
+	// Person, when set, hands an event to the own spot of the person who took
+	// the laptop over,
+	// which decides about it in place of Decide. ErrNoSpot is its answer for a
+	// person without one: then the laptop is judged here, as one with no owner.
+	Person func(ctx context.Context, owner, host string, e events.Event) (events.Outcome, error)
+	// Owners, when set, tells the core how the laptops stand that people took over
+	// and answers whose each laptop is. It is called when one of them changed and
+	// once a minute while reports come. ErrNoSpot is a core that hands none over.
+	Owners func(ctx context.Context, mine map[string]Owned) (map[string]string, error)
 	// Usage, when set, is told once a minute what the calls of the decision
 	// model cost since it was last told, and answers whether the core holds
 	// further calls (the workspace's allowance for the day is used up). What
@@ -104,6 +115,13 @@ type mark struct {
 	since int64  // since when a part has not been ready, unix seconds
 	asked int64  // when the decision model was last asked about it, unix seconds
 	seen  int64  // when it last reported, unix seconds
+	// owner is the person whose spot knows this laptop, and told the parts it
+	// was last told are not ready (person.go).
+	owner string
+	told  []string
+	// owed says the owner's spot reported something of this laptop that those
+	// who look after it were not told yet.
+	owed bool
 }
 
 // Attention is what needs attention among the computers of an instance: how
@@ -132,8 +150,9 @@ type Attention struct {
 const attentionNew = time.Hour
 
 // liveWindow is how long a computer counts as reporting now after its last
-// report: a laptop reports every minute or so while it is on.
-const liveWindow = 5 * time.Minute
+// report: a laptop that is well sends one health check an hour while it is on
+// (the laptop's DefaultInterval), and one of them may be lost.
+const liveWindow = 2*time.Hour + 10*time.Minute
 
 // maxKinds bounds the kinds of part an instance tells apart.
 const maxKinds = 64
@@ -151,10 +170,19 @@ type Gate struct {
 	marks   map[string]mark
 	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
-	fores   map[string]fore // the laptops that warned of themselves
-	spend   spend
-	judge   chan judged
-	dirty   bool // the marks changed since they were last written to File
+	fores   map[string]fore   // the laptops that warned of themselves
+	owners  map[string]string // whose a laptop is, as the core says (person.go)
+	// lines is what each person's spot is still to be told, the oldest first, and
+	// has a person while a worker or a wait has their line: a spot takes one event
+	// at a time, and in the order things happened (person.go).
+	lines map[string][]judged
+	taken uint64 // counts the laptops taken over while this runs
+	// synced is when the core was last asked whose the laptops are, unix seconds,
+	// and syncWait how long that stands; 0 asks again at once.
+	synced, syncWait int64
+	spend            spend
+	judge            chan judged
+	dirty            bool // the marks changed since they were last written to File
 	// roomMade is when a full instance last swept for room.
 	roomMade time.Time
 	// toldState is when the group's state was last told; only Start's own
@@ -179,6 +207,8 @@ type Gate struct {
 	// told to the core; Foreseen is how many laptops turned not ready after
 	// a warning, Unforeseen how many with none.
 	Warnings, Forecasts, Foreseen, Unforeseen atomic.Int64
+	// Persons is how many changes and warnings went to an owner's spot.
+	Persons atomic.Int64
 	// lastDecideError is why the decision model last did not answer.
 	lastDecideError atomic.Value
 }
@@ -192,6 +222,20 @@ type judged struct {
 	// asked is when the model was asked about the laptop before this change
 	// stamped it, given back when a cap or the core's hold keeps the question.
 	asked int64
+	// owner is set when the owner's spot is asked first, tries how often it was.
+	owner string
+	tries int
+	// fresh says the state is new, or due to be told whole again: without it the
+	// report is only for an owner's spot that does not know the laptop.
+	fresh bool
+	// at is when it was queued, by this instance's clock: the laptop's own may be
+	// another. What the owner's spot is told is put in order by it.
+	at time.Time
+	// evs is what the owner's spot is told, made once, and done how many it took,
+	// so a try after a failure goes on where the last one ended.
+	evs  []events.Event
+	done int
+	kept bool // the spot did not drop all of them
 }
 
 // NewGate returns a Gate; Start runs it.
@@ -214,7 +258,7 @@ func NewGate(o GateOptions) *Gate {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, judge: make(chan judged, gateQueue)}
+	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, owners: map[string]string{}, lines: map[string][]judged{}, judge: make(chan judged, gateQueue)}
 	g.load()
 	return g
 }
@@ -234,6 +278,7 @@ func (g *Gate) forgetSilentLocked() {
 		if max(m.seen, m.whole) < gone {
 			delete(g.marks, host)
 			delete(g.fores, host)
+			delete(g.owners, host)
 			g.Forgotten.Add(1)
 			g.dirty = true
 		}
@@ -441,7 +486,11 @@ func (g *Gate) Observe(r Report) {
 		g.mu.Unlock()
 		return
 	}
-	if known && old.state == m && now.Unix()-old.whole < int64(g.opts.Whole/time.Second) {
+	owner := g.ownerLocked(r.Host)
+	// An owner's spot is told of a change, and of the laptop itself once.
+	fresh := !known || old.state != m || now.Unix()-old.whole >= int64(g.opts.Whole/time.Second)
+	owned := owner != "" && (!known || old.state != m || old.owner != owner)
+	if !owned && !fresh {
 		if now.Unix()-old.seen >= int64(liveWindow/time.Second)/2 {
 			// Kept in File now and then, so a run after this one knows who
 			// reported lately and forgets the silent ones in time.
@@ -457,7 +506,10 @@ func (g *Gate) Observe(r Report) {
 		return
 	}
 	wasBad := known && old.bad
-	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked, seen: now.Unix()}
+	next := mark{state: m, whole: now.Unix(), bad: !healthy(r), asked: old.asked, seen: now.Unix(), owner: old.owner, told: old.told, owed: old.owed}
+	if !fresh {
+		next.whole = old.whole
+	}
 	if next.bad {
 		next.why, next.since, next.note = g.kindOf(r), now.Unix(), noteOf(r)
 		if wasBad && old.since != 0 {
@@ -476,6 +528,18 @@ func (g *Gate) Observe(r Report) {
 	}
 	if next.bad {
 		delete(g.fores, r.Host)
+	}
+	if owner != "" && fresh {
+		g.synced = 0
+	}
+	if owned && g.askPersonLocked(judged{cur: r, mark: m, wasBad: wasBad, asked: old.asked, owner: owner, fresh: fresh}) {
+		g.mu.Unlock()
+		g.Changes.Add(1)
+		return
+	}
+	if !fresh {
+		g.mu.Unlock()
+		return // there was no room, and nothing is new: the next report tries again
 	}
 	// A verdict is asked when a part is not ready and that state is new. A
 	// computer whose parts are all ready again needs no judging.
@@ -614,7 +678,7 @@ func (g *Gate) save() {
 		out.Owed = &savedUsage{Model: o.Model, Calls: o.Calls, Input: o.Input, Output: o.Output}
 	}
 	for h, m := range g.marks {
-		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen}
+		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen, Owner: m.owner, Told: m.told, Owed: m.owed}
 	}
 	for h, f := range g.fores {
 		out.Fores[h] = savedFore{Key: f.key, Reason: f.reason, At: f.at, Calm: f.calm}
@@ -654,7 +718,10 @@ func (g *Gate) load() {
 		}
 	}
 	for h, m := range in.Marks {
-		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: max(m.Seen, m.Whole)}
+		g.marks[h] = mark{state: m.State, whole: m.Whole, bad: m.Bad, why: g.kindPlace(m.Kind), since: m.Since, asked: m.Asked, seen: max(m.Seen, m.Whole), owner: m.Owner, told: m.Told, owed: m.Owed}
+		if m.Owner != "" {
+			g.owners[h] = m.Owner // until the core gives its list
+		}
 	}
 	for h, f := range in.Fores {
 		g.fores[h] = fore{key: f.Key, reason: cut(f.Reason, MaxName), at: f.At, calm: f.Calm}
@@ -692,13 +759,16 @@ type savedUsage struct {
 
 // savedMark is a mark as File holds it.
 type savedMark struct {
-	State uint64 `json:"s"`
-	Whole int64  `json:"w"`
-	Bad   bool   `json:"b,omitempty"`
-	Kind  string `json:"k,omitempty"`
-	Since int64  `json:"n,omitempty"`
-	Asked int64  `json:"a,omitempty"`
-	Seen  int64  `json:"e,omitempty"`
+	State uint64   `json:"s"`
+	Whole int64    `json:"w"`
+	Bad   bool     `json:"b,omitempty"`
+	Kind  string   `json:"k,omitempty"`
+	Since int64    `json:"n,omitempty"`
+	Asked int64    `json:"a,omitempty"`
+	Seen  int64    `json:"e,omitempty"`
+	Owner string   `json:"o,omitempty"`
+	Told  []string `json:"t,omitempty"`
+	Owed  bool     `json:"d,omitempty"`
 }
 
 // savedFore is a laptop's warning as File holds it.
@@ -715,7 +785,7 @@ func (g *Gate) Start(ctx context.Context) error {
 	// stands until the core says whether it still does.
 	g.tellUsage()
 	var wg sync.WaitGroup
-	if g.opts.Decide != nil {
+	if g.opts.Decide != nil || g.opts.Person != nil {
 		for range gateDeciders {
 			wg.Add(1)
 			go func() {
@@ -725,9 +795,12 @@ func (g *Gate) Start(ctx context.Context) error {
 					case <-ctx.Done():
 						return
 					case j := <-g.judge:
-						if j.warn != nil {
+						switch {
+						case j.owner != "":
+							g.personLine(ctx, j.owner)
+						case j.warn != nil:
 							g.foresee(ctx, j)
-						} else {
+						default:
 							g.decide(ctx, j)
 						}
 					}
@@ -746,7 +819,7 @@ func (g *Gate) Start(ctx context.Context) error {
 		g.save()
 		g.tellState()
 		g.opts.Log.Info("laptops: a minute of this instance", "computers", g.Len(), "reports", g.Reports.Load(), "changes", g.Changes.Load(),
-			"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "capped", g.Capped.Load(), "decisionTokens", g.DecisionTokens(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
+			"decisions", g.Decisions.Load(), "decideErrors", g.DecideErrors.Load(), "unjudged", g.Unjudged.Load(), "capped", g.Capped.Load(), "decisionTokens", g.DecisionTokens(), "persons", g.Persons.Load(), "warnings", g.Warnings.Load(), "forecasts", g.Forecasts.Load(),
 			"foreseen", g.Foreseen.Load(), "unforeseen", g.Unforeseen.Load(), "lastDecideError", g.lastDecideError.Load())
 	}
 	changed, minute := time.NewTicker(gateChangedEvery), time.NewTicker(gateHeardEvery)
@@ -761,6 +834,7 @@ func (g *Gate) Start(ctx context.Context) error {
 			return nil
 		case <-changed.C:
 			g.flushChanged()
+			g.syncOwners(ctx)
 			if g.Reports.Load() != heard && g.opts.Now().Unix()-last >= int64(gateHeardEvery/time.Second) {
 				everyMinute()
 				minute.Reset(gateHeardEvery)

@@ -19,7 +19,7 @@ func TestGate_ListPutsAttentionFirstAndPages(t *testing.T) {
 		g.Observe(Report{Host: host, At: now, Parts: []Part{{Name: "disk0", Kind: "volume", Ready: ready}}})
 	}
 	rep("old-1", true)
-	now = now.Add(time.Hour)
+	now = now.Add(liveWindow + time.Minute)
 	for i := 0; i < 5; i++ {
 		rep(fmt.Sprintf("ok-%d", i), true)
 	}
