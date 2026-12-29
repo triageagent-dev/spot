@@ -17,6 +17,9 @@ var CoreTools = []string{
 	// A loop's spot takes its pass and hands it back; the core refuses both to
 	// any other spot.
 	"get_loop_pass", "finish_loop_pass",
+	// The RSI loop's spot runs its whole pass with these; the core refuses them
+	// to any other spot.
+	"get_rsi_evidence", "get_rsi_state", "propose_policy_change", "revert_policy_change", "propose_pattern",
 }
 
 // CoreToolsDenied are the core's tools the spot must never call: they close,
@@ -25,7 +28,7 @@ var CoreTools = []string{
 // tool layer refuses is what holds under an injected instruction.
 var CoreToolsDenied = []string{
 	"resolve_issue", "forget_issue", "update_issue_severity", "link_issues",
-	"set_tenant_goals", "run_rsi", "emit_event", "classify_event", "decide_event", "guardrail_event",
+	"set_tenant_goals", "emit_event", "classify_event", "decide_event", "guardrail_event",
 	"test_notify", "test_push", "approve_pattern",
 	"expire_memory_item", "consolidate_memory",
 	"build_memory", "build_knowledge", "build_rca",
@@ -51,6 +54,8 @@ var RecallTools = []string{
 	"read_workspace_room", "set_workspace_typing", "set_spot_status",
 	// A pass is its own material: it does not wait for a search of the notes.
 	"get_loop_pass", "finish_loop_pass",
+	// Nor do the tools of the RSI pass, which the core bounds itself.
+	"get_rsi_evidence", "get_rsi_state", "propose_policy_change", "revert_policy_change", "propose_pattern",
 }
 
 // HoldTools are the only core tools a turn has when a standing rule says to

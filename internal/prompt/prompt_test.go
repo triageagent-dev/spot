@@ -33,6 +33,23 @@ func TestInstructionHasNoUnfilledPlaceholders(t *testing.T) {
 	}
 }
 
+func TestInstructionGivesTheRSILoopTheWholePass(t *testing.T) {
+	s := Instruction(template(t), Params{Name: "n", Tenant: "example"})
+	_, section, found := strings.Cut(s, "## The rsi loop")
+	section, _, _ = strings.Cut(section, "\n## ")
+	if !found {
+		t.Fatal("the instruction has no section for the rsi loop")
+	}
+	for _, want := range []string{
+		"only for a question whose `loop` is `rsi`", "`rsi-loop-state-example`", "`get_rsi_state`", "`get_rsi_evidence`",
+		"`propose_policy_change`", "`revert_policy_change`", "`propose_pattern`", "`upsert_memory_item`", "baseline", "`finish_loop_pass`",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the rsi section lacks %q", want)
+		}
+	}
+}
+
 func TestWakePromptSaysWhatTheMessengerCallsTheSpot(t *testing.T) {
 	now := time.Date(2026, 10, 23, 8, 0, 0, 0, time.UTC)
 	p := Turn(Wake{Reason: Human, Now: now, ChatName: "Scout"})
