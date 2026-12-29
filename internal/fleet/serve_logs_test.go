@@ -99,7 +99,7 @@ func TestServer_TakesALaptopsWarningsOnlySigned(t *testing.T) {
 	// A revoked laptop is refused though its certificate still reads as valid.
 	srv.SetRevoked([]string{"lap-1"})
 	_, proof2, _ := Prove(leaf, key, body, time.Now().Add(time.Second))
-	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof2), req); status.Code(err) != codes.Unauthenticated {
+	if _, err := client.Export(metadata.AppendToOutgoingContext(ctx, ProofCertHeader, cert, ProofHeader, proof2), req); status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != "this laptop was revoked" {
 		t.Fatalf("a revoked laptop: %v, want Unauthenticated", err)
 	}
 	// A request that comes before the first list waits for it.

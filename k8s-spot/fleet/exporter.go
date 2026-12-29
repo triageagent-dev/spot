@@ -20,8 +20,10 @@ import (
 	collectorlogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"github.com/triageagent-dev/spot/k8s-spot/fleet/hwkey"
 	"github.com/triageagent-dev/spot/k8s-spot/push"
@@ -37,7 +39,16 @@ const (
 	exportTimeout = 15 * time.Second
 	// retryAfter is the wait after a report that did not arrive.
 	retryAfter = 30 * time.Second
+	// sayAgain is how long the same failure is not logged again.
+	sayAgain = time.Hour
+	// revokedAnswer is how a spot tells a computer that it was revoked, with the
+	// code PermissionDenied (errRevoked of internal/fleet, on the spot's side).
+	revokedAnswer = "this laptop was revoked"
 )
+
+// errRevoked: the computer was revoked, and nothing is sent for refusedWait.
+// Then it asks once: it may have been let in again.
+var errRevoked = errors.New(revokedAnswer)
 
 // ExporterOptions configures an Exporter.
 type ExporterOptions struct {
@@ -90,6 +101,9 @@ type Exporter struct {
 	changed chan struct{}
 	// now asks for a report although nothing changed.
 	now chan struct{}
+	// revoked is when a computer that was revoked may send next, used only while
+	// sending is held.
+	revoked backoff
 	// renewWait is when the certificate may be renewed next.
 	renewWait backoff
 	// The state of an enrolment, used only while sending is held: the key
@@ -218,6 +232,9 @@ func (e *Exporter) export(ctx context.Context, call func(context.Context, *grpc.
 		return ctx.Err()
 	}
 	defer func() { <-e.sending }()
+	if !e.revoked.ready(time.Now()) {
+		return errRevoked
+	}
 	var err error
 	if e.opts.TokenFile != "" {
 		now := time.Now()
@@ -239,6 +256,9 @@ func (e *Exporter) export(ctx context.Context, call func(context.Context, *grpc.
 	// renewed before the report is signed with it.
 	if err == nil {
 		e.renew(ctx)
+		if c, ok := e.heldCert(); ok && !e.opts.Insecure && !time.Now().Before(c.NotAfter) {
+			err = errors.New("the certificate ran out and was not renewed")
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, exportTimeout)
 	defer cancel()
@@ -249,6 +269,13 @@ func (e *Exporter) export(ctx context.Context, call func(context.Context, *grpc.
 			defer conn.Close()
 			err = call(ctx, conn)
 		}
+	}
+	if s := status.Convert(err); s.Code() == codes.PermissionDenied && s.Message() == revokedAnswer {
+		err = errRevoked
+		e.revoked.set(time.Now(), refusedWait+rand.N(refusedWait/5))
+		e.opts.Log.Info("this computer was revoked: nothing is sent", "nextTry", e.revoked.next.Format(time.RFC3339))
+	} else if err == nil {
+		e.revoked = backoff{}
 	}
 	e.mu.Lock()
 	e.up = err == nil
@@ -299,6 +326,8 @@ func (e *Exporter) Run(ctx context.Context) error {
 	look := time.NewTicker(lookEvery)
 	defer look.Stop()
 	var due <-chan time.Time
+	var said string // the last failure that was logged, and when
+	var saidAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -319,10 +348,14 @@ func (e *Exporter) Run(ctx context.Context) error {
 			continue
 		}
 		if err := e.Report(ctx); err != nil && ctx.Err() == nil {
-			e.opts.Log.Info("the report did not arrive; trying again", "error", err.Error(), "after", retryAfter.String())
+			if why := err.Error(); !errors.Is(err, errRevoked) && (why != said || now.Sub(saidAt) >= sayAgain) {
+				e.opts.Log.Info("the report did not arrive; trying again", "error", why, "every", retryAfter.String())
+				said, saidAt = why, now
+			}
 			p.missed(now)
 			continue
 		}
+		said = ""
 		p.sent(r.state(), now)
 	}
 }
