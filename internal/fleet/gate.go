@@ -172,6 +172,9 @@ const maxKinds = 64
 // tells each the state it was told by another.
 type Gate struct {
 	opts GateOptions
+	// BeforeList, when set, is called before a page of the laptops is given:
+	// the core asks for one when a laptop was revoked.
+	BeforeList func(ctx context.Context)
 
 	mu      sync.Mutex
 	marks   map[string]mark

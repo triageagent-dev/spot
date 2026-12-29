@@ -141,7 +141,7 @@ func TestEvents_AGroupReportsItsState(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(paths) != 3 || paths[0] != "/events/laptops/" || paths[1] != "/events/status/" || paths[2] != "/events/status/" {
+	if len(paths) != 4 || paths[0] != "/events/laptops/" || paths[1] != "/events/status/" || paths[2] != "/events/status/" {
 		t.Fatalf("paths = %v", paths)
 	}
 	if bodies[0]["source"] != "office-laptops" || !strings.HasPrefix(bodies[0]["message"].(string), "lap-7") {
@@ -154,6 +154,10 @@ func TestEvents_AGroupReportsItsState(t *testing.T) {
 	}
 	if len(bodies[2]["degraded"].([]any)) != 0 || bodies[2]["scope"].([]any)[0] != "office-laptops" {
 		t.Fatalf("recovered state = %v", bodies[2])
+	}
+	// With the last laptop gone, revoked say, nothing said of it is left.
+	if len(bodies[3]["degraded"].([]any)) != 0 || bodies[3]["declare"] != false {
+		t.Fatalf("state with no laptop = %v", bodies[3])
 	}
 }
 

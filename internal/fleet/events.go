@@ -54,10 +54,11 @@ const stateNames = 8
 // laptops reporting need it, else ready. The line says how
 // many of how many, which kind of part on how many of them, how many turned
 // so within the last hour and which turned last. It is a snapshot for this
-// group only, and declares the group as a service the first time. An intake
+// group only, and declares the group as a service the first time. With no
+// laptop left the group is ready: what was said of the last one is over. An intake
 // without that route is not an error worth a retry.
 func (e *Events) State(ctx context.Context, a Attention) error {
-	if e.Group == "" || a.Of == 0 {
+	if e.Group == "" {
 		return nil
 	}
 	u, err := url.Parse(e.URL)
@@ -65,7 +66,7 @@ func (e *Events) State(ctx context.Context, a Attention) error {
 		return err
 	}
 	u.Path, u.RawQuery = "/events/status/", ""
-	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": true, "degraded": []any{}}
+	body := map[string]any{"reporter": e.Reporter, "scope": []string{e.Group}, "declare": a.Of > 0, "degraded": []any{}}
 	if a.Need > 0 && float64(a.Need) >= e.DegradedShare*float64(a.Of) {
 		// Ready of total first, which the intake reads the share of the group
 		// that is well from, then what needs attention in words. With none of
@@ -80,6 +81,10 @@ func (e *Events) State(ctx context.Context, a Attention) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return err
+	}
+	if a.Of == 0 {
+		_ = e.send(ctx, u.String(), raw) // refused where no laptop ever was: nothing is to be cleared
+		return nil
 	}
 	return e.send(ctx, u.String(), raw)
 }

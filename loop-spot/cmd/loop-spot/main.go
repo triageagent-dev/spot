@@ -679,8 +679,15 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 			return events.Send(c, p)
 		}})
 	go func() { _ = gate.Start(ctx) }()
-	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin, TakeOver: events.Take,
+	srv = &fleet.Server{Gate: gate, Workspace: cfg.Tenant, Roots: roots, Log: log, OnRequest: l.Begin, TakeOver: events.Take, ListRevoked: events.Revoked,
 		File: filepath.Join(cfg.StateDir, "laptops-last.json")}
+	gate.BeforeList = func(ctx context.Context) {
+		c, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if err := srv.ReadRevoked(c, 0); err != nil {
+			log.Warn("laptops: the revoked laptops were not read", "err", err)
+		}
+	}
 	srv.LoadLast()
 	go srv.KeepLast(ctx)
 	// The core says which laptops were revoked. Until it has said so once the
@@ -690,17 +697,15 @@ func laptops(ctx context.Context, cfg config.Config, l *triggers.Link, next http
 		wait := 2 * time.Second
 		for {
 			c, cancel := context.WithTimeout(ctx, 20*time.Second)
-			names, err := events.Revoked(c)
+			err := srv.ReadRevoked(c, 0)
 			cancel()
 			if errors.Is(err, fleet.ErrNoRevokedList) {
 				// An earlier core: there is no list to refuse by, and none is the list.
 				log.Warn("laptops: a revoked laptop reports until its certificate runs out", "err", err)
-				srv.SetRevoked(nil)
 				wait = 10 * time.Minute
 			} else if err != nil {
 				log.Warn("laptops: the revoked laptops were not read", "err", err)
 			} else {
-				srv.SetRevoked(names)
 				wait = time.Minute
 			}
 			select {
@@ -798,6 +803,9 @@ func withLaptops(gate *fleet.Gate, next triggers.ControlFunc) triggers.ControlFu
 	return func(ctx context.Context, c triggers.Control) triggers.ControlResult {
 		if c.Op != opLaptops {
 			return next(ctx, c)
+		}
+		if gate.BeforeList != nil {
+			gate.BeforeList(ctx)
 		}
 		raw, err := json.Marshal(gate.List(c.Q, c.State, c.Offset, c.Limit))
 		if err != nil {

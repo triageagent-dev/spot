@@ -49,6 +49,8 @@ type Server struct {
 	// TakeOver gives a laptop to the person whose pass it showed and answers who
 	// that is; ErrNoSpot is a pass that is not good. Nil: none is handed over.
 	TakeOver func(ctx context.Context, name, pass string) (owner string, err error)
+	// ListRevoked asks the core which laptops were revoked (Events.Revoked).
+	ListRevoked func(ctx context.Context) ([]string, error)
 	// OnRequest is called at every report, before it is read.
 	OnRequest func()
 
@@ -66,7 +68,11 @@ type Server struct {
 	listed     chan struct{}
 	listedOnce sync.Once
 	listedInit sync.Once
-	waiting    atomic.Int64 // requests waiting for the first list
+	// readAt is when the list was last read and triedAt when it was last asked
+	// for, by the wall clock: the spot sleeps between reports.
+	readMu          sync.Mutex
+	readAt, triedAt time.Time
+	waiting         atomic.Int64 // requests waiting for the first list
 
 	// File, when set, keeps each laptop's newest signing time across runs of
 	// the spot, so a request taken by an earlier run is not taken again by
@@ -145,6 +151,35 @@ func (s *Server) SetRevoked(names []string) {
 	s.listedOnce.Do(func() { close(s.wait()) })
 }
 
+// How old the list of revoked laptops may be when a report comes, and how soon
+// it is asked for again when it was not given.
+const (
+	revokedStands = time.Minute
+	revokedRetry  = 5 * time.Second
+)
+
+// ReadRevoked reads the list of revoked laptops when the last one is older than
+// that. When it cannot be read the last one stands.
+func (s *Server) ReadRevoked(ctx context.Context, older time.Duration) error {
+	if s.ListRevoked == nil {
+		return nil
+	}
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	now := time.Now().Round(0)
+	if older > 0 && (now.Sub(s.readAt) < older || now.Sub(s.triedAt) < revokedRetry) {
+		return nil
+	}
+	s.triedAt = now
+	names, err := s.ListRevoked(ctx)
+	if err != nil && !errors.Is(err, ErrNoRevokedList) {
+		return err
+	}
+	s.readAt = now
+	s.SetRevoked(names)
+	return err
+}
+
 // wait is the channel closed at the first list.
 func (s *Server) wait() chan struct{} {
 	s.listedInit.Do(func() { s.listed = make(chan struct{}) })
@@ -176,6 +211,12 @@ const maxListWaiters = 256
 // request that comes before the first list waits for it, as long as its
 // sender does.
 func (s *Server) allowed(ctx context.Context, name string) error {
+	if s.revoked.Load() != nil {
+		// The spot may have slept since it read the list.
+		c, cancel := context.WithTimeout(ctx, revokedRetry)
+		_ = s.ReadRevoked(c, revokedStands)
+		cancel()
+	}
 	m := s.revoked.Load()
 	if m == nil && s.waiting.Add(1) <= maxListWaiters {
 		t := time.NewTimer(listWait)
