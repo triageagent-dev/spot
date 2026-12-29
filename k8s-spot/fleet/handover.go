@@ -65,6 +65,8 @@ func (e *Exporter) Handover(ctx context.Context, pass string) error {
 		return err
 	})
 	switch {
+	case errors.Is(err, errRevoked):
+		return err
 	case err != nil:
 		e.opts.Log.Info("the computer was not handed over", "error", err.Error())
 		return fmt.Errorf("the spot that looks after this computer was not reached: %w", ErrTryAgain)

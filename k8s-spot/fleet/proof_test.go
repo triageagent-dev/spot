@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,6 +212,57 @@ func TestEveryExportIsSigned(t *testing.T) {
 	defer srv.mu.Unlock()
 	if srv.names["lap-1"] != 14 {
 		t.Fatalf("the server took %d signed requests as lap-1, want 14", srv.names["lap-1"])
+	}
+}
+
+type revokingServer struct {
+	collectormetrics.UnimplementedMetricsServiceServer
+	asked atomic.Int32
+	gone  atomic.Bool
+}
+
+func (s *revokingServer) Export(context.Context, *collectormetrics.ExportMetricsServiceRequest) (*collectormetrics.ExportMetricsServiceResponse, error) {
+	s.asked.Add(1)
+	if s.gone.Load() {
+		return nil, status.Error(codes.PermissionDenied, "this laptop was revoked")
+	}
+	return &collectormetrics.ExportMetricsServiceResponse{}, nil
+}
+
+// A revoked computer is told once, sends nothing for hours, and then asks
+// again: it may have been let in.
+func TestARevokedComputerStopsSending(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &revokingServer{}
+	s.gone.Store(true)
+	srv := grpc.NewServer()
+	collectormetrics.RegisterMetricsServiceServer(srv, s)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	_, certFile, keyFile, _, _ := deviceCert(t, "lap-1", "ws-1")
+	e, err := NewExporter(ExporterOptions{Endpoint: lis.Addr().String(), Host: "lap-1", Insecure: true, CertFile: certFile, KeyFile: keyFile, Log: logr.Discard()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.parts["Volume/c"] = push.AppEvent{Name: "c", Kind: "Volume", Ready: true}
+	for range 3 {
+		if err := e.Report(context.Background()); !errors.Is(err, errRevoked) {
+			t.Fatalf("a revoked computer's report: %v", err)
+		}
+	}
+	if n := s.asked.Load(); n != 1 {
+		t.Fatalf("the spot was asked %d times", n)
+	}
+	if wait := time.Until(e.revoked.next); wait < refusedWait-time.Minute {
+		t.Fatalf("it asks again in %s", wait)
+	}
+	s.gone.Store(false)
+	e.revoked.set(time.Now().Add(-refusedWait), time.Second)
+	if err := e.Report(context.Background()); err != nil || !e.revoked.ready(time.Now()) {
+		t.Fatalf("let in again: %v", err)
 	}
 }
 

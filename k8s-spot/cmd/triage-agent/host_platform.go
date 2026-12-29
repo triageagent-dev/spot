@@ -281,19 +281,52 @@ func runHealthCheck(ctx context.Context, o hostOptions, out io.Writer) int {
 	return 0
 }
 
-// logFileMax is the size at which the log file is set aside at startup.
+// logFileMax is the size at which the log file is set aside.
 const logFileMax = 20 << 20
 
-// openLogFile opens path for appending. A large one is kept as path.old, so
-// a computer's log does not grow without end.
-func openLogFile(path string) (*os.File, error) {
+// asideLog is the log of a program that has nobody to rotate it: at limit it is
+// kept as path.old, in place of the one before, and begun anew.
+type asideLog struct {
+	mu    sync.Mutex
+	path  string
+	limit int64
+	f     *os.File
+	size  int64
+}
+
+func openLogFile(path string) (*asideLog, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	if st, err := os.Stat(path); err == nil && st.Size() > logFileMax {
-		if err := os.Rename(path, path+".old"); err != nil {
-			return nil, err
+	l := &asideLog{path: path, limit: logFileMax}
+	return l, l.open()
+}
+
+func (l *asideLog) open() error {
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	l.f, l.size = f, st.Size()
+	return nil
+}
+
+func (l *asideLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.size > 0 && l.size+int64(len(b)) > l.limit {
+		_ = l.f.Close() // Windows renames no open file
+		_ = os.Rename(l.path, l.path+".old")
+		if err := l.open(); err != nil {
+			return 0, err
 		}
 	}
-	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	n, err := l.f.Write(b)
+	l.size += int64(n)
+	return n, err
 }

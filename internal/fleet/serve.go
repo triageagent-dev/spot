@@ -159,6 +159,10 @@ var listWait = 10 * time.Second
 // again a little later, and is not taken for one that is refused.
 var errBusy = errors.New("too many reports at once, send again")
 
+// errRevoked is the answer to a revoked laptop. A lap-spot knows these words
+// (revokedAnswer of k8s-spot/fleet) and stops sending for hours.
+var errRevoked = errors.New("this laptop was revoked")
+
 // errNoList is said while the server has no list of revoked laptops yet.
 var errNoList = errors.New("the server does not know yet which laptops were revoked, send again")
 
@@ -190,7 +194,7 @@ func (s *Server) allowed(ctx context.Context, name string) error {
 		return errNoList
 	}
 	if _, gone := (*m)[name]; gone {
-		return fmt.Errorf("laptop %q was revoked", name)
+		return fmt.Errorf("laptop %q: %w", name, errRevoked)
 	}
 	return nil
 }
@@ -255,6 +259,8 @@ func (s *Server) Handler(next http.Handler) http.Handler {
 			code, said := codes.Unauthenticated, "a laptop reports with its certificate and a signature of the report"
 			if errors.Is(err, errNoList) {
 				code, said = codes.Unavailable, err.Error()
+			} else if errors.Is(err, errRevoked) {
+				code, said = codes.PermissionDenied, errRevoked.Error()
 			}
 			w.Header().Set("Content-Type", "application/grpc")
 			w.Header().Set("Grpc-Status", strconv.Itoa(int(code)))
