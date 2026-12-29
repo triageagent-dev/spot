@@ -185,6 +185,12 @@ func TestGate_AWarningsReasonTakesNoPlaceInTheKinds(t *testing.T) {
 	if a := g.NeedAttention(); a.ByKind["volume"] != 1 || g.KindsOverflow.Load() != 0 {
 		t.Fatalf("a part's kind found no place: %v", a.ByKind)
 	}
+	for _, msg := range []string{"zed crashed 3 times", "oahd crashed 4 times", "zed crashed 5 times"} {
+		g.Warn("lap-crash", Warning{Kind: "Program", Part: "system", Reason: "ProgramCrashes", Message: msg})
+	}
+	if f := g.fores["lap-crash"]; f.text() != "oahd crashed 4 times; zed crashed 5 times" {
+		t.Fatalf("what a laptop warned of: %q", f.text())
+	}
 	if g.fores["lap-7"].reason != "Reason7" {
 		t.Fatalf("the reason was not kept: %+v", g.fores["lap-7"])
 	}

@@ -723,7 +723,7 @@ func (g *Gate) save() {
 		out.Marks[h] = savedMark{State: m.state, Whole: m.whole, Bad: m.bad, Kind: g.kindName(m.why), Since: m.since, Asked: m.asked, Seen: m.seen, Owner: m.owner, Told: m.told, Owed: m.owed}
 	}
 	for h, f := range g.fores {
-		out.Fores[h] = savedFore{Key: f.key, Reason: f.reason, At: f.at, Calm: f.calm}
+		out.Fores[h] = savedFore{Key: f.key, Reason: f.reason, Said: f.said, At: f.at, Calm: f.calm}
 	}
 	g.dirty = false
 	g.mu.Unlock()
@@ -766,7 +766,7 @@ func (g *Gate) load() {
 		}
 	}
 	for h, f := range in.Fores {
-		g.fores[h] = fore{key: f.Key, reason: cut(f.Reason, MaxName), at: f.At, calm: f.Calm}
+		g.fores[h] = fore{key: f.Key, reason: cut(f.Reason, MaxName), said: f.Said, at: f.At, calm: f.Calm}
 	}
 	g.spend.day, g.spend.tokens, g.spend.held = in.Day, in.DecisionTokens, in.Held
 	if o := in.Owed; o != nil {
@@ -815,10 +815,11 @@ type savedMark struct {
 
 // savedFore is a laptop's warning as File holds it.
 type savedFore struct {
-	Key    uint64 `json:"k"`
-	Reason string `json:"r,omitempty"`
-	At     int64  `json:"a"`
-	Calm   bool   `json:"c,omitempty"`
+	Key    uint64   `json:"k"`
+	Reason string   `json:"r,omitempty"`
+	Said   []string `json:"s,omitempty"`
+	At     int64    `json:"a"`
+	Calm   bool     `json:"c,omitempty"`
 }
 
 // Start runs the gate until ctx ends.

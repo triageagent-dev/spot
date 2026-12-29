@@ -21,7 +21,7 @@ func run(t *testing.T, script, host string, args ...string) string {
 	stubs := t.TempDir()
 	for name, body := range map[string]string{
 		"id": "echo 0", "uname": "echo " + host,
-		"install": "echo reached; exit 1", "systemctl": "echo reached; exit 1", "launchctl": "echo reached",
+		"install": "echo reached; exit 1", "systemctl": "echo reached; exit 1", "launchctl": `[ "$1" != print ] && echo reached`,
 		"rm": "echo reached; exit 1", "mkdir": "echo reached; exit 1",
 	} {
 		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {

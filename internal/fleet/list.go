@@ -21,6 +21,7 @@ type LaptopRow struct {
 	Host     string `json:"host"`
 	State    string `json:"state"`
 	Kind     string `json:"kind,omitempty"`  // the kind of part not ready, or warned of
+	Note     string `json:"note,omitempty"`  // what is wrong, or warned of, in the laptop's words
 	Since    string `json:"since,omitempty"` // since when a part is not ready, RFC 3339
 	LastSeen string `json:"lastSeen"`        // its last report, RFC 3339
 	// Report is what it last reported (Report), only when the query is its whole
@@ -83,12 +84,12 @@ func (g *Gate) List(q, state string, offset, limit int) LaptopPage {
 			r.State = "silent"
 			page.Silent++
 		case m.bad:
-			r.State, r.Kind, r.since = "attention", cmp.Or(g.kindName(m.why), "part"), m.since
+			r.State, r.Kind, r.Note, r.since = "attention", cmp.Or(g.kindName(m.why), "part"), m.note, m.since
 			r.Since = time.Unix(m.since, 0).UTC().Format(time.RFC3339)
 			page.Reporting++
 			page.Need++
 		case warned && f.at >= holds && !f.calm:
-			r.State, r.Kind = "warning", cmp.Or(f.reason, "part")
+			r.State, r.Kind, r.Note = "warning", cmp.Or(f.reason, "part"), strings.Join(f.said, "; ")
 			page.Reporting++
 			page.Warning++
 		default:

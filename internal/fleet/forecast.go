@@ -1,9 +1,11 @@
 package fleet
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,10 +53,31 @@ type fore struct {
 	// reason is what the laptop gave as the reason, as it gave it (cut to
 	// MaxName): it is the laptop's free text and takes no place in Gate.kinds.
 	reason string
-	at     int64 // when it was last told, unix seconds
+	// said is what it warned of in its own words, one for each thing (a program
+	// that crashes, another one), the newest last, at most maxSaid.
+	said []string
+	at   int64 // when it was last told, unix seconds
 	// calm is the decision model's word that this warning needs no person:
 	// the laptop is listed ready while it stands.
 	calm bool
+}
+
+// maxSaid bounds the sentences kept of one warning.
+const maxSaid = 5
+
+// text is the warning for a person: the laptop's words, else its reason.
+func (f fore) text() string { return cmp.Or(strings.Join(f.said, "; "), f.reason) }
+
+// saidNow is said with msg in it. A sentence about the same thing, which its
+// first word names, takes the place of the last one: its numbers moved on.
+func saidNow(said []string, msg string) []string {
+	about, _, _ := strings.Cut(msg, " ")
+	out := slices.DeleteFunc(slices.Clone(said), func(s string) bool {
+		had, _, _ := strings.Cut(s, " ")
+		return had == about
+	})
+	out = append(out, msg)
+	return out[max(0, len(out)-maxSaid):]
 }
 
 // forecastHolds is how long a warning stands without the laptop repeating
@@ -87,9 +110,14 @@ func (g *Gate) Warn(host string, w Warning) {
 		g.mu.Unlock()
 		return
 	}
-	g.fores[host] = fore{key: key, reason: w.Reason, at: now.Unix(), calm: had && old.key == key && old.calm}
+	same := had && old.key == key
+	next := fore{key: key, reason: w.Reason, at: now.Unix(), calm: same && old.calm, said: []string{w.Message}}
+	if same {
+		next.said = saidNow(old.said, w.Message)
+	}
+	g.fores[host] = next
 	g.dirty = true
-	if had && old.key == key && now.Unix()-old.at < int64(g.opts.Whole/time.Second) {
+	if same && now.Unix()-old.at < int64(g.opts.Whole/time.Second) {
 		g.mu.Unlock()
 		return
 	}

@@ -315,7 +315,7 @@ func (g *Gate) ownedLocked() map[string]Owned {
 		if f, warned := g.fores[host]; m.bad {
 			o.State, o.Note, o.Since = "attention", cmp.Or(m.note, g.kindName(m.why)), m.since
 		} else if warned && f.at >= holds && !f.calm {
-			o.State, o.Note = "warning", f.reason
+			o.State, o.Note = "warning", f.text()
 		}
 		out[host] = o
 	}
