@@ -103,9 +103,7 @@ func TestGate_ChangedNumbersAreToldSoon(t *testing.T) {
 func TestGate_ANewRunWithNoLaptopTellsItsState(t *testing.T) {
 	told := make(chan Attention, 1)
 	g := NewGate(GateOptions{State: func(a Attention) { told <- a }})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { _ = g.Start(ctx) }()
+	go func() { _ = g.Start(t.Context()) }()
 	select {
 	case a := <-told:
 		if a.Of != 0 || a.Need != 0 {
