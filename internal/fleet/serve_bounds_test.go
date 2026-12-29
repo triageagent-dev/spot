@@ -208,6 +208,12 @@ func TestServer_AnOldListIsReadBeforeAReportIsTaken(t *testing.T) {
 	if err := srv.allowed(context.Background(), "lap-1"); !errors.Is(err, errRevoked) || asked != 2 {
 		t.Fatalf("with no answer: %v, asked %d times", err, asked)
 	}
+	// Let in again half a minute after the list was read: it is not told the old one.
+	srv.readAt = time.Now().Round(0).Add(-30 * time.Second)
+	srv.triedAt, fails = srv.readAt, nil
+	if err := srv.allowed(context.Background(), "lap-1"); err != nil || asked != 3 {
+		t.Fatalf("let in again: %v, asked %d times", err, asked)
+	}
 }
 
 // A laptop revoked after its certificate was checked, ahead of its body, is

@@ -156,6 +156,8 @@ func (s *Server) SetRevoked(names []string) {
 const (
 	revokedStands = time.Minute
 	revokedRetry  = 5 * time.Second
+	// revokedFresh is how old it may be when a laptop is told that it was revoked.
+	revokedFresh = 2 * time.Second
 )
 
 // ReadRevoked reads the list of revoked laptops when the last one is older than
@@ -167,7 +169,7 @@ func (s *Server) ReadRevoked(ctx context.Context, older time.Duration) error {
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
 	now := time.Now().Round(0)
-	if older > 0 && (now.Sub(s.readAt) < older || now.Sub(s.triedAt) < revokedRetry) {
+	if older > 0 && (now.Sub(s.readAt) < older || (s.readAt.Before(s.triedAt) && now.Sub(s.triedAt) < revokedRetry)) {
 		return nil
 	}
 	s.triedAt = now
@@ -234,7 +236,16 @@ func (s *Server) allowed(ctx context.Context, name string) error {
 	if m == nil {
 		return errNoList
 	}
-	if _, gone := (*m)[name]; gone {
+	_, gone := (*m)[name]
+	if gone {
+		// It may have been let in again a moment ago, and a lap-spot that is told
+		// it was revoked is silent for hours: that is said on a fresh list alone.
+		c, cancel := context.WithTimeout(ctx, revokedRetry)
+		_ = s.ReadRevoked(c, revokedFresh)
+		cancel()
+		_, gone = (*s.revoked.Load())[name]
+	}
+	if gone {
 		return fmt.Errorf("laptop %q: %w", name, errRevoked)
 	}
 	return nil
