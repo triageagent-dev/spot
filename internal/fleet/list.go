@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,9 @@ type LaptopRow struct {
 	Kind     string `json:"kind,omitempty"`  // the kind of part not ready, or warned of
 	Since    string `json:"since,omitempty"` // since when a part is not ready, RFC 3339
 	LastSeen string `json:"lastSeen"`        // its last report, RFC 3339
+	// Report is what it last reported (Report), only when the query is its whole
+	// name: the core takes no answer longer than 64 KiB.
+	Report json.RawMessage `json:"report,omitempty"`
 }
 
 // LaptopPage is one page of the laptops the instance knows: the counts of all
@@ -92,6 +96,9 @@ func (g *Gate) List(q, state string, offset, limit int) LaptopPage {
 			page.Reporting++
 		}
 		if (state == "" || r.State == state) && (q == "" || strings.Contains(strings.ToLower(host), q)) {
+			if q == strings.ToLower(host) {
+				r.Report = g.reports[host]
+			}
 			rows = append(rows, r)
 		}
 	}

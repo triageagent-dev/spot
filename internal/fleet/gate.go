@@ -56,6 +56,10 @@ const (
 	// gateMakeRoomEvery is the least time between two sweeps for room that a
 	// full instance makes.
 	gateMakeRoomEvery = time.Minute
+	// maxReports is how many laptops an instance keeps the last report of, and
+	// maxKept the most bytes of one: past either a laptop is listed without it.
+	maxReports = 50_000
+	maxKept    = 8 << 10
 )
 
 // Decider judges a computer's change of state: prev is nil at first sight.
@@ -163,15 +167,16 @@ const maxKinds = 64
 // Gate is what an instance of a gateway of many computers does with a
 // report: compare its state with the last one, tell the core when it differs
 // (with the decision model's verdict on the change), and otherwise only that
-// the computer reported. It keeps sixteen bytes and the name of a computer,
-// never its report, and shares nothing with the other instances: the core
+// the computer reported. It keeps a mark and the last report of a computer, the
+// report in memory only, and shares nothing with the other instances: the core
 // tells each the state it was told by another.
 type Gate struct {
 	opts GateOptions
 
 	mu      sync.Mutex
 	marks   map[string]mark
-	kinds   []string // the kinds of part seen not ready; a mark names one by its place here
+	reports map[string]json.RawMessage // the last report of a laptop, for its page (keepReportLocked)
+	kinds   []string                   // the kinds of part seen not ready; a mark names one by its place here
 	changed []State
 	fores   map[string]fore   // the laptops that warned of themselves
 	owners  map[string]string // whose a laptop is, as the core says (person.go)
@@ -262,7 +267,7 @@ func NewGate(o GateOptions) *Gate {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	g := &Gate{opts: o, marks: map[string]mark{}, fores: map[string]fore{}, owners: map[string]string{}, lines: map[string][]judged{}, judge: make(chan judged, gateQueue)}
+	g := &Gate{opts: o, marks: map[string]mark{}, reports: map[string]json.RawMessage{}, fores: map[string]fore{}, owners: map[string]string{}, lines: map[string][]judged{}, judge: make(chan judged, gateQueue)}
 	g.load()
 	return g
 }
@@ -287,6 +292,7 @@ func (g *Gate) forgetSilentLocked() {
 
 func (g *Gate) forgetLocked(host string) {
 	delete(g.marks, host)
+	delete(g.reports, host)
 	delete(g.fores, host)
 	delete(g.owners, host)
 	g.Forgotten.Add(1)
@@ -492,6 +498,18 @@ func healthy(r Report) bool {
 	return true
 }
 
+// keepReportLocked keeps r as the last report of its laptop. The caller holds
+// the lock.
+func (g *Gate) keepReportLocked(r Report) {
+	delete(g.reports, r.Host)
+	if len(g.reports) >= maxReports {
+		return
+	}
+	if raw, err := json.Marshal(r); err == nil && len(raw) <= maxKept {
+		g.reports[r.Host] = raw
+	}
+}
+
 // Observe takes one report of a computer.
 func (g *Gate) Observe(r Report) {
 	if r.Host == "" {
@@ -509,6 +527,7 @@ func (g *Gate) Observe(r Report) {
 		g.mu.Unlock()
 		return
 	}
+	g.keepReportLocked(r)
 	owner := g.ownerLocked(r.Host)
 	// An owner's spot is told of a change, and of the laptop itself once.
 	fresh := !known || old.state != m || now.Unix()-old.whole >= int64(g.opts.Whole/time.Second)
