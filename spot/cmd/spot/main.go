@@ -55,11 +55,7 @@ func serve(log *slog.Logger) error {
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	tel, err := telemetry.New(ctx, telemetry.Options{
-		Endpoint: *otel, TokenFile: injected.File, Name: *name, Tenant: *tenant, TenantAttr: "triage.tenant", Provider: "gemini",
-		// The name is an id. The core traces each request too, under this agent name and with its tokens.
-		Agent: "myspot", UsageReported: true,
-	})
+	tel, err := telemetry.New(ctx, telemetry.Options{Endpoint: *otel, TokenFile: injected.File, Name: *name, Tenant: *tenant, TenantAttr: "triage.tenant", Provider: "gemini"})
 	if err != nil {
 		return err
 	}

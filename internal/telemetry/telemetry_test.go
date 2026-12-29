@@ -504,28 +504,3 @@ func TestTheTurnOfARunTakesTheRunsTrace(t *testing.T) {
 		t.Fatalf("%d spans in the run's trace, %d of them roots", inRun, roots)
 	}
 }
-
-func TestASpotNamedByAnIDShowsItsAgentNameAndCountsNoTokensTwice(t *testing.T) {
-	const id = "p0123456789abcdef0123456789abcdef0123456"
-	spans := run(t, Options{Endpoint: "http://x", Name: id, Agent: "myspot", UsageReported: true})
-	if len(byName(spans, "invoke_agent myspot")) != 1 {
-		t.Error("the turn is not named by the agent name")
-	}
-	for _, s := range spans {
-		res, own := attrs(s.Resource.Attributes()), attrs(s.Attributes)
-		if res["service.name"].AsString() != id || res["ego.thread"].AsString() != id || res["gen_ai.agent.name"].AsString() != "myspot" {
-			t.Errorf("resource: %v", res)
-		}
-		if a, ok := own["gen_ai.agent.name"]; ok && a.AsString() != "myspot" {
-			t.Errorf("%s: agent %q", s.Name, a.AsString())
-		}
-		for k := range own {
-			if strings.HasPrefix(k, "gen_ai.usage.") {
-				t.Errorf("%s carries %s: the receiver would count it again", s.Name, k)
-			}
-		}
-	}
-	if chat := attrs(byName(spans, "chat ")[0].Attributes); chat["spot.usage.input_tokens"].AsInt64() != 117 || chat["spot.usage.output_tokens"].AsInt64() != 5 {
-		t.Errorf("the chat span lost its tokens: %v", chat)
-	}
-}
