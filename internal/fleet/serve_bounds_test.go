@@ -189,6 +189,33 @@ func TestServer_APastTheBoundLaptopIsToldToSendAgain(t *testing.T) {
 	}
 }
 
+// A spot that slept reads the list anew before it takes a report, so a laptop
+// revoked meanwhile is refused at once; a list of this minute is not read again,
+// and one that cannot be read keeps the last.
+func TestServer_AnOldListIsReadBeforeAReportIsTaken(t *testing.T) {
+	asked, gone := 0, []string{"lap-1"}
+	var fails error
+	srv := &Server{Gate: NewGate(GateOptions{})}
+	srv.ListRevoked = func(context.Context) ([]string, error) { asked++; return gone, fails }
+	srv.SetRevoked(nil)
+	if err := srv.allowed(context.Background(), "lap-1"); !errors.Is(err, errRevoked) || asked != 1 {
+		t.Fatalf("after a sleep: %v, asked %d times", err, asked)
+	}
+	if err := srv.allowed(context.Background(), "lap-2"); err != nil || asked != 1 {
+		t.Fatalf("within the minute: %v, asked %d times", err, asked)
+	}
+	srv.readAt, srv.triedAt, gone, fails = time.Time{}, time.Time{}, nil, errors.New("no core")
+	if err := srv.allowed(context.Background(), "lap-1"); !errors.Is(err, errRevoked) || asked != 2 {
+		t.Fatalf("with no answer: %v, asked %d times", err, asked)
+	}
+	// Let in again half a minute after the list was read: it is not told the old one.
+	srv.readAt = time.Now().Round(0).Add(-30 * time.Second)
+	srv.triedAt, fails = srv.readAt, nil
+	if err := srv.allowed(context.Background(), "lap-1"); err != nil || asked != 3 {
+		t.Fatalf("let in again: %v, asked %d times", err, asked)
+	}
+}
+
 // A laptop revoked after its certificate was checked, ahead of its body, is
 // refused when its signature has been checked.
 func TestServer_ARevocationAfterTheCertificateCheckStillHolds(t *testing.T) {
