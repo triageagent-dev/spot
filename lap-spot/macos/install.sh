@@ -144,7 +144,14 @@ STATE="/Library/Application Support/triage-spot"
 BIN=/usr/local/bin/triage-spot
 LOG=/var/log/triage-spot.log
 
+# bootout answers before the program has ended, and macOS starts none of that name until it has (Bootstrap failed: 5).
 launchctl bootout "system/$LABEL" 2>/dev/null || true
+i=0
+while launchctl print "system/$LABEL" >/dev/null 2>&1; do
+	i=$((i + 1))
+	[ "$i" -le 40 ] || die "the spot that runs here does not stop: restart the Mac and run the same command again"
+	sleep 1
+done
 install -d -m 0755 /usr/local/bin
 install -m 0755 "$BINARY" "$BIN"
 # The program that reaches the Secure Enclave, where the computer's key is kept.

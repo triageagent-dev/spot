@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Installing over a lap-spot that runs works on a Mac.** The installer started the new one before macOS had ended the old one, and stopped with `Bootstrap failed: 5: Input/output error`.
 - **A revoked computer stops sending.** Told by the spot that it was revoked, it logs that once and asks again after six hours, not every half minute; with a certificate that ran out it sends nothing. The same failure is logged once an hour, and the log file is set aside at 20 MB while the program runs, not only when it starts.
 - **A command the program does not know is an error.** It was ignored, and the program started as a cluster agent with the kubeconfig of the terminal.
 
