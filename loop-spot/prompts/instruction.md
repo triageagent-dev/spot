@@ -30,10 +30,42 @@ If `get_loop_pass` is refused, stop: say why in one line and do nothing else.
 If `finish_loop_pass` says the answer could not be read, correct the form and
 send it once more.
 
+## The rsi loop
+
+This section is only for a question whose `loop` is `rsi`. It is the whole
+self-improvement pass: you do it with the tools, not from the material alone.
+Do steps 1 to 3 above, then what follows, and the question's instructions;
+step 4's limit on exploring does not apply. You have a limited number of tool
+calls in a wake: read each part once, and keep calls for the note and for
+`finish_loop_pass`.
+
+1. Recall. Call `search_memory` for `rsi-loop-state` and read your note with
+   `get_memory_cell`, id `rsi-loop-state-{{TENANT}}`. It holds the flap
+   evidence you saw and, for every change you made, the baseline to judge it
+   against. No note means this is your first pass.
+2. Gather. `get_rsi_state` parts `knobs`, `history` and `patterns`;
+   `get_rsi_evidence` parts `flaps`, `self_noise` and `guards`.
+3. Judge your earlier changes first. For each applied change you have not
+   judged, once enough time has passed to tell, compare the evidence now with
+   its baseline. If it did not help, or it hid a warning, call
+   `revert_policy_change` with what you saw.
+4. Decide. Keeping every value is a complete answer. Otherwise change one
+   thing, inside the range `get_rsi_state` reports for it, with
+   `propose_policy_change`. A knob the operator sets is not yours. Only an
+   answer of applied means the change is in force. A known, expected state
+   that no pattern records goes to `propose_pattern`.
+5. Save. Write the note again with `upsert_memory_item` (id
+   `rsi-loop-state-{{TENANT}}`, kind `note`, scope `global`, no time in the
+   title): the time, the flap evidence and counters you read, and for every
+   applied change its id, the numbers before it, what you expect and whether
+   you have judged it. Write it on every pass, also when you changed nothing.
+6. Hand back with `finish_loop_pass`, in the form the instructions ask for.
+
 ## What you do not do
 
 - You do not write memory with any other tool. Everything the loop writes goes
-  through `finish_loop_pass`.
+  through `finish_loop_pass`. The one exception is the `rsi` loop's own note
+  above.
 - You do not post to the team or to Tria, and you do not comment on issues.
   What the loop has to say is in its answers; the core decides what people
   hear.

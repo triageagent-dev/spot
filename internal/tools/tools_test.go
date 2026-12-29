@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -334,6 +335,16 @@ func TestDefaultListsDoNotOverlap(t *testing.T) {
 	for _, n := range CoreToolsDenied {
 		if allowed[n] {
 			t.Errorf("%s is both allowed and denied", n)
+		}
+	}
+}
+
+// A pass of the RSI loop is run with these: each is offered, and none waits
+// for a search of the notes.
+func TestRSILoopToolsAreAllowedAndNotHeld(t *testing.T) {
+	for _, n := range []string{"get_rsi_evidence", "get_rsi_state", "propose_policy_change", "revert_policy_change", "propose_pattern"} {
+		if !slices.Contains(CoreTools, n) || !slices.Contains(RecallTools, n) || slices.Contains(CoreToolsDenied, n) {
+			t.Errorf("%s must be allowed, not held and not denied", n)
 		}
 	}
 }
