@@ -62,6 +62,9 @@ var keyTemplate = tpm2.TPMTPublic{
 	NameAlg: tpm2.TPMAlgSHA256,
 	ObjectAttributes: tpm2.TPMAObject{
 		FixedTPM: true, FixedParent: true, SensitiveDataOrigin: true, UserWithAuth: true, SignEncrypt: true,
+		// The key has no password, so there is none to guess. Without this the chip
+		// counts every power cut as a guess and locks the key after some.
+		NoDA: true,
 	},
 	Parameters: tpm2.NewTPMUPublicParms(tpm2.TPMAlgECC, &tpm2.TPMSECCParms{
 		Scheme: tpm2.TPMTECCScheme{Scheme: tpm2.TPMAlgECDSA,
