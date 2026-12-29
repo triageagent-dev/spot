@@ -97,3 +97,21 @@ func TestGate_ChangedNumbersAreToldSoon(t *testing.T) {
 		t.Fatal("the laptop that came was not told of")
 	}
 }
+
+// A run of the spot that knows no laptop says so once: what an earlier run said
+// of one that is gone ends there.
+func TestGate_ANewRunWithNoLaptopTellsItsState(t *testing.T) {
+	told := make(chan Attention, 1)
+	g := NewGate(GateOptions{State: func(a Attention) { told <- a }})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = g.Start(ctx) }()
+	select {
+	case a := <-told:
+		if a.Of != 0 || a.Need != 0 {
+			t.Fatalf("told %+v", a)
+		}
+	case <-time.After(2*gateChangedEvery + time.Second):
+		t.Fatal("a run with no laptop said nothing")
+	}
+}
