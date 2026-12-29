@@ -272,6 +272,9 @@ func NewGate(o GateOptions) *Gate {
 	}
 	g := &Gate{opts: o, marks: map[string]mark{}, reports: map[string]json.RawMessage{}, fores: map[string]fore{}, owners: map[string]string{}, lines: map[string][]judged{}, judge: make(chan judged, gateQueue)}
 	g.load()
+	// Nothing was told yet, not even that there is no laptop: what an earlier run
+	// said of one that is gone stands until this one speaks.
+	g.toldNumbers = [3]int{-1}
 	return g
 }
 
