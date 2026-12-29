@@ -32,6 +32,12 @@ func TestGate_ListPutsAttentionFirstAndPages(t *testing.T) {
 	if p.Rows[0].Host != "bad-1" || p.Rows[0].State != "attention" || p.Rows[0].Kind != "volume" || p.Rows[1].Host != "ok-0" {
 		t.Fatalf("order: %+v", p.Rows)
 	}
+	if r := string(g.List("bad-1", "", 0, 1).Rows[0].Report); !strings.Contains(r, `"name":"disk0","kind":"volume","ready":false`) {
+		t.Fatalf("the laptop's report: %s", r)
+	}
+	if r := p.Rows[0].Report; r != nil {
+		t.Fatalf("a row of the list carries its report: %s", r)
+	}
 	last := g.List("", "", 6, 3)
 	if len(last.Rows) != 1 || last.Rows[0].Host != "old-1" || last.Rows[0].State != "silent" {
 		t.Fatalf("last page: %+v", last.Rows)
