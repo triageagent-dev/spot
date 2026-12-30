@@ -35,6 +35,7 @@ import (
 	"github.com/triageagent-dev/spot/internal/injected"
 	"github.com/triageagent-dev/spot/internal/ledger"
 	"github.com/triageagent-dev/spot/internal/llm"
+	"github.com/triageagent-dev/spot/internal/loopprogram"
 	"github.com/triageagent-dev/spot/internal/prompt"
 	"github.com/triageagent-dev/spot/internal/supervisor"
 	"github.com/triageagent-dev/spot/internal/telemetry"
@@ -289,7 +290,7 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 	// A fleet spot runs no model and has no system prompt to read: its one
 	// model is the decision model, which takes no instruction cell.
 	var system []string
-	if gate == nil {
+	if gate == nil && cfg.LoopProgram == "" {
 		template, err := loadInstruction(ctx, core, cfg.InstructionCell, log)
 		if err != nil {
 			log.Error("system prompt", "cell", cfg.InstructionCell, "err", err)
@@ -320,6 +321,17 @@ func supervise(cfg config.Config, errOut io.Writer) int {
 			return 1
 		}
 		log.Info("no model: a wake runs the command", "program", turner.Argv[0])
+		sup = supervisor.New(cfg, led, core, turner, log)
+	} else if cfg.LoopProgram != "" {
+		turner, err := loopprogram.New(ctx, loopprogram.Options{
+			Program: cfg.LoopProgram, Core: core, LLM: model, Model: cfg.Model, Effort: cfg.Effort, Release: version,
+			MaxTokens: int64(cfg.MaxTurnTokens), Timeout: cfg.TurnTimeout, Telemetry: tel, Log: log,
+		})
+		if err != nil {
+			log.Error("loop program", "err", err)
+			return 1
+		}
+		log.Info("the loop is a program of its own", "program", cfg.LoopProgram)
 		sup = supervisor.New(cfg, led, core, turner, log)
 	} else {
 		sup = supervisor.New(cfg, led, core, newAgent(), log)
