@@ -408,10 +408,6 @@ func (p *engine) give(results map[string]string) {
 // modelPath is a model request as the engine makes it.
 var modelPath = regexp.MustCompile(`^/v1(?:beta|alpha)?/models/([A-Za-z0-9.-]+):(generateContent|streamGenerateContent|countTokens)$`)
 
-// providerHeader is where the gateway names who served a model request. Only the
-// gateway knows: what a model's name leads to is its route.
-const providerHeader = "X-Model-Provider"
-
 // model passes a model request on to Vertex AI through the gateway, counts what
 // it cost and holds the request to its budget. What else it asks for on this
 // address (news, counters) has no answer.
@@ -466,11 +462,6 @@ func (p *engine) model(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
-	provider := clip(resp.Header.Get(providerHeader), 30)
-	span.Provider(provider)
-	if resp.StatusCode/100 == 2 {
-		p.s.provider.Store(provider)
-	}
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(resp.StatusCode)
 	var c counter

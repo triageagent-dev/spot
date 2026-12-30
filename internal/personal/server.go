@@ -38,7 +38,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/triageagent-dev/spot/internal/events"
@@ -93,14 +92,12 @@ type Options struct {
 
 // Server runs turns, one at a time.
 type Server struct {
-	o       Options
-	env     string // the sandbox's id: the workspace's, not the process's
-	client  *http.Client
-	events  *events.Book
-	version string // the engine's
-	// provider is who the gateway said served the last model request.
-	provider atomic.Value
-	after    sync.WaitGroup // what still runs for requests that ended
+	o      Options
+	env    string // the sandbox's id: the workspace's, not the process's
+	client *http.Client
+	events *events.Book
+	runner runner
+	after  sync.WaitGroup // what still runs for requests that ended
 
 	mu     sync.Mutex
 	turns  map[string]*turn
@@ -111,17 +108,10 @@ type Server struct {
 }
 
 // runner is what this program says of itself with every answer, so the caller
-// shows what ran and not what it assumes.
+// shows what ran and not what it assumes. Who serves the model is not said: the
+// gateway decides it.
 type runner struct {
 	Version string `json:"version"`
-	// Provider is who served the last model request, in the gateway's words;
-	// empty while the gateway has not said.
-	Provider string `json:"provider"`
-}
-
-func (s *Server) runner() runner {
-	p, _ := s.provider.Load().(string)
-	return runner{Version: s.version, Provider: p}
 }
 
 // engineVersion asks the binary itself; without an answer only its name is known.
@@ -215,7 +205,7 @@ func New(o Options) (*Server, error) {
 	if s.events, err = events.Open(events.Options{File: filepath.Join(o.Dir, stateDir, "events.json"), Model: o.Events, Log: o.Log}); err != nil {
 		return nil, err
 	}
-	s.version = engineVersion(o.Zerostack)
+	s.runner = runner{Version: engineVersion(o.Zerostack)}
 	if raw, err := os.ReadFile(s.specFile()); err == nil {
 		var sp spec
 		if json.Unmarshal(raw, &sp) == nil && slices.Contains(o.Models, sp.Model) {
@@ -609,7 +599,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, t *turn) {
 		return
 	}
 	t.mu.Lock()
-	out := map[string]any{"id": t.id, "status": t.status, "environment_id": s.env, "runner": s.runner(), "usage": t.use, "steps": append([]step{}, t.steps...)}
+	out := map[string]any{"id": t.id, "status": t.status, "environment_id": s.env, "runner": s.runner, "usage": t.use, "steps": append([]step{}, t.steps...)}
 	if t.why != "" {
 		out["error"] = map[string]string{"message": t.why}
 	}

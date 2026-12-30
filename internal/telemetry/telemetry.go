@@ -54,7 +54,7 @@ type Options struct {
 	// spans carry names, timings and token counts only.
 	Content bool
 	// Provider is the model provider, the value of gen_ai.provider.name on the
-	// chat spans. Empty when only the answer tells it (Chat.Provider).
+	// chat spans. Empty when it is not known here; the spans then name none.
 	Provider string
 
 	// exporter replaces the OTLP exporter, for tests.
@@ -256,8 +256,9 @@ func (t *Turn) Chat(model string, req llm.Request) *Chat {
 		attribute.String("gen_ai.operation.name", "chat"),
 		attribute.String("gen_ai.request.model", model),
 	))
-	c := &Chat{t: t, span: span, model: model}
-	c.Provider(t.p.o.Provider)
+	if t.p.o.Provider != "" {
+		span.SetAttributes(attribute.String("gen_ai.provider.name", t.p.o.Provider))
+	}
 	if t.p.o.Content {
 		span.SetAttributes(attribute.String("gen_ai.input.messages", inputMessagesJSON(req.Messages)))
 		if t.chats == 0 && len(req.System) > 0 {
@@ -265,14 +266,7 @@ func (t *Turn) Chat(model string, req llm.Request) *Chat {
 		}
 	}
 	t.chats++
-	return c
-}
-
-// Provider names who serves the request; an empty name says nothing.
-func (c *Chat) Provider(name string) {
-	if c != nil && name != "" {
-		c.span.SetAttributes(attribute.String("gen_ai.provider.name", name))
-	}
+	return &Chat{t: t, span: span, model: model}
 }
 
 // End closes the span with what the model answered. err, if not nil, marks it
