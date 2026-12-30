@@ -108,10 +108,10 @@ type Server struct {
 }
 
 // runner is what this program says of itself with every answer, so the caller
-// shows what ran and not what it assumes.
+// shows what ran and not what it assumes. Who serves the model is not said: the
+// gateway decides it.
 type runner struct {
-	Version  string `json:"version"`
-	Provider string `json:"provider"`
+	Version string `json:"version"`
 }
 
 // engineVersion asks the binary itself; without an answer only its name is known.
@@ -205,7 +205,7 @@ func New(o Options) (*Server, error) {
 	if s.events, err = events.Open(events.Options{File: filepath.Join(o.Dir, stateDir, "events.json"), Model: o.Events, Log: o.Log}); err != nil {
 		return nil, err
 	}
-	s.runner = runner{Version: engineVersion(o.Zerostack), Provider: "gemini"}
+	s.runner = runner{Version: engineVersion(o.Zerostack)}
 	if raw, err := os.ReadFile(s.specFile()); err == nil {
 		var sp spec
 		if json.Unmarshal(raw, &sp) == nil && slices.Contains(o.Models, sp.Model) {

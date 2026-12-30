@@ -44,7 +44,7 @@ func serve(log *slog.Logger) error {
 	dir := flag.String("workspace", "/workspace", "the directory the agent works in, on a durable volume")
 	tenant := flag.String("tenant", "", "the workspace the spot is in, for the log and the traces")
 	name := flag.String("name", "", "the spot, for the log and the traces")
-	gateway := flag.String("llm-base-url", "", "the gateway in front of Vertex AI (required)")
+	gateway := flag.String("llm-base-url", "", "the gateway in front of the model (required)")
 	project := flag.String("vertex-project", "", "the Google Cloud project that serves the model (required)")
 	region := flag.String("vertex-region", "global", "the Vertex AI location")
 	models := flag.String("models", "", "the models that may be asked for, separated by commas; the first is the default (required)")
@@ -55,7 +55,7 @@ func serve(log *slog.Logger) error {
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	tel, err := telemetry.New(ctx, telemetry.Options{Endpoint: *otel, TokenFile: injected.File, Name: *name, Tenant: *tenant, TenantAttr: "triage.tenant", Provider: "gemini"})
+	tel, err := telemetry.New(ctx, telemetry.Options{Endpoint: *otel, TokenFile: injected.File, Name: *name, Tenant: *tenant, TenantAttr: "triage.tenant"})
 	if err != nil {
 		return err
 	}

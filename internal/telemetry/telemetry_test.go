@@ -64,7 +64,7 @@ func byName(spans tracetest.SpanStubs, prefix string) []tracetest.SpanStub {
 }
 
 func TestTurnSpansAndResource(t *testing.T) {
-	spans := run(t, Options{Endpoint: "http://x", Name: "example-spot", Tenant: "example", TenantAttr: "triage.tenant"})
+	spans := run(t, Options{Provider: "anthropic", Endpoint: "http://x", Name: "example-spot", Tenant: "example", TenantAttr: "triage.tenant"})
 	if len(spans) != 4 {
 		t.Fatalf("spans: %d", len(spans))
 	}

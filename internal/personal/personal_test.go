@@ -326,7 +326,7 @@ func TestTheModelIsReachedThroughTheGatewayWithinTheBudget(t *testing.T) {
 	}
 	_, url := start(t, t.TempDir(), gw)
 	_, a := post(t, url, ask("model"))
-	if want := (runner{Version: "zerostack 9.9.9", Provider: "gemini"}); a.Runner != want {
+	if want := (runner{Version: "zerostack 9.9.9"}); a.Runner != want {
 		t.Errorf("runner = %+v, want %+v", a.Runner, want)
 	}
 	if a.Status != statusDone || a.text() != "200,200,200 other 404 403" {
