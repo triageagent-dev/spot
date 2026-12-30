@@ -2,7 +2,9 @@ package corecli
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -664,5 +666,47 @@ func TestCallsCarryTheTraceOfTheWake(t *testing.T) {
 		if tp != "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" {
 			t.Fatalf("request %d of %d went with traceparent %q", i+1, len(f.traces), tp)
 		}
+	}
+}
+
+func TestLoopRecordsAreUnpackedAndTheAnswerIsHandedIn(t *testing.T) {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	_, _ = z.Write([]byte(`{"workspace":"w"}`))
+	_ = z.Close()
+	out := `{"due":true,"pass":"p1","records":"` + base64.StdEncoding.EncodeToString(b.Bytes()) + `"}`
+	var took, gave map[string]any
+	s := server.NewMCPServer("fake-core", "1")
+	s.AddTool(mcp.NewTool("get_loop_pass", mcp.WithNumber("contract")), func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		took = r.GetArguments()
+		return mcp.NewToolResultText(out), nil
+	})
+	s.AddTool(mcp.NewTool("finish_loop_pass", mcp.WithString("pass"), mcp.WithString("answer")), func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		gave = r.GetArguments()
+		return mcp.NewToolResultText(`{"ok":true,"applied":"1 written","more":2}`), nil
+	})
+	srv := httptest.NewServer(server.NewStreamableHTTPServer(s))
+	defer srv.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New(srv.URL, token, "example")
+	defer c.Close()
+	pass, records, err := c.TakeLoopRecords(context.Background(), 1)
+	if err != nil || pass != "p1" || string(records) != `{"workspace":"w"}` || took["contract"] != float64(1) {
+		t.Fatalf("pass %q, records %s, %v; asked with %v", pass, records, err, took)
+	}
+	if applied, more, err := c.FinishLoopPass(context.Background(), "p1", "{}"); err != nil || applied != "1 written" || more != 2 || gave["pass"] != "p1" || gave["answer"] != "{}" {
+		t.Fatalf("%q, %d, %v; handed in %v", applied, more, err, gave)
+	}
+	for _, out = range []string{`{"due":true,"pass":"p1","material":"a question"}`, `{"due":true,"pass":"p1","records":"AAAA"}`} {
+		if _, _, err := c.TakeLoopRecords(context.Background(), 1); err == nil {
+			t.Errorf("%s was taken for records", out)
+		}
+	}
+	out = `{"due":false}`
+	if pass, _, err := c.TakeLoopRecords(context.Background(), 1); err != nil || pass != "" {
+		t.Errorf("nothing due gives pass %q, %v", pass, err)
 	}
 }

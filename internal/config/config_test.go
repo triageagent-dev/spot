@@ -639,3 +639,22 @@ func TestFleetStartsNoTaskActors(t *testing.T) {
 		t.Fatal("task actors for laptops were accepted")
 	}
 }
+
+// A loop program takes the model's turns, so nothing else may ask for one.
+func TestALoopProgramNeedsAModelAndTheTurnsForItself(t *testing.T) {
+	const refused = "--loop-program needs a model"
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{[]string{"--max-tasks=0", "--fast-lane=false"}, true},
+		{[]string{"--fast-lane=false"}, false},
+		{[]string{"--max-tasks=0"}, false},
+		{[]string{"--max-tasks=0", "--fast-lane=false", "--llm-provider=none", "--command=x"}, false},
+	} {
+		_, err := Parse(append([]string{"--loop-program=/loop-pass ask"}, tc.args...), io.Discard)
+		if got := err != nil && strings.Contains(err.Error(), refused); got == tc.ok {
+			t.Errorf("%v: %v", tc.args, err)
+		}
+	}
+}

@@ -80,6 +80,10 @@ type Config struct {
 	// Command is what a spot with no model (ProviderNone) runs on a wake: a
 	// program and its arguments, separated by spaces.
 	Command string
+	// LoopProgram is the program that has the logic of the loop the spot runs
+	// (package loopprogram), and its arguments, separated by spaces. The model is asked
+	// what it says; the instruction cell is not read.
+	LoopProgram string
 	// Fleet makes the spot take the reports of laptops (package fleet).
 	// FleetEventsURL is the event intake its events go to, FleetDecisionsURL and
 	// FleetDecisionsModel are the decision model asked about a change,
@@ -306,6 +310,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	fs.Float64Var(&c.FleetDegradedShare, "fleet-degraded-share", 0.1, "the share of the laptops reporting (0 to 1) that must need attention before the group is reported degraded; under it the group is ready and each laptop is still its own event; 0 degrades it for one laptop")
 	fs.DurationVar(&c.FleetForgetAfter, "fleet-forget-after", 0, "how long a laptop may stay silent before it is no longer counted; 0 for 14 days, never under 10 minutes; a forgotten laptop that reports again is counted again")
 	fs.StringVar(&c.FleetClientCA, "fleet-client-ca", "", "the base64 of the PEM of the laptops' certificate authority (required with --fleet)")
+	fs.StringVar(&c.LoopProgram, "loop-program", "", "the program with the logic of the loop this spot runs for the core, and its arguments, separated by spaces; it makes the model's questions from the workspace's records and reads the replies")
 	fs.StringVar(&c.Command, "command", "", "the program a spot with no model runs on a wake, and its arguments, separated by spaces (required with --llm-provider=none, rejected otherwise)")
 	fs.StringVar(&c.LLMAuth, "llm-auth", AuthKey, "how the spot authenticates to the model API: key, federation (anthropic only), vertex, or injected (anthropic only: the spot sends a placeholder key and the egress in front of the API puts the real one on the request)")
 	fs.StringVar(&c.LLMBaseURL, "llm-base-url", "", "injected, gateway: the API's URL when it is not https://api.anthropic.com (an in-cluster proxy, the gateway); required with --llm-auth=gateway")
@@ -744,6 +749,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Fleet && (c.LLMProvider != ProviderNone || !c.Substrate() || c.FleetClientCA == "" || c.FleetEventsURL == "") {
 		errs = append(errs, errors.New("--fleet goes with --llm-provider=none, --runtime=substrate, --fleet-client-ca and --fleet-events-url"))
+	}
+	if c.LoopProgram != "" && (c.LLMProvider == ProviderNone || c.MaxTasks > 0 || c.FastLane) {
+		errs = append(errs, errors.New("--loop-program needs a model, and goes with neither tasks (--max-tasks=0) nor --fast-lane"))
 	}
 	if c.Command != "" && c.LLMProvider != ProviderNone {
 		errs = append(errs, errors.New("--command only applies with --llm-provider=none"))

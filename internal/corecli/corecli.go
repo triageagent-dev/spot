@@ -6,10 +6,13 @@
 package corecli
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"sort"
@@ -804,4 +807,57 @@ func holdWording(text string) bool {
 		}
 	}
 	return negated && asks && (strings.Contains(t, "check") || strings.Contains(t, "investigat") || strings.Contains(t, "status"))
+}
+
+// TakeLoopRecords takes the next pass of the spot's own loop, for a spot that has the
+// loop's logic: the workspace's records, in the version it reads. pass is empty when
+// none is due.
+func (c *Client) TakeLoopRecords(ctx context.Context, version int) (pass string, records []byte, err error) {
+	text, err := c.call(ctx, "get_loop_pass", map[string]any{"contract": version})
+	if err != nil {
+		return "", nil, err
+	}
+	var p struct {
+		Due           bool
+		Pass, Records string
+	}
+	if err := json.Unmarshal([]byte(text), &p); err != nil {
+		return "", nil, fmt.Errorf("get_loop_pass: %w", err)
+	}
+	if !p.Due {
+		return "", nil, nil
+	}
+	if p.Records == "" {
+		return "", nil, errors.New("get_loop_pass: the core has no records to give for this loop; it wants a newer core, or a spot without --loop-program")
+	}
+	z, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(p.Records)))
+	if err != nil {
+		return "", nil, fmt.Errorf("get_loop_pass: records: %w", err)
+	}
+	if records, err = io.ReadAll(io.LimitReader(z, maxLoopRecords+1)); err != nil {
+		return "", nil, fmt.Errorf("get_loop_pass: records: %w", err)
+	}
+	if len(records) > maxLoopRecords {
+		return "", nil, fmt.Errorf("get_loop_pass: the records are over %d bytes", maxLoopRecords)
+	}
+	return p.Pass, records, nil
+}
+
+// maxLoopRecords bounds the records of one workspace, unpacked.
+const maxLoopRecords = 64 << 20
+
+// FinishLoopPass hands in the answer to a pass of the spot's own loop.
+func (c *Client) FinishLoopPass(ctx context.Context, pass, answer string) (applied string, more int, err error) {
+	text, err := c.call(ctx, "finish_loop_pass", map[string]any{"pass": pass, "answer": answer})
+	if err != nil {
+		return "", 0, err
+	}
+	var r struct {
+		Applied string
+		More    int
+	}
+	if err := json.Unmarshal([]byte(text), &r); err != nil {
+		return "", 0, fmt.Errorf("finish_loop_pass: %w", err)
+	}
+	return r.Applied, r.More, nil
 }

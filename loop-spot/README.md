@@ -55,6 +55,13 @@ the tasks, and wakes itself only when the core has sent nothing for `--max-wake`
 The Temporal engine is gone: a release whose values still set `engine.type:
 temporal` fails to render. See the specification.
 
+## A loop that is a program
+
+`--loop-program` names a program in the image that has the logic of the loop: which records to show the model, what to
+ask and what its reply means. The spot takes the workspace's records from the core, runs the program, asks its model
+and hands the answer in (`internal/loopprogram`). It needs `--max-tasks=0` and `--fast-lane=false`, reads no
+instruction cell, and a loop is changed by another image, without the core.
+
 ## Run as an actor of Agent Substrate
 
 `--runtime substrate` (the core's ADR-107) runs the spot as an actor: it is
