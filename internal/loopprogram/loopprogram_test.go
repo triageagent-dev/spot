@@ -61,13 +61,17 @@ func (c *fakeCore) FinishLoopPass(_ context.Context, pass, answer string) (strin
 }
 
 type fakeModel struct {
-	asked []llm.Request
-	err   error
+	asked  []llm.Request
+	err    error
+	refuse bool
 }
 
 func (m *fakeModel) Complete(_ context.Context, r llm.Request) (llm.Response, error) {
 	m.asked = append(m.asked, r)
-	return llm.Response{Content: []llm.Block{{Kind: llm.KindThinking, Thinking: "hm"}, llm.Text("said")}, StopReason: llm.StopEndTurn, Usage: llm.Usage{Input: 100, Output: 10}}, m.err
+	if m.refuse {
+		return llm.Response{StopReason: llm.StopRefusal, Usage: llm.Usage{Input: 100, Output: 10}}, nil
+	}
+	return llm.Response{Content: []llm.Block{{Kind: llm.KindThinking, Thinking: "hm"}, llm.Text("sa"), llm.Text("id")}, StopReason: llm.StopEndTurn, Usage: llm.Usage{Input: 100, Output: 10}}, m.err
 }
 
 func turner(t *testing.T, c *fakeCore, m *fakeModel, change func(*Options)) *Turner {
@@ -157,5 +161,18 @@ func TestAProgramSaysWhichRecordsItReads(t *testing.T) {
 		if _, err := New(context.Background(), Options{Program: p}); err == nil {
 			t.Errorf("%q was taken", p)
 		}
+	}
+}
+
+// A refusal is paid for, and what comes of it is the program's to say.
+func TestARefusalIsCountedAndGoesToTheProgram(t *testing.T) {
+	c := &fakeCore{records: []string{"one"}}
+	res := turner(t, c, &fakeModel{refuse: true}, nil).Run(context.Background(), agent.Turn{})
+	if res.Err != nil || res.Steps != 1 || res.Usage.Billable() != 110 || len(c.answers) != 1 {
+		t.Fatalf("result %+v, %d answers", res, len(c.answers))
+	}
+	var got struct{ Reply *string }
+	if err := json.Unmarshal(c.answers[0]["got"], &got); err != nil || got.Reply == nil || *got.Reply != "" {
+		t.Errorf("the program was handed %s", c.answers[0]["got"])
 	}
 }

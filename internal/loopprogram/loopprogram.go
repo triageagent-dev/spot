@@ -179,6 +179,7 @@ func (t *Turner) pass(ctx context.Context, span *telemetry.Turn, res *agent.Resu
 		if reply, u, err = t.ask(ctx, span, q); err != nil {
 			return false, err
 		}
+		// Counted before anything can fail: it is paid for.
 		res.Steps++
 		res.Usage, res.ContextTokens = res.Usage.Add(u), u.Input+u.CacheRead+u.CacheWrite
 		run["inputTokens"], run["outputTokens"], run["question"], run["reply"] = u.Input+u.CacheRead+u.CacheWrite, u.Output, q.User, reply
@@ -228,7 +229,12 @@ func (t *Turner) ask(ctx context.Context, span *telemetry.Turn, q Question) (str
 		}
 	}
 	if resp.StopReason == llm.StopRefusal {
-		return "", resp.Usage, fmt.Errorf("%s: the model refused %s", q.Name, resp.RefusalCategory)
+		// The program gets no words and says what comes of it.
+		if t.o.Log != nil {
+			t.o.Log.Warn("the model refused", "question", q.Name, "category", resp.RefusalCategory)
+		}
+		return "", resp.Usage, nil
 	}
-	return strings.Join(parts, "\n"), resp.Usage, nil
+	// One reply may come in parts, cut anywhere.
+	return strings.Join(parts, ""), resp.Usage, nil
 }
