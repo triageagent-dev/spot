@@ -316,17 +316,19 @@ func TestFunctionsAreTheCallers(t *testing.T) {
 func TestTheModelIsReachedThroughTheGatewayWithinTheBudget(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
+	provider := "somebody"
 	gw := func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.URL.String()+" "+r.Header.Get("Authorization")+r.Header.Get("x-goog-api-key"))
 		mu.Unlock()
+		w.Header().Set("X-Model-Provider", provider)
 		_, _ = io.WriteString(w, `data: {"usageMetadata":{"promptTokenCount":1}}`+"\n\n")
 		w.(http.Flusher).Flush()
 		_, _ = io.WriteString(w, `data: {"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,"candidatesTokenCount":5,"thoughtsTokenCount":2}}`+"\n\n")
 	}
 	_, url := start(t, t.TempDir(), gw)
 	_, a := post(t, url, ask("model"))
-	if want := (runner{Version: "zerostack 9.9.9", Provider: "gemini"}); a.Runner != want {
+	if want := (runner{Version: "zerostack 9.9.9", Provider: "somebody"}); a.Runner != want {
 		t.Errorf("runner = %+v, want %+v", a.Runner, want)
 	}
 	if a.Status != statusDone || a.text() != "200,200,200 other 404 403" {
@@ -338,9 +340,13 @@ func TestTheModelIsReachedThroughTheGatewayWithinTheBudget(t *testing.T) {
 	if want := "/v1beta1/projects/proj/locations/global/publishers/google/models/m-1:streamGenerateContent?alt=sse Bearer replaced-by-egress"; seen[0] != want {
 		t.Errorf("asked %q, want %q", seen[0], want)
 	}
+	provider = "" // a gateway that does not say is not guessed for
 	q := ask("model")
 	q["agent_config"] = map[string]any{"max_total_tokens": 100}
 	_, b := post(t, url, q)
+	if b.Runner.Provider != "" {
+		t.Errorf("the provider %q was made up", b.Runner.Provider)
+	}
 	if b.Status != statusFailed || !strings.Contains(b.Error.Message, "tokens") || b.Usage.paid() != 134 {
 		t.Errorf("%+v", b)
 	}

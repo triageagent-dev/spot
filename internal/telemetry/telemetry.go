@@ -54,7 +54,7 @@ type Options struct {
 	// spans carry names, timings and token counts only.
 	Content bool
 	// Provider is the model provider, the value of gen_ai.provider.name on the
-	// chat spans: "anthropic" (also the default when empty) or "gemini".
+	// chat spans. Empty when only the answer tells it (Chat.Provider).
 	Provider string
 
 	// exporter replaces the OTLP exporter, for tests.
@@ -238,13 +238,6 @@ func messagesJSON(role, text, finish string) string {
 // maxAttr is the longest attribute value the spans carry. A longer one is cut.
 const maxAttr = 64 << 10
 
-func (p *Provider) provider() string {
-	if p.o.Provider == "" {
-		return "anthropic"
-	}
-	return p.o.Provider
-}
-
 // Chat is the span of one model request.
 type Chat struct {
 	t     *Turn
@@ -261,9 +254,10 @@ func (t *Turn) Chat(model string, req llm.Request) *Chat {
 	}
 	_, span := t.p.tracer.Start(t.ctx, "chat "+model, trace.WithAttributes(
 		attribute.String("gen_ai.operation.name", "chat"),
-		attribute.String("gen_ai.provider.name", t.p.provider()),
 		attribute.String("gen_ai.request.model", model),
 	))
+	c := &Chat{t: t, span: span, model: model}
+	c.Provider(t.p.o.Provider)
 	if t.p.o.Content {
 		span.SetAttributes(attribute.String("gen_ai.input.messages", inputMessagesJSON(req.Messages)))
 		if t.chats == 0 && len(req.System) > 0 {
@@ -271,7 +265,14 @@ func (t *Turn) Chat(model string, req llm.Request) *Chat {
 		}
 	}
 	t.chats++
-	return &Chat{t: t, span: span, model: model}
+	return c
+}
+
+// Provider names who serves the request; an empty name says nothing.
+func (c *Chat) Provider(name string) {
+	if c != nil && name != "" {
+		c.span.SetAttributes(attribute.String("gen_ai.provider.name", name))
+	}
 }
 
 // End closes the span with what the model answered. err, if not nil, marks it
