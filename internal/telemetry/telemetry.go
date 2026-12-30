@@ -11,7 +11,6 @@
 package telemetry
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -46,13 +45,6 @@ type Options struct {
 	// Name is the spot's name: service.name, gen_ai.agent.name and ego.thread,
 	// so every wake is a segment of one thread.
 	Name string
-	// Agent is gen_ai.agent.name when it is another one than Name: what the
-	// receiver shows in place of a name that is only an id.
-	Agent string
-	// UsageReported says the caller of the spot reports the tokens of its
-	// requests to the receiver itself. The chat spans then carry them as
-	// spot.usage.*, which a receiver does not add up, so they count once.
-	UsageReported bool
 	// Tenant is the label ego files the spans under, found by ego under
 	// TenantAttr; TenantName is the text ego shows for it.
 	Tenant, TenantAttr, TenantName string
@@ -103,16 +95,6 @@ func New(ctx context.Context, o Options) (*Provider, error) {
 	return &Provider{tp: tp, tracer: tp.Tracer("loop-spot"), o: o}, nil
 }
 
-func (o Options) agent() string { return cmp.Or(o.Agent, o.Name) }
-
-// usagePrefix is what the token attributes of a chat span begin with.
-func (o Options) usagePrefix() string {
-	if o.UsageReported {
-		return "spot.usage."
-	}
-	return "gen_ai.usage."
-}
-
 // resourceAttributes are the ones the receiver reads: the spot as a service,
 // an agent and one thread, and its tenant label and display name.
 func resourceAttributes(o Options) []attribute.KeyValue {
@@ -130,7 +112,7 @@ func resourceAttributes(o Options) []attribute.KeyValue {
 	}
 	return []attribute.KeyValue{
 		attribute.String("service.name", o.Name),
-		attribute.String("gen_ai.agent.name", o.agent()),
+		attribute.String("gen_ai.agent.name", o.Name),
 		attribute.String("ego.thread", o.Name),
 		attribute.String(attr, tenant),
 		attribute.String("ego.tenant.name", name),
@@ -204,10 +186,10 @@ func (p *Provider) StartTurn(ctx context.Context, reason, prompt string) (contex
 		return ctx, nil
 	}
 	id := uuid.NewString()
-	ctx, span := p.tracer.Start(ctx, "invoke_agent "+p.o.agent(), trace.WithSpanKind(trace.SpanKindInternal), trace.WithAttributes(
+	ctx, span := p.tracer.Start(ctx, "invoke_agent "+p.o.Name, trace.WithSpanKind(trace.SpanKindInternal), trace.WithAttributes(
 		attribute.String("gen_ai.operation.name", "invoke_agent"),
 		attribute.String("gen_ai.conversation.id", id),
-		attribute.String("gen_ai.agent.name", p.o.agent()),
+		attribute.String("gen_ai.agent.name", p.o.Name),
 		attribute.String("tria.wake.reason", reason),
 	))
 	if p.o.Content {
@@ -307,17 +289,16 @@ func (c *Chat) End(r llm.Response, err error) {
 	if model == "" {
 		model = c.model
 	}
-	use := c.t.p.o.usagePrefix()
 	c.span.SetAttributes(
 		attribute.String("gen_ai.response.model", model),
 		// The receiver reads input_tokens as the whole prompt of the call and
 		// adds input and output for a session's total, and reads the two cache
 		// attributes separately as the split for pricing. The API's own
 		// input_tokens leaves the cached parts out, so they are added here.
-		attribute.Int64(use+"input_tokens", r.Usage.Input+r.Usage.CacheRead+r.Usage.CacheWrite),
-		attribute.Int64(use+"output_tokens", r.Usage.Output),
-		attribute.Int64(use+"cache_read.input_tokens", r.Usage.CacheRead),
-		attribute.Int64(use+"cache_creation.input_tokens", r.Usage.CacheWrite),
+		attribute.Int64("gen_ai.usage.input_tokens", r.Usage.Input+r.Usage.CacheRead+r.Usage.CacheWrite),
+		attribute.Int64("gen_ai.usage.output_tokens", r.Usage.Output),
+		attribute.Int64("gen_ai.usage.cache_read.input_tokens", r.Usage.CacheRead),
+		attribute.Int64("gen_ai.usage.cache_creation.input_tokens", r.Usage.CacheWrite),
 		attribute.StringSlice("gen_ai.response.finish_reasons", []string{string(r.StopReason)}),
 	)
 	if c.t.p.o.Content {
